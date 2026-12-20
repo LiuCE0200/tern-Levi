@@ -117,6 +117,9 @@ struct Helper {
 	summary: Summary,
 	/// The settings its check marks show.
 	shown:   Shown,
+	/// The quick terminal shortcut held until a local window takes over.
+	#[cfg(windows)]
+	held:    Option<stencil_platform::Accelerator>,
 	/// The tray as last set.
 	tray:    Option<Tray>,
 	/// Where Stop Sessions… stands.
@@ -179,6 +182,8 @@ pub fn main() -> ExitCode {
 		summary,
 		// Read here once, before the loop runs; from then on the worker's.
 		shown: act::shown(),
+		#[cfg(windows)]
+		held: None,
 		tray: None,
 		stop: Flow::default(),
 		dialog: None,
@@ -223,6 +228,22 @@ impl Helper {
 	/// Sets the tray for what the helper knows now, unless it shows that
 	/// already.
 	fn show(&mut self, host: &mut Host) {
+		#[cfg(windows)]
+		{
+			let key = self.shown.quick.filter(|_| !has_window(&self.summary));
+			crate::view::windows::tray_hotkey(
+				host,
+				&mut self.held,
+				key,
+				&Wake::Later(self.later.clone()),
+			);
+			if !self.shown.icon {
+				if self.tray.take().is_some() {
+					host.set_tray(None);
+				}
+				return;
+			}
+		}
 		let tray = menu::tray(&self.summary, self.shown, Platform::HERE, &self.icons);
 		if self.tray.as_ref() != Some(&tray) {
 			host.set_tray(Some(&tray));
@@ -298,6 +319,11 @@ impl App for Helper {
 				} else {
 					tracing::debug!(id = %id, "not a row of the tray's menu");
 				}
+				true
+			},
+			#[cfg(windows)]
+			Event::GlobalShortcut(key) if self.held == Some(key) => {
+				self.ask(Job::Show(Show::Quick));
 				true
 			},
 			Event::TrayClick => {

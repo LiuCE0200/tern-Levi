@@ -357,7 +357,7 @@ fn watch_setting(notes: &Arc<super::Notes>) -> Option<FileWatch> {
 	let path = crate::settings::file()?;
 	let notes = Arc::clone(notes);
 	let watch = stencil_os::watch::files(SETTLE, move |_| {
-		notes.send(super::Note::TrayIcon(crate::settings::Settings::saved_tray_icon()));
+		notes.send(super::Note::TrayIcon(crate::settings::Settings::saved_tray_helper()));
 	})
 	.inspect_err(|error| tracing::warn!(error = %error, "cannot watch the settings for the tray"))
 	.ok()?;

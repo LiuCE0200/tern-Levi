@@ -13,9 +13,17 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Esc hides Quick Terminal without ending its session.
+
 ### Fixed
 
 - Scrolling or animating a view with finely detailed vector graphics could make Tern stutter
+
+#### Windows
+
+- Quick Terminal’s global shortcut now works after starting at login, before you open a Tern window.
 
 
 ## 1.0.0

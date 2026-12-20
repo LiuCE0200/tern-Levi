@@ -12,8 +12,8 @@
 //! It is a non-activating panel on every Space and over full-screen apps:
 //! showing it takes the keyboard but leaves the app in front active (its
 //! menu bar stays), brings no other Tern window forward and switches no
-//! Space; hiding it hands the keyboard back. It hides on its hotkey, when
-//! it loses the focus ([`Settings::quick_autohide`]) and when its last tab
+//! Space; hiding it hands the keyboard back. It hides on Escape, its hotkey,
+//! when it loses the focus ([`Settings::quick_autohide`]) and when its last tab
 //! closes, a fresh shell waiting for its next show. Its Files pane is its
 //! own, hidden as it opens whatever the other windows show.
 //!
@@ -259,14 +259,21 @@ pub const fn reveal(app: &mut Tern) {
 ///
 /// [`Settings::quick_autohide`]: crate::settings::Settings::quick_autohide
 pub const fn blurred(app: &mut Tern) {
-	let autohide = app.session.settings.quick_autohide;
+	if app.session.settings.quick_autohide {
+		dismiss(app);
+	}
+}
+
+/// Escape dismisses the panel even when it stays open on blur.
+pub(super) const fn dismiss(app: &mut Tern) -> bool {
 	if let Some(quick) = app.desktop.quick.as_mut()
-		&& autohide
 		&& quick.shown
 		&& !quick.hiding
 	{
 		quick.want = Some(false);
+		return true;
 	}
+	false
 }
 
 /// Whether Keep as a tab applies in window `app`: it is the quick terminal,
@@ -987,6 +994,29 @@ mod tests {
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
 		stage(&mut app, QuickStyle::Drop);
 		app
+	}
+
+	#[test]
+	fn escape_hides_the_panel_without_closing_its_terminal() {
+		use stencil_ui::{Key, KeyPress, Modifiers};
+
+		use crate::view::keys;
+
+		let mut app = shown();
+		app.session.settings.quick_autohide = false;
+		let pane = app.session.focus_id().expect("terminal");
+		let root = app.stage.grid_handle(pane).expect("grid").root();
+		blurred(&mut app);
+		assert_eq!(quick(&app).want, None);
+		keys::publish(&mut app);
+		let mut press = KeyPress::new(Key::Escape, Modifiers::default());
+		press.mods.shift = true;
+		assert!(!keys::grid_keeps(&app.ui, root, &press));
+		press.mods.shift = false;
+		assert!(keys::grid_keeps(&app.ui, root, &press));
+		keys::keydown_app(&mut app, &press, press.mods, 0.0);
+		assert_eq!(quick(&app).want, Some(false));
+		assert_eq!(app.session.focus_id(), Some(pane));
 	}
 
 	/// Closing its session's last tab puts it away instead of showing the

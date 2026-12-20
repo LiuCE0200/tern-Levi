@@ -246,7 +246,20 @@ fn stop_note(answer: Result<Stop, String>, gone: bool) -> Option<Note> {
 /// now, and whether the system starts the daemon at login. Reads a file
 /// and asks the system, so not for the loop's thread once it runs.
 pub(super) fn shown() -> Shown {
-	Shown { share_sessions: Settings::saved_share_sessions(), login: login() }
+	#[cfg(windows)]
+	let settings = Settings::load();
+	Shown {
+		#[cfg(not(windows))]
+		share_sessions: Settings::saved_share_sessions(),
+		#[cfg(windows)]
+		share_sessions: settings.share_sessions,
+		login: login(),
+		#[cfg(windows)]
+		icon: settings.tray_icon,
+		#[cfg(windows)]
+		quick: crate::view::windows::parse_hotkey(&settings, &settings.quick_hotkey)
+			.and_then(Result::ok),
+	}
 }
 
 /// Whether the system starts the daemon at login ([`daemon::LOGIN`]), as
@@ -493,6 +506,20 @@ mod tests {
 		for what in [Show::Front, Show::Pane(7), Show::NewWindow, Show::Window(String::from("2"))] {
 			assert_eq!(after_launch(what.clone()), what);
 		}
+	}
+
+	#[cfg(windows)]
+	#[test]
+	fn quick_terminal_can_start_without_an_icon_or_a_local_window() {
+		let mut settings = Settings { tray_icon: false, ..Settings::default() };
+		assert!(!settings.needs_tray_helper());
+		settings.quick_hotkey = String::from("alt+k");
+		assert!(settings.needs_tray_helper());
+		let key = crate::view::windows::parse_hotkey(&settings, &settings.quick_hotkey)
+			.expect("configured")
+			.expect("valid");
+		assert_eq!(key, "Alt+K".parse().expect("accelerator"));
+		assert_eq!(after_launch(Show::Quick), Show::Quick);
 	}
 
 	#[test]

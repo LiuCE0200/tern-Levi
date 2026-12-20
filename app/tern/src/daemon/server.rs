@@ -832,7 +832,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	daemon.load_plugins(&settings);
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if process {
-		daemon.tray = tray::Tray::of(socket, settings.tray_icon, &daemon.notes);
+		daemon.tray = tray::Tray::of(socket, settings.needs_tray_helper(), &daemon.notes);
 	}
 	accept(listener, Arc::clone(&daemon.notes))?;
 	let mut gc_ok = true;

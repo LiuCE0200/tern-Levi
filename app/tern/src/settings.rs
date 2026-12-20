@@ -940,7 +940,7 @@ pub struct Settings {
 	/// system tray (Windows, Linux desktops with one) for as long as it
 	/// runs: what its panes do, and Tern's actions without a window
 	/// (`tern tray`, `crate::tray`). The daemon starts and ends that helper
-	/// as this changes (`Settings::saved_tray_icon`).
+	/// as this changes (`Settings::saved_tray_helper`).
 	#[side(host)]
 	pub tray_icon:               bool = true,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
@@ -1504,11 +1504,22 @@ impl Settings {
 		saved::<Saved>().background_profiling
 	}
 
-	/// The saved [`Settings::tray_icon`] alone, or the default: what the
-	/// session daemon reads again and again to start and end its tray
-	/// helper as the setting changes, without building every setting.
+	/// On Windows the hidden tray window also handles Quick Terminal before
+	/// the first application window opens, even with the icon turned off.
 	#[cfg(native)]
-	pub fn saved_tray_icon() -> bool {
+	pub fn needs_tray_helper(&self) -> bool {
+		self.tray_icon || (cfg!(windows) && !self.quick_hotkey.trim().is_empty())
+	}
+
+	/// What the session daemon watches to start and end its tray helper.
+	#[cfg(all(native, windows))]
+	pub fn saved_tray_helper() -> bool {
+		Self::load().needs_tray_helper()
+	}
+
+	/// Only the icon setting matters off Windows.
+	#[cfg(all(native, not(windows)))]
+	pub fn saved_tray_helper() -> bool {
 		/// The one field read of `settings.json`.
 		#[derive(Deserialize)]
 		#[serde(default)]
@@ -1528,7 +1539,7 @@ impl Settings {
 	/// The saved [`Settings::share_sessions`] alone, or the default: what
 	/// the tray's Share Sessions row checks each time the file changes,
 	/// without building every setting.
-	#[cfg(native)]
+	#[cfg(all(native, not(windows)))]
 	pub fn saved_share_sessions() -> bool {
 		/// The one field read of `settings.json`.
 		#[derive(Deserialize)]

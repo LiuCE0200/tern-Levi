@@ -569,17 +569,50 @@ fn follow<T: Clone + PartialEq>(
 	decided
 }
 
+/// Both the tray and the application must register the same physical keys.
+pub(crate) fn parse_hotkey(
+	settings: &crate::settings::Settings,
+	spelled: &str,
+) -> Option<Result<Accelerator, String>> {
+	super::keymap::hotkey(settings, spelled).map(|parsed| {
+		parsed.and_then(|chord| {
+			chord
+				.to_string()
+				.parse::<Accelerator>()
+				.map_err(|e| e.to_string())
+		})
+	})
+}
+
+/// Unregister before releasing the lease so the attaching window can take over.
+#[cfg(windows)]
+pub(crate) fn tray_hotkey(
+	host: &mut Host,
+	held: &mut Option<Accelerator>,
+	wanted: Option<Accelerator>,
+	wake: &stencil_thread::Wake,
+) {
+	if *held != wanted
+		&& let Some(old) = held.take()
+	{
+		host.unregister_global_shortcut(old);
+	}
+	if lease::leased(wanted.is_some(), wake)
+		&& held.is_none()
+		&& let Some(key) = wanted
+	{
+		if let Err(error) = host.register_global_shortcut(key) {
+			tracing::warn!(%error, "cannot register the quick terminal hotkey");
+		}
+		*held = Some(key);
+	}
+}
+
 /// The accelerator global hotkey setting `spelled` names for the system,
 /// `None` while unset; a toast in window `app` says why a spelling names
 /// none.
 fn accelerator(app: &mut Tern, spelled: &str) -> Option<Accelerator> {
-	let parsed = super::keymap::hotkey(&app.session.settings, spelled)?.and_then(|chord| {
-		chord
-			.to_string()
-			.parse::<Accelerator>()
-			.map_err(|e| e.to_string())
-	});
-	parsed
+	parse_hotkey(&app.session.settings, spelled)?
 		.inspect_err(|why| {
 			stencil_kit::toast_level(
 				&mut app.ui,

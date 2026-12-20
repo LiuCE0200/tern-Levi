@@ -82,6 +82,12 @@ pub(super) struct Shown {
 	pub share_sessions: bool,
 	/// Start at Login, read from the system.
 	pub login:          Login,
+	/// The helper can run for the hotkey alone.
+	#[cfg(windows)]
+	pub icon:           bool,
+	/// The quick terminal key to hold while no window is attached.
+	#[cfg(windows)]
+	pub quick:          Option<stencil_platform::Accelerator>,
 }
 
 /// A row of the menu the user can choose.
@@ -449,7 +455,14 @@ mod tests {
 
 	/// The check marks of a machine that shares its sessions and does not
 	/// start at login.
-	const SHOWN: Shown = Shown { share_sessions: true, login: Login::Off };
+	const SHOWN: Shown = Shown {
+		share_sessions:        true,
+		login:                 Login::Off,
+		#[cfg(windows)]
+		icon:                  true,
+		#[cfg(windows)]
+		quick:                 None,
+	};
 
 	/// A pane of window `window` in `state` for `state_ms`.
 	fn pane(pane: u64, window: &str, state: AttentionState, state_ms: u64) -> PaneSummary {
@@ -673,13 +686,13 @@ mod tests {
 	#[test]
 	fn the_check_marks_follow_the_settings() {
 		let rows = |shown| outline(&menu(&Summary::default(), shown));
-		let on = rows(Shown { share_sessions: true, login: Login::On });
+		let on = rows(Shown { login: Login::On, ..SHOWN });
 		assert!(on.contains(&String::from("[x] Share Sessions")));
 		assert!(on.contains(&String::from("[x] Start at Login")));
-		let off = rows(Shown { share_sessions: false, login: Login::Off });
+		let off = rows(Shown { share_sessions: false, ..SHOWN });
 		assert!(off.contains(&String::from("[ ] Share Sessions")));
 		assert!(off.contains(&String::from("[ ] Start at Login")));
-		let unavailable = rows(Shown { share_sessions: false, login: Login::Unavailable });
+		let unavailable = rows(Shown { share_sessions: false, login: Login::Unavailable, ..SHOWN });
 		assert!(unavailable.contains(&String::from("([ ] Start at Login)")));
 	}
 

@@ -938,41 +938,40 @@ fn is_kept(resolved: Option<Resolved>) -> bool {
 /// after dispatch ([`keydown_app`]).
 pub(super) struct KeyContext {
 	/// The keymap the context was read with.
-	keymap:         Rc<Keymap>,
+	keymap:       Rc<Keymap>,
 	/// The actions in `keymap` that apply where focus is ([`applies`]), by
 	/// address: `keymap` stays alive and unchanged with them.
-	applies:        stencil_hash::HashSet<usize>,
+	applies:      stencil_hash::HashSet<usize>,
 	/// The Option as Alt setting ([`option_types_by`]).
-	option:         Option<OptionAsAlt>,
+	option:       Option<OptionAsAlt>,
 	/// The keyboard keys are read on.
-	keyboard:       Keyboard,
+	keyboard:     Keyboard,
 	/// An audio or video view has focus ([`media_focused`]).
-	media:          bool,
+	media:        bool,
 	/// What the focused composer takes.
-	composer:       super::composer::Keys,
+	composer:     super::composer::Keys,
 	/// Ctrl+C copies text selected in the focused pane's grid
 	/// ([`super::transcript::takes`]).
-	copies:         bool,
-	/// A plain Escape closes a surface popover or a canvas glimpse
-	/// ([`closes_popover`]).
-	closes_popover: bool,
+	copies:       bool,
+	/// A plain Escape dismisses a popover, canvas glimpse or quick terminal.
+	dismisses:    bool,
 	/// A plain Escape takes omp back from a subagent
 	/// ([`super::surface::leaves_agent`]).
-	leaves_agent:   bool,
+	leaves_agent: bool,
 	/// A web page in the focused chat has the keyboard
 	/// ([`super::surface::web_focused`]).
-	web:            bool,
+	web:          bool,
 	/// A surface `doc` is being edited ([`super::surface::doc_editing`]).
-	doc_editing:    bool,
+	doc_editing:  bool,
 	/// The settings sheet has focus ([`prefs::key`]).
-	prefs:          bool,
+	prefs:        bool,
 	/// The focused pane's program ended: ↵ restarts it ([`restart_ended`]).
-	ended:          bool,
+	ended:        bool,
 	/// The extra keys hold modifiers for the next character
 	/// ([`super::extrakeys::text`]).
-	extra_held:     bool,
+	extra_held:   bool,
 	/// What each pane's grid asks of the app.
-	panes:          stencil_hash::HashMap<u64, PaneKeys>,
+	panes:        stencil_hash::HashMap<u64, PaneKeys>,
 }
 
 /// What pane's grid asks of the app while it is dispatched to.
@@ -1113,7 +1112,7 @@ pub(super) fn publish(app: &mut Tern) {
 		media: media_focused(app),
 		composer: super::composer::Keys::of(app),
 		copies: super::transcript::takes(app, &ctrl_c),
-		closes_popover: closes_popover(app, &escape),
+		dismisses: app.is_quick() || closes_popover(app, &escape),
 		leaves_agent: super::surface::leaves_agent(app, &escape),
 		web: super::surface::web_focused(app),
 		doc_editing: super::surface::doc_editing(app),
@@ -1189,7 +1188,7 @@ pub(crate) fn claims(doc: &Document, press: &KeyPress) -> bool {
 
 /// Whether a focused grid hands `press` to the app (`TermPolicy::keeps`):
 /// the transcript's copy, the composer's keys, Tern's actions and every key
-/// of a sequence, an Escape that closes a popover or leaves a subagent, and
+/// of a sequence, an Escape that dismisses UI or leaves a subagent, and
 /// every key while a chat's web page has the keyboard.
 pub(super) fn grid_keeps(doc: &Document, _: NodeId, press: &KeyPress) -> bool {
 	let Some(ctx) = KeyContext::current(doc) else {
@@ -1199,7 +1198,7 @@ pub(super) fn grid_keeps(doc: &Document, _: NodeId, press: &KeyPress) -> bool {
 	ctx.web
 		|| ctx.copies(press)
 		|| ctx.composer.takes(press)
-		|| (plain_escape && (doc.layer_owns_back() || ctx.closes_popover || ctx.leaves_agent))
+		|| (plain_escape && (doc.layer_owns_back() || ctx.dismisses || ctx.leaves_agent))
 		|| is_kept(ctx.resolve(doc, press))
 }
 
@@ -1570,6 +1569,10 @@ fn keydown_acts(app: &mut Tern, press: &KeyPress, mods: Modifiers, time: f64) ->
 						},
 						_ if mods.primary || mods.secondary => false,
 						_ => match key {
+							#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+							Key::Escape if press.mods == Modifiers::default() => {
+								dismiss_chrome(app) || super::quick::dismiss(app)
+							},
 							Key::Escape => dismiss_chrome(app),
 							Key::Enter => !prefs::has_focus(app) && restart_ended(app),
 							_ => false,

@@ -224,13 +224,22 @@ fn has_window(summary: &Summary) -> bool {
 		.any(|client| client.kind == ClientKind::Window)
 }
 
+/// The shortcut the helper should own until a local window can take over.
+#[cfg(any(windows, test))]
+fn quick_hotkey_for_tray(
+	key: Option<stencil_platform::Accelerator>,
+	summary: &Summary,
+) -> Option<stencil_platform::Accelerator> {
+	key.filter(|_| !has_window(summary))
+}
+
 impl Helper {
 	/// Sets the tray for what the helper knows now, unless it shows that
 	/// already.
 	fn show(&mut self, host: &mut Host) {
 		#[cfg(windows)]
 		{
-			let key = self.shown.quick.filter(|_| !has_window(&self.summary));
+			let key = quick_hotkey_for_tray(self.shown.quick, &self.summary);
 			crate::view::windows::tray_hotkey(
 				host,
 				&mut self.held,

@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- Quick Terminal’s global shortcut works after starting at login, before you open a Tern window.
+
 ## 1.0.1
 
 ### Breaking Changes

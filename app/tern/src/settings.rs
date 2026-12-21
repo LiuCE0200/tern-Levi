@@ -942,8 +942,8 @@ pub struct Settings {
 	/// The session daemon shows its icon in the menu bar (macOS) or the
 	/// system tray (Windows, Linux desktops with one) for as long as it
 	/// runs: what its panes do, and Tern's actions without a window
-	/// (`tern tray`, `crate::tray`). The daemon starts and ends that helper
-	/// as this changes (`Settings::saved_tray_helper`).
+	/// (`tern tray`, `crate::tray`). On Windows the helper can also handle
+	/// the quick terminal hotkey without showing the icon.
 	#[side(host)]
 	pub tray_icon:               bool = true,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
@@ -1507,42 +1507,49 @@ impl Settings {
 		saved::<Saved>().background_profiling
 	}
 
-	/// On Windows the hidden tray window also handles Quick Terminal before
-	/// the first application window opens, even with the icon turned off.
+	/// Whether the daemon needs the tray helper for the icon or, on
+	/// Windows, for the Quick Terminal hotkey.
 	#[cfg(native)]
-	pub fn needs_tray_helper(&self) -> bool {
-		self.tray_icon || (cfg!(windows) && !self.quick_hotkey.trim().is_empty())
+	pub fn needs_tray_helper(icon: bool, quick_hotkey: &str) -> bool {
+		icon || (cfg!(windows) && !quick_hotkey.trim().is_empty())
 	}
 
-	/// What the session daemon watches to start and end its tray helper.
-	#[cfg(all(native, windows))]
+	/// Reads just the saved preferences that control the tray helper's lifetime.
+	#[cfg(native)]
 	pub fn saved_tray_helper() -> bool {
-		Self::load().needs_tray_helper()
-	}
-
-	/// Only the icon setting matters off Windows.
-	#[cfg(all(native, not(windows)))]
-	pub fn saved_tray_helper() -> bool {
-		/// The one field read of `settings.json`.
 		#[derive(Deserialize)]
 		#[serde(default)]
 		struct Saved {
-			/// [`Settings::tray_icon`].
-			tray_icon: bool,
+			tray_icon:    bool,
+			#[cfg(windows)]
+			quick_hotkey: String,
 		}
 		impl Default for Saved {
-			/// On, as in [`Settings::default`].
 			fn default() -> Self {
-				Self { tray_icon: true }
+				Self {
+					tray_icon:                    true,
+					#[cfg(windows)]
+					quick_hotkey:                 String::new(),
+				}
 			}
 		}
-		saved::<Saved>().tray_icon
+		let saved = saved::<Saved>();
+		#[cfg(windows)]
+		return Self::needs_tray_helper(saved.tray_icon, &saved.quick_hotkey);
+		#[cfg(not(windows))]
+		saved.tray_icon
+	}
+
+	/// Reads preferences for the Windows tray helper without migrating UI state.
+	#[cfg(windows)]
+	pub(crate) fn tray_preferences(path: &Path) -> Self {
+		std::fs::read(path).map_or_else(|_| Self::default(), |text| Self::parse(&text))
 	}
 
 	/// The saved [`Settings::share_sessions`] alone, or the default: what
 	/// the tray's Share Sessions row checks each time the file changes,
 	/// without building every setting.
-	#[cfg(all(native, not(windows)))]
+	#[cfg(native)]
 	pub fn saved_share_sessions() -> bool {
 		/// The one field read of `settings.json`.
 		#[derive(Deserialize)]
@@ -1592,7 +1599,7 @@ impl Settings {
 		settings
 	}
 
-	#[cfg(any(test, wasm))]
+	#[cfg(any(test, wasm, windows))]
 	fn parse(text: &[u8]) -> Self {
 		Self::from_values(Self::values(text))
 	}

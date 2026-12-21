@@ -1,5 +1,21 @@
 use super::*;
 
+#[cfg(windows)]
+#[test]
+fn tray_preferences_leave_legacy_ui_state_on_disk() {
+	let dir = tempfile::tempdir().expect("temporary profile");
+	let path = dir.path().join(FILE);
+	let text = r#"{"tray_icon":false,"quick_hotkey":"alt+k","tabs_width":240}"#;
+	std::fs::write(&path, text).expect("legacy settings");
+	std::fs::write(dir.path().join("state.json"), "{}").expect("original UI state");
+
+	let settings = Settings::tray_preferences(&path);
+	assert!(!settings.tray_icon);
+	assert_eq!(settings.quick_hotkey, "alt+k");
+	assert_eq!(std::fs::read_to_string(&path).expect("settings"), text);
+	assert_eq!(std::fs::read_to_string(dir.path().join("state.json")).expect("UI state"), "{}");
+}
+
 #[test]
 fn key_row_preserves_order_and_ignores_unknown_and_duplicate_keys() {
 	let row =

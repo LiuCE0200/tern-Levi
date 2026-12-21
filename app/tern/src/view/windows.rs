@@ -569,7 +569,8 @@ fn follow<T: Clone + PartialEq>(
 	decided
 }
 
-/// Both the tray and the application must register the same physical keys.
+/// The accelerator named by `spelled`, shared by window sync and the tray
+/// helper.
 pub(crate) fn parse_hotkey(
 	settings: &crate::settings::Settings,
 	spelled: &str,
@@ -584,7 +585,7 @@ pub(crate) fn parse_hotkey(
 	})
 }
 
-/// Unregister before releasing the lease so the attaching window can take over.
+/// Synchronizes the tray helper's registered shortcut and its lease.
 #[cfg(windows)]
 pub(crate) fn tray_hotkey(
 	host: &mut Host,
@@ -592,6 +593,8 @@ pub(crate) fn tray_hotkey(
 	wanted: Option<Accelerator>,
 	wake: &stencil_thread::Wake,
 ) {
+	// Unregister before releasing the lease so the attaching window can take
+	// over.
 	if *held != wanted
 		&& let Some(old) = held.take()
 	{

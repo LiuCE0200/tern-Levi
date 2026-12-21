@@ -343,10 +343,9 @@ enum Note {
 	/// The prompt engine has fresh values for panes' bars
 	/// ([`Daemon::prompt_values`]).
 	Prompt,
-	/// `settings.json` changed: whether its user wants the tray icon now
-	/// (read off the loop, [`tray::Tray::of`]).
+	/// `settings.json` changed: whether a tray helper is needed now.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	TrayIcon(bool),
+	TrayHelperNeeded(bool),
 	/// A hosted Carly queued replies ([`Daemon::carly_events`]).
 	#[cfg(hosts)]
 	Carly(CarlyKey),
@@ -832,7 +831,8 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	daemon.load_plugins(&settings);
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if process {
-		daemon.tray = tray::Tray::of(socket, settings.needs_tray_helper(), &daemon.notes);
+		let needed = Settings::needs_tray_helper(settings.tray_icon, &settings.quick_hotkey);
+		daemon.tray = tray::Tray::of(socket, needed, &daemon.notes);
 	}
 	accept(listener, Arc::clone(&daemon.notes))?;
 	let mut gc_ok = true;
@@ -2459,7 +2459,7 @@ impl Daemon {
 			Note::TmuxCc { gateway, pane, ask } => self.cc_asked(gateway, pane, ask),
 			Note::Prompt => self.prompt_values(),
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			Note::TrayIcon(on) => self.tray.want(on),
+			Note::TrayHelperNeeded(needed) => self.tray.set_needed(needed),
 			#[cfg(hosts)]
 			Note::Carly(key) => self.carly_events(&key),
 			#[cfg(hosts)]

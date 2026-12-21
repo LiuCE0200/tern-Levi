@@ -247,17 +247,16 @@ fn stop_note(answer: Result<Stop, String>, gone: bool) -> Option<Note> {
 /// and asks the system, so not for the loop's thread once it runs.
 pub(super) fn shown() -> Shown {
 	#[cfg(windows)]
-	let settings = Settings::load();
+	let settings = crate::settings::file()
+		.as_deref()
+		.map_or_else(Settings::default, Settings::tray_preferences);
 	Shown {
-		#[cfg(not(windows))]
-		share_sessions: Settings::saved_share_sessions(),
+		share_sessions:        Settings::saved_share_sessions(),
+		login:                 login(),
 		#[cfg(windows)]
-		share_sessions: settings.share_sessions,
-		login: login(),
+		icon:                  settings.tray_icon,
 		#[cfg(windows)]
-		icon: settings.tray_icon,
-		#[cfg(windows)]
-		quick: crate::view::windows::parse_hotkey(&settings, &settings.quick_hotkey)
+		quick:                 crate::view::windows::parse_hotkey(&settings, &settings.quick_hotkey)
 			.and_then(Result::ok),
 	}
 }
@@ -508,18 +507,19 @@ mod tests {
 		}
 	}
 
-	#[cfg(windows)]
 	#[test]
-	fn quick_terminal_can_start_without_an_icon_or_a_local_window() {
-		let mut settings = Settings { tray_icon: false, ..Settings::default() };
-		assert!(!settings.needs_tray_helper());
-		settings.quick_hotkey = String::from("alt+k");
-		assert!(settings.needs_tray_helper());
-		let key = crate::view::windows::parse_hotkey(&settings, &settings.quick_hotkey)
-			.expect("configured")
-			.expect("valid");
-		assert_eq!(key, "Alt+K".parse().expect("accelerator"));
-		assert_eq!(after_launch(Show::Quick), Show::Quick);
+	fn the_tray_yields_the_quick_hotkey_only_while_a_local_window_is_attached() {
+		use super::super::quick_hotkey_for_tray;
+
+		let key = Some("Alt+K".parse().expect("accelerator"));
+		let mut summary = attached(ClientKind::Remote);
+		assert_eq!(quick_hotkey_for_tray(key, &summary), key);
+		summary.clients.extend(attached(ClientKind::Window).clients);
+		assert_eq!(quick_hotkey_for_tray(key, &summary), None);
+		summary
+			.clients
+			.retain(|client| client.kind != ClientKind::Window);
+		assert_eq!(quick_hotkey_for_tray(key, &summary), key);
 	}
 
 	#[test]

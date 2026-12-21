@@ -658,7 +658,7 @@ fn give_up(verdict: Verdict, why: &str) {
 /// Where the host keeps its profiles' website data: `WebKitHost` under the
 /// app's state directory, a directory per profile.
 fn data_dir() -> Option<PathBuf> {
-	let env = stencil_sys::user::Env::current();
+	let env = stencil_os::user::Env::current();
 	Some(env.state_dir(&crate::app_identity().id)?.join("WebKitHost"))
 }
 

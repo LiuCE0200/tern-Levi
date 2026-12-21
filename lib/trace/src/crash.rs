@@ -280,7 +280,7 @@ pub(crate) fn enable(log_dir: &Path, role: &str, hooks: CrashHooks) {
 
 /// The user's home folder as text, for `~`.
 fn home() -> Option<String> {
-	stencil_sys::user::Env::current()
+	stencil_os::user::Env::current()
 		.home()
 		.and_then(|home| home.into_os_string().into_string().ok())
 }

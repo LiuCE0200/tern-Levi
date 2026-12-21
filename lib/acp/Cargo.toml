@@ -21,7 +21,6 @@ sha2.workspace = true
 # runners on `PATH`).
 stencil-i18n.workspace = true
 stencil-os.workspace = true
-stencil-sys.workspace = true
 stencil-thread = { workspace = true, features = ["ureq"] }
 thiserror.workspace = true
 tokio.workspace = true

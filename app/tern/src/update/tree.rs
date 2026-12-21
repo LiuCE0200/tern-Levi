@@ -30,7 +30,7 @@ use std::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use stencil_encoding::hex;
-use stencil_sys::fs::LinkTo;
+use stencil_os::fs::LinkTo;
 
 use super::{PROGRESS_EVERY, is_sha256};
 
@@ -211,7 +211,7 @@ pub fn reconstruct(
 				// only by `\`; archives separate with `/`.
 				#[cfg(windows)]
 				let target = &target.replace('/', "\\");
-				stencil_sys::fs::symlink(target, &dest, to)
+				stencil_os::fs::symlink(target, &dest, to)
 					.map_err(|e| format!("{}: {e}", dest.display()))?;
 			},
 			Entry::File { path, .. } if !keep(path) => {},

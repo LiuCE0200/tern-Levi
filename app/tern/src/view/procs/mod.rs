@@ -64,8 +64,8 @@ use serde_json::{Value as Json, json};
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
+use stencil_os::process::Signal;
 use stencil_procs::{Proc, Snapshot};
-use stencil_sys::process::Signal;
 use stencil_ui::{Document, NodeId};
 use stencil_window::grammar::{Grammar, OnOff};
 use tern_icons::Icon;
@@ -354,8 +354,8 @@ impl Feed {
 mod live {
 	use std::{io, sync::Arc, time::Duration};
 
+	use stencil_os::process::Signal;
 	use stencil_procs::{Hub, Lease, Snapshot};
-	use stencil_sys::process::Signal;
 
 	/// The window's lease on this process's one sampler of this machine
 	/// ([`Hub::shared`]): every window of the process shares it.
@@ -417,8 +417,8 @@ mod live {
 mod live {
 	use std::{io, sync::Arc, time::Duration};
 
+	use stencil_os::process::Signal;
 	use stencil_procs::Snapshot;
-	use stencil_sys::process::Signal;
 
 	/// No sampler here.
 	#[derive(Default)]

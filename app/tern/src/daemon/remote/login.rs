@@ -39,7 +39,7 @@ use std::{
 };
 
 use stencil_login::env::basics;
-use stencil_sys::user::{Account, Env};
+use stencil_os::user::{Account, Env};
 
 use super::{access::Pam, pam, utmp};
 use crate::daemon::{
@@ -160,7 +160,7 @@ pub(super) fn connect_owned(socket: &Path, uid: libc::uid_t) -> io::Result<UnixS
 		));
 	}
 	let stream = UnixStream::connect(socket)?;
-	let peer = stencil_sys::user::peer_uid(&stream)?;
+	let peer = stencil_os::user::peer_uid(&stream)?;
 	if peer != uid {
 		return Err(io::Error::new(
 			io::ErrorKind::PermissionDenied,
@@ -245,7 +245,7 @@ fn start_daemon_as(
 	// before the fork.
 	unsafe {
 		command.pre_exec(move || {
-			stencil_sys::process::new_session()?;
+			stencil_os::process::new_session()?;
 			#[cfg(target_os = "macos")]
 			if libc::setlogin(name.as_ptr()) != 0 {
 				return Err(io::Error::last_os_error());
@@ -416,7 +416,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(args) => args,
 		Err(error) => return fail(&error),
 	};
-	if !stencil_sys::user::is_root() {
+	if !stencil_os::user::is_root() {
 		return fail("tern remote login runs as root (the system service starts it)");
 	}
 	let Some(account) = Account::lookup(&args.user) else {
@@ -622,7 +622,7 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let path = dir.path().join("d.sock");
 		let _listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
-		let me = stencil_sys::user::uid();
+		let me = stencil_os::user::uid();
 		assert!(connect_owned(&path, me).is_ok());
 		let other = connect_owned(&path, me + 1).expect_err("someone else's");
 		assert_eq!(other.kind(), io::ErrorKind::PermissionDenied);

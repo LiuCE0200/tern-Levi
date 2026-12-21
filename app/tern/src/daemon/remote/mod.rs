@@ -596,7 +596,7 @@ pub(super) fn tailnet_identity(
 		stencil_i18n::tr!("daemon.remote.tailscale_whois", e = stencil_i18n::Arg::display(&e),)
 	})?;
 	let account =
-		stencil_sys::user::Account::current().ok_or("this user has no password database entry")?;
+		stencil_os::user::Account::current().ok_or("this user has no password database entry")?;
 	let privilege = stencil_net::policy::Privilege::of(account.uid);
 	if !policy.allows(
 		stencil_net::policy::Method::Tailscale,

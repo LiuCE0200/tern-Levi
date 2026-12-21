@@ -20,7 +20,7 @@ use stencil_db::sqlite::{
 };
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
-use stencil_system::{
+use stencil_window::system::{
 	DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
 };
 

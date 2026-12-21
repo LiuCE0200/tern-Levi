@@ -34,15 +34,17 @@ use stencil_kit::{
 	ColorWellHandle, FieldAction, FieldHandle, Segmented, SegmentedAction, SegmentedHandle,
 	TextField,
 };
-use stencil_system::{
-	DialogResult, FileFilter, HasSystem, MessageBox, MessageKind, OpenDialog, SaveDialog, System,
-	SystemEvent,
-};
 use stencil_ui::{
 	Document, EventKind, Handle, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag,
 	css::Property as P, gfx::RenderOptions, sheet,
 };
-use stencil_window::{Chrome, Doc, GpuPolicy, Shared, Size, WindowOptions};
+use stencil_window::{
+	Chrome, Doc, GpuPolicy, Shared, Size, WindowOptions,
+	system::{
+		DialogResult, FileFilter, HasSystem, MessageBox, MessageKind, OpenDialog, SaveDialog, System,
+		SystemEvent,
+	},
+};
 
 use self::{
 	grid::GridLook,
@@ -1252,7 +1254,8 @@ impl GpuPolicy for PatternEditor {
 }
 
 impl Doc for PatternEditor {
-	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
+	const SERVICES: &'static [stencil_window::Service] =
+		&[stencil_window::system::service::<Self>()];
 
 	fn ui(&mut self) -> &mut Document {
 		&mut self.ui

@@ -34,7 +34,7 @@ use std::{
 	time::SystemTime,
 };
 
-use stencil_sys::process::Signal;
+use stencil_os::process::Signal;
 
 use super::{
 	ClientKind, Daemon, FIRST_CLIENT, IDLE_EXIT, Lifecycle, Reply, state,
@@ -435,7 +435,7 @@ impl Daemon {
 		pids.sort_unstable();
 		pids.dedup();
 		for pid in pids {
-			match stencil_sys::process::signal(pid, Signal::Kill) {
+			match stencil_os::process::signal(pid, Signal::Kill) {
 				Ok(()) => tracing::warn!(pid, "ended a window process that did not restart"),
 				Err(error) => {
 					tracing::warn!(pid, error = %error, "cannot end a window process that hangs");

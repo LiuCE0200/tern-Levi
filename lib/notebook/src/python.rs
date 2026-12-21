@@ -141,10 +141,10 @@ fn var(env: Option<&[(String, String)]>, key: &str) -> Option<OsString> {
 	value.filter(|value| !value.is_empty())
 }
 
-/// The user's home in `env` ([`stencil_sys::user::Env::home`]).
+/// The user's home in `env` ([`stencil_os::user::Env::home`]).
 #[cfg(desktop)]
 fn home(env: Option<&[(String, String)]>) -> Option<PathBuf> {
-	stencil_sys::user::Env::new(&|key: &str| var(env, key)).home()
+	stencil_os::user::Env::new(&|key: &str| var(env, key)).home()
 }
 
 /// The interpreter inside an environment directory (venv or conda).
@@ -676,7 +676,7 @@ pub fn probe(path: &Path, env: Option<&[(String, String)]>) -> Result<Probe, Err
 		command.env_clear();
 		command.envs(env.iter().map(|(key, value)| (key, value)));
 	}
-	stencil_sys::console::windowless(&mut command);
+	stencil_os::console::windowless(&mut command);
 	let mut child = command
 		.spawn()
 		.map_err(|source| Error::Spawn { python: path.to_path_buf(), source })?;

@@ -649,7 +649,7 @@ fn kill(child: &mut Child) {
 	// a group holding it and what it started, and it is not reaped yet
 	// (callers hold it), so the id is not reused.
 	if let Some(pid) = child.id() {
-		let _ = stencil_sys::process::signal_group(pid, stencil_sys::process::Signal::Kill);
+		let _ = stencil_os::process::signal_group(pid, stencil_os::process::Signal::Kill);
 	}
 }
 
@@ -720,7 +720,7 @@ fn shell(command: &str, args: &[String]) -> Command {
 		.env_remove("OSC7577_TOKEN")
 		.args(["-NoLogo", "-NoProfile", "-Command"])
 		.arg(line);
-	stencil_sys::console::windowless(&mut shell);
+	stencil_os::console::windowless(&mut shell);
 	shell
 }
 

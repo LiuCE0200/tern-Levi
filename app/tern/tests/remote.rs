@@ -1289,7 +1289,7 @@ fn a_task_manager_block_in_a_remote_window_lists_and_signals_the_hosts_processes
 				.map(view::procs::Target::of)
 		})
 	});
-	view::procs::signal(&mut app, host, vec![target], stencil_sys::process::Signal::Terminate);
+	view::procs::signal(&mut app, host, vec![target], stencil_os::process::Signal::Terminate);
 	view_until(&mut app, "the host ending the process", |_| {
 		sleeper.try_wait().expect("waits").map(|_| ())
 	});
@@ -1388,7 +1388,7 @@ fn the_devices_own_key_logs_in_without_an_agent_or_key_files() {
 mod system {
 	use std::os::unix::fs::{OpenOptionsExt as _, chown};
 
-	use stencil_sys::user::Account;
+	use stencil_os::user::Account;
 
 	use super::*;
 
@@ -1550,7 +1550,7 @@ mod system {
 	#[test]
 	#[ignore = "needs root: sudo -E cargo test -p tern --test it remote:: -- --ignored"]
 	fn the_system_service_logs_the_sudo_user_in_for_real() {
-		if !stencil_sys::user::is_root() {
+		if !stencil_os::user::is_root() {
 			eprintln!(
 				"skipped: the system service needs root; run `sudo -E cargo test -p tern --test \
 				 remote -- --ignored`"

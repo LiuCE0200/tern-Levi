@@ -20,7 +20,9 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+mod film;
 use bytes::Bytes;
+pub(super) use film::film_session;
 use serde::Deserialize;
 use stencil_i18n::tr;
 
@@ -31,7 +33,7 @@ use crate::{
 		identity::Identity,
 		wire::{self, Reply},
 	},
-	session::hosts::{HostId, host_of, native},
+	session::hosts::{HostId, host_of, native, tagged},
 };
 
 /// Recordings playing back, each host's replies in time order.
@@ -93,6 +95,13 @@ pub fn start(app: &mut Tern, dir: &Path) -> Result<(), String> {
 		.map_err(|e| format!("start/panes.json: {e}"))?;
 	let mut queues = replies(&read(dir.join("frames.bin"))?)?;
 	let mut replayed = Vec::new();
+	// Host IDs are local to the window; translate the recording's focus
+	// before restoring it, once all hosts have attached.
+	let focused = std::fs::read(dir.join("meta.json"))
+		.ok()
+		.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+		.and_then(|meta| meta["window"]["focused"].as_str()?.parse::<u64>().ok());
+	let mut restore = None;
 	for host in hosts.into_iter().filter(|h| !h.structure.is_empty()) {
 		let Some(number) = host.client else {
 			continue;
@@ -104,7 +113,7 @@ pub fn start(app: &mut Tern, dir: &Path) -> Result<(), String> {
 			let id: u64 = pane
 				.id
 				.parse()
-				.map_err(|e| format!("pane {}: {e}", pane.id))?;
+				.map_err(|_| "invalid pane ID in start/panes.json")?;
 			if host_of(id) != host.host {
 				continue;
 			}
@@ -158,13 +167,22 @@ pub fn start(app: &mut Tern, dir: &Path) -> Result<(), String> {
 		} else {
 			host.address
 		};
-		app.session
+		let attached = app
+			.session
 			.attach_client(&address, client.clone(), welcome)?;
+		if let Some(id) = focused.filter(|&id| host_of(id) == host.host) {
+			restore = Some(tagged(attached, native(id)));
+		}
 		let queue = queues.remove(&number).unwrap_or_default();
 		replayed.push(Replayed { client, queue });
 	}
 	if replayed.is_empty() {
 		return Err(format!("{}: no host with a recorded connection", dir.display()));
+	}
+	if let Some(id) = restore
+		&& app.session.tab_of(id).is_some()
+	{
+		app.session.focus(id);
 	}
 	app.replays = Replays { hosts: replayed, start: app.ui.now, wake: None };
 	pump(app);

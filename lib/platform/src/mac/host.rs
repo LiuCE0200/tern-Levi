@@ -756,7 +756,7 @@ impl Host {
 	/// `shell.trashItem`).
 	///
 	/// macOS: `NSFileManager trashItemAtURL:resultingItemURL:error:` (the
-	/// free [`trash`](stencil_sys::trash::trash)); the error carries its
+	/// free [`trash`](stencil_os::trash::trash)); the error carries its
 	/// localized description.
 	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
 		crate::host_trash::trash_path(path)

@@ -232,7 +232,7 @@ impl AsyncListener {
 				loop {
 					let (stream, _) = self.socket.accept().await?;
 					// Another user's connection is closed unheard.
-					if stencil_sys::user::peer_uid(&stream).is_ok_and(|peer| admits(peer, self.me)) {
+					if stencil_os::user::peer_uid(&stream).is_ok_and(|peer| admits(peer, self.me)) {
 						widen(&stream);
 						break Ok(stream);
 					}
@@ -310,7 +310,7 @@ pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listen
 	};
 	let stop = Arc::new(Notify::new());
 	let claim = Claim { socket: socket.to_path_buf(), file, lock, stop: Arc::clone(&stop) };
-	let me = stencil_sys::user::uid();
+	let me = stencil_os::user::uid();
 	Ok(Some((claim, Listener { socket: listener, me, stop })))
 }
 
@@ -374,7 +374,7 @@ pub(in crate::daemon) fn adopt(
 		lock,
 		stop: Arc::clone(&stop),
 	};
-	let me = stencil_sys::user::uid();
+	let me = stencil_os::user::uid();
 	Ok((claim, Listener { socket: listener, me, stop }))
 }
 
@@ -415,11 +415,9 @@ pub(in crate::daemon) fn lock_path(socket: &Path) -> PathBuf {
 /// When it cannot be created or is not safe.
 #[cfg(unix)]
 pub(in crate::daemon) fn prepare_dir(dir: &Path) -> io::Result<()> {
-	stencil_sys::fs::private_dirs()
-		.recursive(true)
-		.create(dir)?;
+	stencil_os::fs::private_dirs().recursive(true).create(dir)?;
 	let meta = std::fs::metadata(dir)?;
-	let me = stencil_sys::user::uid();
+	let me = stencil_os::user::uid();
 	// `S_ISVTX`, which libc types `u16` on macOS and `u32` on Linux.
 	let sticky = meta.mode() & 0o1000 != 0;
 	if (meta.uid() == me && meta.mode() & 0o022 == 0)

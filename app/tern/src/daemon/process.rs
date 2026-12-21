@@ -134,7 +134,7 @@ pub(super) fn runs_replaced(pid: u32, program: &std::path::Path) -> bool {
 	let Ok(made) = std::fs::metadata(program).and_then(|m| m.created()) else {
 		return false;
 	};
-	let Some(info) = stencil_sys::process::bsd_info(pid) else {
+	let Some(info) = stencil_os::process::bsd_info(pid) else {
 		return false;
 	};
 	let started = std::time::UNIX_EPOCH
@@ -156,7 +156,7 @@ pub(super) fn runs_other_identity(pid: u32, program: &std::path::Path) -> bool {
 		|path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
 	let other = match exe(pid) {
 		Some(exe) => real(&exe) != real(program),
-		None => stencil_sys::process::bsd_info(pid).is_some(),
+		None => stencil_os::process::bsd_info(pid).is_some(),
 	};
 	other || runs_replaced(pid, program)
 }
@@ -295,10 +295,10 @@ pub(super) fn cwd(pid: u32) -> Option<String> {
 	(end > 0).then(|| String::from_utf8_lossy(&bytes[..end]).into_owned())
 }
 
-/// Its children (the first 64, [`stencil_sys::process::children`]).
+/// Its children (the first 64, [`stencil_os::process::children`]).
 #[cfg(target_os = "macos")]
 fn children(pid: u32) -> Vec<u32> {
-	stencil_sys::process::children(pid, &mut [0; 64]).collect()
+	stencil_os::process::children(pid, &mut [0; 64]).collect()
 }
 
 /// Its name (`/proc/PID/comm`).
@@ -423,7 +423,7 @@ pub(super) fn name(pid: u32) -> Option<String> {
 /// Elsewhere only whether it exists is known.
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 pub(super) fn name(pid: u32) -> Option<String> {
-	stencil_sys::process::alive(pid).then(String::new)
+	stencil_os::process::alive(pid).then(String::new)
 }
 
 /// Elsewhere the arguments are not read.
@@ -494,7 +494,7 @@ pub(super) fn validate_resume_owner(pid: u32, child_pid: Option<u32>) -> Option<
 	#[cfg(any(target_os = "macos", target_os = "linux"))]
 	{
 		let meta = live_meta(pid)?;
-		if meta.uid != stencil_sys::user::uid() {
+		if meta.uid != stencil_os::user::uid() {
 			return None;
 		}
 		// Walk parent chain up to `child_pid` (bounded against cycles).
@@ -538,8 +538,8 @@ pub(super) fn validate_resume_owner(pid: u32, child_pid: Option<u32>) -> Option<
 	#[cfg(windows)]
 	{
 		let meta = live_meta(pid)?;
-		let me = stencil_sys::sid::User::current().ok()?;
-		let owner = stencil_sys::sid::User::of_process(pid).ok()?;
+		let me = stencil_os::sid::User::current().ok()?;
+		let owner = stencil_os::sid::User::of_process(pid).ok()?;
 		if !me.same(&owner) {
 			return None;
 		}
@@ -552,7 +552,7 @@ pub(super) fn validate_resume_owner(pid: u32, child_pid: Option<u32>) -> Option<
 	}
 	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 	{
-		if !stencil_sys::process::alive(pid) {
+		if !stencil_os::process::alive(pid) {
 			return None;
 		}
 		Some(ResumeOwner {
@@ -591,7 +591,7 @@ pub(super) fn same_alive(pid: u32, started: Option<u64>) -> bool {
 	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 	{
 		let _ = started;
-		stencil_sys::process::alive(pid)
+		stencil_os::process::alive(pid)
 	}
 }
 
@@ -600,7 +600,7 @@ pub(super) fn same_alive(pid: u32, started: Option<u64>) -> bool {
 fn live_meta(pid: u32) -> Option<LiveMeta> {
 	/// `SZOMB` (`sys/proc.h`).
 	const SZOMB: u32 = 5;
-	let info = stencil_sys::process::bsd_info(pid)?;
+	let info = stencil_os::process::bsd_info(pid)?;
 	if info.pbi_status == SZOMB {
 		return None;
 	}
@@ -661,7 +661,7 @@ fn same_root(pid: u32, other: u32) -> bool {
 }
 
 /// Live process metadata on Windows via `OpenProcess`, `GetExitCodeProcess`,
-/// and `stencil_sys::process::started`.
+/// and `stencil_os::process::started`.
 #[cfg(windows)]
 fn live_meta(pid: u32) -> Option<LiveMeta> {
 	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
@@ -687,7 +687,7 @@ fn live_meta(pid: u32) -> Option<LiveMeta> {
 	{
 		return None;
 	}
-	let started = stencil_sys::process::started(pid)?
+	let started = stencil_os::process::started(pid)?
 		.duration_since(std::time::UNIX_EPOCH)
 		.ok()?;
 	let micros = u64::try_from(started.as_micros()).unwrap_or(u64::MAX);
@@ -753,7 +753,7 @@ impl Job {
 	pub(super) fn signal(self, force: bool) -> bool {
 		#[cfg(unix)]
 		{
-			use stencil_sys::process::{self, Signal};
+			use stencil_os::process::{self, Signal};
 			let signal = if force {
 				Signal::Kill
 			} else {
@@ -1058,9 +1058,9 @@ mod tests {
 	impl Drop for Shell {
 		fn drop(&mut self) {
 			for child in descendants(self.pid()) {
-				let _ = stencil_sys::process::signal(child, stencil_sys::process::Signal::Kill);
+				let _ = stencil_os::process::signal(child, stencil_os::process::Signal::Kill);
 			}
-			let _ = stencil_sys::process::signal_group(self.pid(), stencil_sys::process::Signal::Kill);
+			let _ = stencil_os::process::signal_group(self.pid(), stencil_os::process::Signal::Kill);
 			let _ = self.0.wait();
 		}
 	}

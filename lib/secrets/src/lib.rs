@@ -336,11 +336,11 @@ impl Files {
 		let dir = &self.0;
 		let path = dir.join(name);
 		let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
-		stencil_sys::fs::private_dirs()
+		stencil_os::fs::private_dirs()
 			.recursive(true)
 			.create(dir)
 			.map_err(|e| file_failure(dir, &e))?;
-		let mut file = stencil_sys::fs::private_files()
+		let mut file = stencil_os::fs::private_files()
 			.write(true)
 			.create(true)
 			.truncate(true)
@@ -528,7 +528,7 @@ pub fn boot(mode: Mode) {
 pub fn use_window_store() {
 	WINDOW.get_or_init(|| {
 		let state =
-			stencil_sys::user::Env::current().state_dir(&stencil_platform::app_identity().name);
+			stencil_os::user::Env::current().state_dir(&stencil_platform::app_identity().name);
 		match (stencil_platform::secrets::stable_identity(), state) {
 			(true, Some(dir)) => Secrets(Store::Fallback(Files(dir.join("secrets").into()))),
 			(true, None) => Secrets::platform(),

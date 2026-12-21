@@ -588,10 +588,10 @@ impl Host {
 	/// Moves `path` to the Recycle Bin, without confirmation or progress UI
 	/// (`IFileOperation`). Items the Recycle Bin cannot hold would be deleted
 	/// permanently: the shell asks first, and declining fails (the free
-	/// [`trash`](stencil_sys::trash::trash), owned by this window).
+	/// [`trash`](stencil_os::trash::trash), owned by this window).
 	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
 		let owner = Some(self.shared.hwnd());
-		crate::host_trash::host_result(stencil_sys::trash::trash_owned(owner, &[path.to_path_buf()]))
+		crate::host_trash::host_result(stencil_os::trash::trash_owned(owner, &[path.to_path_buf()]))
 	}
 
 	/// Shows the Windows share sheet for `data` once the current callback

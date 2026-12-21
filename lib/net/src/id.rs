@@ -475,9 +475,7 @@ impl NodeKey {
 				};
 				// Private whatever the umask: the directory may be one an
 				// application keeps its sockets in.
-				stencil_sys::fs::private_dirs()
-					.recursive(true)
-					.create(dir)?;
+				stencil_os::fs::private_dirs().recursive(true).create(dir)?;
 				write_private(&path, &key.pkcs8())?;
 				if let Some(legacy) = &legacy {
 					tracing::info!(
@@ -713,7 +711,7 @@ fn seed(der: &[u8]) -> Option<[u8; 32]> {
 #[cfg(feature = "server")]
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	use std::io::Write as _;
-	let mut file = stencil_sys::fs::private_files()
+	let mut file = stencil_os::fs::private_files()
 		.write(true)
 		.create_new(true)
 		.open(path)?;

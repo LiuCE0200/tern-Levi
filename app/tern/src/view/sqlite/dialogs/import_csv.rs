@@ -43,11 +43,13 @@ use stencil_kit::{
 	TextField, ToastLevel, Toolbar,
 	grid::{Cell, CellKind, EditMode, GridData, GridHandle, GridModel, Header},
 };
-use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick};
 use stencil_ui::{Document, NodeId, RetainedComponent, Tag, ui};
-use stencil_window::grammar::Grammar;
 #[cfg(native)]
 use stencil_window::grammar::OnOff;
+use stencil_window::{
+	grammar::Grammar,
+	system::{DialogResult, FileFilter, OpenDialog, Pick},
+};
 use tern_icons::Icon;
 
 use super::ImportFile;

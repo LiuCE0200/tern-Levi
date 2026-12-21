@@ -39,7 +39,7 @@ pub(super) fn leave_launcher() {
 	let pid = std::process::id();
 	let unit = format!("{SCOPE}{pid}.scope");
 	let output = Command::new("busctl")
-		.env("XDG_RUNTIME_DIR", stencil_sys::user::runtime_dir())
+		.env("XDG_RUNTIME_DIR", stencil_os::user::runtime_dir())
 		.args([
 			"--user",
 			"--timeout=5s",

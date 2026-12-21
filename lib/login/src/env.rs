@@ -74,7 +74,7 @@ use std::{
 #[cfg(unix)]
 use stencil_os::path::which;
 #[cfg(unix)]
-use stencil_sys::user::Account;
+use stencil_os::user::Account;
 #[cfg(unix)]
 use stencil_thread::{Builder, Qos};
 
@@ -893,7 +893,7 @@ fn login_vars(
 	if xonsh_quiet {
 		command.env(XONSH_HISTORY_BACKEND, "dummy");
 	}
-	stencil_sys::process::in_new_session(&mut command);
+	stencil_os::process::in_new_session(&mut command);
 	let mut child = command
 		.spawn()
 		.inspect_err(|error| {
@@ -949,7 +949,7 @@ fn login_vars(
 		None => Err("no output"),
 	};
 	// The child leads its own session's process group until reaped below.
-	let _ = stencil_sys::process::signal_group(child.id(), stencil_sys::process::Signal::Kill);
+	let _ = stencil_os::process::signal_group(child.id(), stencil_os::process::Signal::Kill);
 	let _ = child.wait();
 	tracing::debug!(
 		elapsed = ?started.elapsed(),

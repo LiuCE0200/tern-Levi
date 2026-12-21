@@ -16,7 +16,7 @@
 
 use std::{fmt, path::PathBuf};
 
-use stencil_sys::trash::Trashed;
+use stencil_os::trash::Trashed;
 
 #[cfg(native)]
 mod local;
@@ -71,7 +71,7 @@ pub enum Op {
 /// Where trashed entries go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trash {
-	/// The user's trash (`stencil_sys::trash::trash`).
+	/// The user's trash (`stencil_os::trash::trash`).
 	System,
 	/// `<dir>/.tern-trash/`, for headless runs that must not touch the
 	/// user's trash; entries keep their names (numbered when taken).

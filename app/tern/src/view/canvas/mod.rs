@@ -49,13 +49,15 @@ use stencil_canvas::{
 use stencil_i18n::tr;
 use stencil_kit::{MenuData, MenuItem, Segmented, SegmentedAction, Theme, ToastLevel};
 use stencil_math::DVec2;
-use stencil_system::{DialogResult, FileFilter, OpenDialog};
 use stencil_ui::{
 	Document, NodeId, RetainedComponent, Sheet, Tag,
 	picture::{self as pictures, Picture},
 	sheet, ui,
 };
-use stencil_window::{Clipboard, ClipboardData};
+use stencil_window::{
+	Clipboard, ClipboardData,
+	system::{DialogResult, FileFilter, OpenDialog},
+};
 use tern_icons::Icon;
 
 use super::{
@@ -1497,7 +1499,7 @@ fn export_dialog(app: &mut Tern, id: u64, what: Export) {
 			tr!("blocks.canvas.canvas_file").into_owned(),
 		),
 	};
-	let dialog = stencil_system::SaveDialog {
+	let dialog = stencil_window::system::SaveDialog {
 		title:       Some(title),
 		message:     None,
 		button:      Some(button),

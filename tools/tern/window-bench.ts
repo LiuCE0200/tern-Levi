@@ -1,22 +1,38 @@
-// Tern against Ghostty as the apps you run: each in a window on this Mac's main display, on the
-// same grid with the same font, timed by the CPU (user + system) and GPU time its processes
-// spend. Ghostty is one process; Tern is its window and its session daemon, which both parse
-// what the pane prints. Run it on an otherwise idle machine and leave the windows be.
+// Tern against Ghostty, kitty and iTerm2 as the apps you run: each in a window on this Mac's main
+// display, on the same grid with the same font, timed by the CPU (user + system) and GPU time
+// the processes that carry the stream spend, per role. Tern is its window and its session
+// daemon, which both parse what the pane prints (`window`, `daemon`); Ghostty and kitty are one
+// process each (`ghostty`, `kitty`; kitty's idle `kitten __atexit__` helper isn't counted);
+// iTerm2 is its app, which reads the pane's pty itself, parses and draws (`iterm2`), and the
+// iTermServer that started the pane's command and keeps its pty open for the app to survive a
+// restart (`server`, next to nothing while output streams). Run it on an otherwise idle machine
+// and leave the windows be.
 //
 //   just tern-window-bench stream [--corpus a,b] [--size MiB] [--runs N] [--warmup N]
-//                                 [--scrollback N] [--window WxH] [--bin PATH] [--ghostty APP]
-//                                 [--save NAME]
-//   just tern-window-bench omp [--runs N] [--scrollback N] [--window WxH] [--bin PATH]
-//                              [--ghostty APP] [--save NAME]
+//                                 [--apps LIST] [--scrollback N] [--window WxH] [--bin PATH]
+//                                 [--ghostty APP] [--kitty APP] [--iterm APP] [--save NAME]
+//   just tern-window-bench omp [--runs N] [--apps LIST] [--scrollback N] [--window WxH]
+//                              [--bin PATH] [--ghostty APP] [--kitty APP] [--iterm APP]
+//                              [--save NAME]
 //
-// The setup is Tern's baked profile (app/tern/src/profile.rs), opaque: Tern's window at
-// --window points (default 1440x900, its default size) sets the grid, and Ghostty opens on that
-// grid at the same place, both with SF Mono 13, 10 pt padding, +calt +liga, a blinking block
-// cursor, --scrollback rows (default 200000, Tern's; Ghostty's byte limit lifted), and programs
-// kept from the clipboard and from desktop notifications. Tern (--bin, default
-// target/release/tern) gets a private daemon and otherwise default settings, Ghostty (--ghostty,
-// default /Applications/Ghostty.app) none of the user's config. In each, window-bench.sh
-// carries out the harness's commands from inside the terminal.
+// --apps picks which of ghostty, kitty and iterm2 run against Tern (default all three); Tern
+// always runs. The setup is Tern's baked profile (app/tern/src/profile.rs), opaque: Tern's
+// window at --window points (default 1440x900, its default size) sets the grid, and every other
+// app opens on that grid at the same place, all with SF Mono 13, 10 pt padding, ligatures on
+// (except iTerm2's, see tools/tern/apps.ts), a blinking block cursor, --scrollback rows
+// (default 200000, Tern's; Ghostty's byte limit lifted), and programs kept from the clipboard
+// and from desktop notifications; otherwise each app's defaults. Tern (--bin, default
+// target/release/tern) gets a private daemon and otherwise default settings; Ghostty
+// (--ghostty, default /Applications/Ghostty.app) and kitty (--kitty, default
+// /Applications/kitty.app) start from flags with none of the user's config, kitty's config
+// directory a scratch one. iTerm2 (--iterm, default /Applications/iTerm.app) reads only its
+// preferences domain, so the benchmark takes the domain over while it runs: it refuses to start
+// while iTerm2 runs, sets the user's preferences aside in target/window-bench/iterm2-restore.json,
+// writes its own (one profile, apps.ts) before each window, and afterwards puts the user's back
+// and removes the iTerm2 state directories it made (a run that died is undone by the next). The
+// apps other than Tern start through `open`, without the variables that name the terminal the
+// harness runs in, as from the Dock. In each, window-bench.sh carries out the harness's
+// commands from inside the terminal.
 //
 // stream: every corpus of tools/tern/corpora.ts (--corpus, default all; --size MiB, default 32)
 // is `cat` into each app, --warmup times unmeasured, then --runs times (defaults 1 and 3), each
@@ -28,25 +44,28 @@
 // on until the app settles (two seconds in a row, each under a fifth of a core and alike), so
 // work it defers counts (Ghostty compresses its scrollback once output has been quiet for
 // 250 ms; the CPU column shows the deferred share in brackets), but not what it spends idling
-// on the screen the stream left, which `idle after` shows in % of a core.
+// on the screen the stream left, which `idle after` shows in % of a core. Prints each app's
+// medians per corpus and Tern's MB/s against each other app's.
 //
 // omp: one turn of omp (the `omp` on PATH) against tools/tern/omp-rig.ts's fake model over this
 // repository: thinking, text and grep, read and bash calls, then a long Markdown answer, all
-// cut from the spec text embedded as `SPEC`. omp's ANSI renderer runs in Ghostty (`ghostty`) and
-// in Tern (`tern-tui`, PI_TUI_NATIVE=0); the Tern Surface Protocol in Tern (`tern-tsp`). Each
-// run opens a fresh window and starts omp with the prompt on its command line under script(1),
-// which records every byte omp writes and reads, timed; the apps take turns, --runs times
-// (default 3). `startup` runs from launching omp to its first model request, `turn` from there
-// to 3 s after the last reply streamed. Prints the median CPU of the terminal and of omp (its
-// own process; tools run in others), the terminal's GPU and the bytes each way.
+// cut from the spec text embedded as `SPEC`. omp's ANSI renderer runs in Ghostty (`ghostty`),
+// kitty (`kitty`), iTerm2 (`iterm2`) and Tern (`tern-tui`, PI_TUI_NATIVE=0); the Tern Surface
+// Protocol in Tern (`tern-tsp`). Each run opens a fresh window and starts omp with the prompt on
+// its command line under script(1), which records every byte omp writes and reads, timed; the
+// apps take turns, --runs times (default 3). `startup` runs from launching omp to its first
+// model request, `turn` from there to 3 s after the last reply streamed. Prints the median CPU
+// of the terminal and of omp (its own process; tools run in others), the terminal's GPU and the
+// bytes each way.
 //
 // Every sample goes to target/window-bench/<scenario>.json (and <scenario>-NAME.json with
-// --save NAME).
+// --save NAME), keyed by app.
 import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { $ } from 'bun';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { ghosttyFlags, ternSettings } from './apps';
+import { ghosttyFlags, itermPrefs, kittyFlags, ternSettings } from './apps';
 import { CORPORA, corpus, corpusPath, quote, ROOT, sha256 } from './corpora';
 import { Model, ompHome, paneEnv, type Reply, trim } from './omp-rig';
 
@@ -75,7 +94,7 @@ const TAIL_MS = 3000;
 
 const [scenario = '', ...args] = process.argv.slice(2);
 /** Each scenario's options, all taking a value. */
-const COMMON = ['--runs', '--scrollback', '--window', '--bin', '--ghostty', '--save'];
+const COMMON = ['--runs', '--apps', '--scrollback', '--window', '--bin', '--ghostty', '--kitty', '--iterm', '--save'];
 const FLAGS: Record<string, string[]> = {
    stream: [...COMMON, '--corpus', '--size', '--warmup'],
    omp: COMMON,
@@ -101,11 +120,28 @@ const scrollback = integer('--scrollback', '200000', 0);
 const [, width = '', height = ''] = /^(\d+)x(\d+)$/.exec(option('--window', '1440x900')) ?? [];
 if (!width || !height) throw new Error('--window: expected WxH in points, e.g. 1440x900');
 const bin = resolve(option('--bin', join(ROOT, 'target', 'release', 'tern')));
-const ghosttyApp = resolve(option('--ghostty', '/Applications/Ghostty.app'));
+/** Each app Tern can run against: the option naming its bundle, and the default. */
+const BUNDLE_FLAGS: Record<Other, [string, string]> = {
+   ghostty: ['--ghostty', '/Applications/Ghostty.app'],
+   kitty: ['--kitty', '/Applications/kitty.app'],
+   iterm2: ['--iterm', '/Applications/iTerm.app'],
+};
+const known = Object.keys(BUNDLE_FLAGS);
+const others = option('--apps', known.join(',')).split(',') as Other[];
+for (const app of others) if (!known.includes(app)) throw new Error(`--apps: unknown app ${app}; have ${known.join(', ')}`);
+if (new Set(others).size !== others.length) throw new Error('--apps: duplicate app');
+/** The apps compared, Tern last. */
+const APPS: App[] = [...others, 'tern'];
 const save = option('--save', '');
 if (save && !/^[\w-]+$/.test(save)) throw new Error('--save: expected letters, numbers, _ or -');
 if (!existsSync(bin)) throw new Error(`no ${bin}: build it (cargo build --release -p tern) or pass --bin`);
-if (!existsSync(ghosttyApp)) throw new Error(`no ${ghosttyApp}: pass --ghostty`);
+/** Each compared app's bundle. */
+const bundles = {} as Record<Other, string>;
+for (const app of others) {
+   const [flag, fallback] = BUNDLE_FLAGS[app];
+   bundles[app] = resolve(option(flag, fallback));
+   if (!existsSync(bundles[app])) throw new Error(`no ${bundles[app]}: pass ${flag}`);
+}
 // ---------------------------------------------------------------------------------------------
 // What processes spend
 
@@ -141,7 +177,10 @@ async function gpu() {
    return times;
 }
 
-/** Processes by role: Ghostty's `ghostty`; Tern's `window` and `daemon`; `omp`. */
+/**
+ * Processes by role: Ghostty's `ghostty`; kitty's `kitty`; iTerm2's `iterm2` and `server`; Tern's
+ * `window` and `daemon`; `omp`.
+ */
 type Pids = Record<string, number>;
 /** CPU and GPU seconds per role, at `at` (`performance.now()`). */
 interface Sample {
@@ -261,7 +300,9 @@ async function settle(pids: Pids, ms = 60_000) {
 // ---------------------------------------------------------------------------------------------
 // The terminals
 
-type App = 'ghostty' | 'tern';
+/** The apps Tern runs against. */
+type Other = 'ghostty' | 'kitty' | 'iterm2';
+type App = Other | 'tern';
 
 /** A window's frame on screen (points, from the main display's top left). */
 interface Frame {
@@ -271,13 +312,17 @@ interface Frame {
    height: number;
 }
 
-/** The main display (points) and the inset of its visible area (menu bar, Dock). */
+/**
+ * The main display (points), the inset of its visible area (menu bar, Dock) and the height of a
+ * standard window's title bar.
+ */
 interface Display {
    width: number;
    height: number;
    scale: number;
    left: number;
    top: number;
+   titlebar: number;
 }
 
 /** Where a terminal's window is and the grid it holds. */
@@ -306,6 +351,7 @@ const open = new Set<Terminal>();
 const scratches = new Set<string>();
 process.on('SIGINT', () => {
    for (const term of open) term.kill();
+   restoreIterm();
    sweep();
    process.exit(130);
 });
@@ -398,7 +444,8 @@ function frameOf(pid: number) {
       const [f, v] = [main.frame, main.visibleFrame];
       JSON.stringify({
          windows: windows.filter(w => w.kCGWindowOwnerPID === ${pid} && w.kCGWindowLayer === 0).map(w => w.kCGWindowBounds),
-         display: { width: f.size.width, height: f.size.height, scale: main.backingScaleFactor, left: v.origin.x - f.origin.x, top: f.origin.y + f.size.height - v.origin.y - v.size.height },
+         display: { width: f.size.width, height: f.size.height, scale: main.backingScaleFactor, left: v.origin.x - f.origin.x, top: f.origin.y + f.size.height - v.origin.y - v.size.height,
+            titlebar: $.NSWindow.frameRectForContentRectStyleMask($.NSMakeRect(0, 0, 100, 100), 1 /* titled */).size.height - 100 },
       });`;
    const run = Bun.spawnSync(['osascript', '-l', 'JavaScript', '-e', jxa]);
    const { windows, display }: { windows: { X: number; Y: number; Width: number; Height: number }[]; display: Display } = JSON.parse(run.stdout.toString());
@@ -457,7 +504,7 @@ async function openTern(dir: string): Promise<Terminal> {
       pids: { window: window.pid },
       grid: '',
       frame: { x: 0, y: 0, width: 0, height: 0 },
-      display: { width: 0, height: 0, scale: 0, left: 0, top: 0 },
+      display: { width: 0, height: 0, scale: 0, left: 0, top: 0, titlebar: 0 },
       send: (verb, arg, ms) => driver.send(verb, arg, ms),
       async close() {
          if (closed) return;
@@ -495,26 +542,107 @@ async function openTern(dir: string): Promise<Terminal> {
    }
 }
 
-/** Ghostty on Tern's grid with its window where Tern's was, running window-bench.sh in `dir`. */
-async function openGhostty(dir: string, tern: Placement): Promise<Terminal> {
+/**
+ * The harness's environment without what names the terminal it runs in, for the apps `open`
+ * starts (it hands its environment on): each sets its own, as when started from the Dock.
+ */
+const APP_ENV: Record<string, string | undefined> = {};
+for (const name in process.env) {
+   if (!/^(TERM|TERM_PROGRAM|TERM_PROGRAM_VERSION|TERM_SESSION_ID|TERM_FEATURES|TERMINFO|TERMINFO_DIRS|COLORTERM)$|^(TERN|KITTY|ITERM|GHOSTTY|WEZTERM)_|^LC_TERMINAL/.test(name)) APP_ENV[name] = process.env[name];
+}
+
+const ITERM_DOMAIN = 'com.googlecode.iterm2';
+/**
+ * The user's iTerm2 preferences (a `defaults export`, or null when there were none) and the
+ * iTerm2 state directories that didn't exist, kept while the benchmark owns the domain.
+ */
+const ITERM_RESTORE = join(OUT, 'iterm2-restore.json');
+/** Where iTerm2 keeps state outside its preferences domain. */
+const ITERM_STATE = ['Library/Application Support/iTerm2', 'Library/Caches/com.googlecode.iterm2', '.config/iterm2'];
+
+/** Sets the user's iTerm2 preferences aside, refusing while iTerm2 runs; restoreIterm undoes it. */
+function takeIterm() {
+   restoreIterm();
+   if (pgrep(`${bundles.iterm2}/Contents/MacOS/iTerm2`)) throw new Error('iTerm2 is running: quit it first (the benchmark takes its preferences over while it runs)');
+   const exported = Bun.spawnSync(['defaults', 'export', ITERM_DOMAIN, '-']);
+   // An empty domain is as good as none.
+   const prefs = exported.exitCode === 0 && exported.stdout.includes('<key>') ? exported.stdout.toString() : null;
+   const made = ITERM_STATE.map(path => join(homedir(), path)).filter(path => !existsSync(path));
+   mkdirSync(OUT, { recursive: true });
+   writeFileSync(ITERM_RESTORE, JSON.stringify({ prefs, made }));
+}
+
+/** Puts back the user's iTerm2 preferences that takeIterm (this run's or a dead one's) set aside. */
+function restoreIterm() {
+   if (!existsSync(ITERM_RESTORE)) return;
+   const { prefs, made }: { prefs: string | null; made: string[] } = JSON.parse(readFileSync(ITERM_RESTORE, 'utf8'));
+   Bun.spawnSync(['defaults', 'delete', ITERM_DOMAIN]);
+   if (prefs === null) {
+      // A moment after `defaults delete`, cfprefsd writes the domain's file back holding an empty
+      // dictionary; once it has, the file goes too.
+      const file = join(homedir(), 'Library', 'Preferences', `${ITERM_DOMAIN}.plist`);
+      const end = performance.now() + 3000;
+      while (performance.now() < end && Bun.spawnSync(['plutil', '-convert', 'json', '-o', '-', file]).stdout.toString().trim() !== '{}') Bun.sleepSync(50);
+      rmSync(file, { force: true });
+   } else if (Bun.spawnSync(['defaults', 'import', ITERM_DOMAIN, '-'], { stdin: Buffer.from(prefs) }).exitCode !== 0) {
+      throw new Error(`couldn't put iTerm2's preferences back: they wait in ${ITERM_RESTORE}`);
+   }
+   for (const path of made) rmSync(path, { recursive: true, force: true });
+   rmSync(ITERM_RESTORE);
+}
+
+/** The nearest ancestor of `pid` whose executable path matches `name`. */
+function ancestor(pid: number, name: RegExp) {
+   for (let at = pid; ; ) {
+      const [, ppid = '', comm = ''] = /^\s*(\d+)\s+(.*)$/.exec(Bun.spawnSync(['ps', '-o', 'ppid=,comm=', '-p', String(at)]).stdout.toString().trim()) ?? [];
+      if (at !== pid && name.test(comm)) return at;
+      at = Number(ppid);
+      if (at <= 1) throw new Error(`process ${pid} has no ancestor matching ${name}`);
+   }
+}
+
+/**
+ * `app` (not Tern) on Tern's grid with its window where Tern's was, running window-bench.sh in
+ * `dir`, started through `open`.
+ */
+async function openApp(app: Other, dir: string, tern: Placement): Promise<Terminal> {
    const driver = new Driver(join(dir, 'driver'));
-   const config = [
-      ...ghosttyFlags(scrollback, tern.grid),
-      // From the top left of the main display's visible area.
-      `--window-position-x=${tern.frame.x - tern.display.left}`,
-      `--window-position-y=${tern.frame.y - tern.display.top}`,
-      // Names this instance's process; harmless otherwise.
-      `--working-directory=${dir}`,
-      '-e',
-      ...driver.command,
-   ];
-   const opened = Bun.spawnSync(['open', '-n', '-a', ghosttyApp, '--args', ...config]);
-   if (opened.exitCode !== 0) throw new Error(`open ${ghosttyApp}: ${opened.stderr.toString().trim()}`);
-   const pid = await until(() => pgrep(`--working-directory=${dir}`), 15_000, 'Ghostty never started', 25);
+   // From the top left of the main display's visible area.
+   const [x, y] = [tern.frame.x - tern.display.left, tern.frame.y - tern.display.top];
+   /** `open`'s options and the app's arguments; a pattern that finds this instance's process. */
+   let launch: { options: string[]; args: string[]; pattern: string };
+   if (app === 'ghostty') {
+      // --working-directory names this instance's process; harmless otherwise.
+      const args = [...ghosttyFlags(scrollback, tern.grid), `--window-position-x=${x}`, `--window-position-y=${y}`, `--working-directory=${dir}`, '-e', ...driver.command];
+      launch = { options: [], args, pattern: `--working-directory=${dir}` };
+   } else if (app === 'kitty') {
+      const config = join(dir, 'kitty');
+      mkdirSync(config);
+      // The content's top left, from the main display's top left.
+      const position = `--position=${tern.frame.x}x${tern.frame.y + tern.display.titlebar}`;
+      const args = [...kittyFlags(scrollback, tern.grid), position, `--directory=${dir}`, ...driver.command];
+      launch = { options: ['--env', `KITTY_CONFIG_DIRECTORY=${config}`], args, pattern: `--directory=${dir}` };
+   } else {
+      // The pane runs the script as its command: one path, nothing for iTerm2 to split.
+      const shell = join(dir, 'shell');
+      writeFileSync(shell, `#!/bin/sh\nexec ${driver.command.map(quote).join(' ')}\n`, { mode: 0o755 });
+      const prefs = join(dir, 'iterm2.plist');
+      writeFileSync(prefs, JSON.stringify(itermPrefs(bundles.iterm2, scrollback, tern.grid, shell)));
+      Bun.spawnSync(['defaults', 'delete', ITERM_DOMAIN]);
+      for (const command of [['plutil', '-convert', 'xml1', prefs], ['defaults', 'import', ITERM_DOMAIN, prefs]]) {
+         const run = Bun.spawnSync(command);
+         if (run.exitCode !== 0) throw new Error(`${command.join(' ')}: ${run.stderr.toString().trim()}`);
+      }
+      // An argument iTerm2 only files under its defaults for this launch, naming its process.
+      launch = { options: [], args: ['-WindowBenchDir', dir], pattern: `-WindowBenchDir ${dir}` };
+   }
+   const opened = Bun.spawnSync(['open', '-n', '-a', bundles[app], ...launch.options, '--args', ...launch.args], { env: APP_ENV });
+   if (opened.exitCode !== 0) throw new Error(`open ${bundles[app]}: ${opened.stderr.toString().trim()}`);
+   const pid = await until(() => pgrep(launch.pattern), 15_000, `${app} never started`, 25);
    let closed = false;
    const term: Terminal = {
-      app: 'ghostty',
-      pids: { ghostty: pid },
+      app,
+      pids: { [app]: pid },
       grid: '',
       frame: { x: 0, y: 0, width: 0, height: 0 },
       display: tern.display,
@@ -525,25 +653,34 @@ async function openGhostty(dir: string, tern: Placement): Promise<Terminal> {
          open.delete(term);
          await Promise.race([driver.send('exit', '', 3000).catch(() => undefined), Bun.sleep(3000)]);
          const gone = () => {
-            try {
-               process.kill(pid, 0);
-               return undefined;
-            } catch {
-               return true;
+            for (const role in term.pids) {
+               try {
+                  process.kill(term.pids[role] ?? 0, 0);
+                  return undefined;
+               } catch {
+                  // This one has quit.
+               }
             }
+            return true;
          };
          await until(gone, 10_000, '', 50).catch(() => term.kill());
       },
       kill() {
          open.delete(term);
-         kill(pid, 'SIGKILL');
+         for (const role in term.pids) kill(term.pids[role] ?? 0, 'SIGKILL');
       },
    };
    open.add(term);
    try {
       await driver.answer(0);
+      if (app === 'iterm2') {
+         term.pids.server = ancestor(await until(() => pgrep(`${DRIVER} ${join(dir, 'driver')}`), 5000, 'no window-bench.sh'), /iTermServer/);
+         const move = join(dir, 'move.sh');
+         writeFileSync(move, `printf '\\033[3;${x};${y}t'\n`);
+         await driver.send('run', move);
+      }
       // Ghostty sizes its window once the command runs.
-      term.grid = await gridOf(driver, 'ghostty', tern.grid);
+      term.grid = await gridOf(driver, app, tern.grid);
       Object.assign(term, frameOf(pid));
       return term;
    } catch (error) {
@@ -552,9 +689,7 @@ async function openGhostty(dir: string, tern: Placement): Promise<Terminal> {
    }
 }
 
-const APPS: App[] = ['ghostty', 'tern'];
-
-/** Tern's window at --window, which Ghostty then copies: its grid, frame and display. */
+/** Tern's window at --window, which the other apps then copy: its grid, frame and display. */
 async function calibrate(): Promise<Placement> {
    const dir = scratch();
    try {
@@ -568,7 +703,7 @@ async function calibrate(): Promise<Placement> {
 
 /** `app` in a fresh window in `dir`, on the calibrated grid. */
 async function launch(app: App, dir: string, placement: Placement) {
-   const term = app === 'tern' ? await openTern(dir) : await openGhostty(dir, placement);
+   const term = app === 'tern' ? await openTern(dir) : await openApp(app, dir, placement);
    if (term.grid !== placement.grid) {
       await term.close();
       throw new Error(`${app} came up on the grid ${term.grid}, not ${placement.grid}`);
@@ -586,8 +721,21 @@ async function setup(placement: Placement) {
       window: { width: Number(width), height: Number(height) },
       grid: placement.grid,
       scrollback,
+      apps: APPS,
       tern: { bin, sha256: await sha256(bin), settings: TERN_SETTINGS },
-      ghostty: { app: ghosttyApp, version: text(join(ghosttyApp, 'Contents', 'MacOS', 'ghostty'), '+version').split('\n')[0] },
+      ...Object.fromEntries(
+         others.map(app => {
+            const at = bundles[app];
+            const version =
+               app === 'ghostty'
+                  ? text(join(at, 'Contents', 'MacOS', 'ghostty'), '+version').split('\n')[0]
+                  : app === 'kitty'
+                    ? // `kitty 0.51.1 created by Kovid Goyal`
+                      text(join(at, 'Contents', 'MacOS', 'kitty'), '--version').split(' created by ')[0]
+                    : `iTerm2 ${text('plutil', '-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', join(at, 'Contents', 'Info.plist'))}`;
+            return [app, { app: at, version }];
+         }),
+      ),
    };
 }
 
@@ -726,24 +874,25 @@ async function stream() {
    }
    const placement = await calibrate();
    const about = await setup(placement);
-   console.error(`stream: ${names.join(', ')} (${mib} MiB), ${warmup} warmup + ${runs} runs per app; grid ${placement.grid} (rows cols), ${about.machine}`);
-   const samples: Record<string, Record<App, StreamRun[]>> = {};
+   console.error(`stream: ${names.join(', ')} (${mib} MiB) in ${APPS.join(', ')}, ${warmup} warmup + ${runs} runs per app; grid ${placement.grid} (rows cols), ${about.machine}`);
+   const samples: Record<string, Partial<Record<App, StreamRun[]>>> = {};
    const frames: Record<string, Partial<Record<App, Frame>>> = {};
    for (const [i, name] of names.entries()) {
       const { path, bytes } = corpora[name] ?? { path: '', bytes: 0 };
-      const runsOf: Record<App, StreamRun[]> = { ghostty: [], tern: [] };
+      const runsOf: Partial<Record<App, StreamRun[]>> = {};
       const framesOf: Partial<Record<App, Frame>> = {};
       samples[name] = runsOf;
       frames[name] = framesOf;
       // The apps take turns going first.
-      for (const app of i % 2 === 0 ? APPS : APPS.toReversed()) {
+      const first = i % APPS.length;
+      for (const app of [...APPS.slice(first), ...APPS.slice(0, first)]) {
          const dir = scratch();
          try {
             const term = await launch(app, dir, placement);
             framesOf[app] = term.frame;
             for (let run = -warmup; run < runs; run++) {
                const measured = await streamOnce(term, path);
-               if (run >= 0) runsOf[app].push(measured);
+               if (run >= 0) (runsOf[app] ??= []).push(measured);
                const label = run < 0 ? 'warmup' : `run ${run + 1}/${runs}`;
                const { cpu, gpu, idle } = measured;
                console.error(
@@ -757,12 +906,15 @@ async function stream() {
       }
    }
 
-   const medians: Record<string, Record<App, { mbps: number; cpu: number; deferred: number; gpu: number; idle: number }>> = {};
-   const header = ['corpus', 'MB', 'ghostty MB/s', 'tern MB/s', 'tern/ghostty', 'ghostty CPU s (deferred)', 'tern CPU s (deferred)'];
-   console.log([...header, 'ghostty GPU ms', 'tern GPU ms', 'ghostty idle after %', 'tern idle after %'].join('\t'));
+   type Medians = { mbps: number; cpu: number; deferred: number; gpu: number; idle: number };
+   const medians: Record<string, Partial<Record<App, Medians>>> = {};
+   const columns = (label: string) => APPS.map(app => `${app} ${label}`);
+   const header = ['corpus', 'MB', ...columns('MB/s'), ...others.map(app => `tern/${app}`), ...columns('CPU s (deferred)')];
+   console.log([...header, ...columns('GPU ms'), ...columns('idle after %')].join('\t'));
    for (const name of names) {
       const bytes = corpora[name]?.bytes ?? 0;
-      const of = (app: App) => {
+      // In APPS' order, Tern last.
+      const rows: Medians[] = APPS.map(app => {
          const runsOf = samples[name]?.[app] ?? [];
          return {
             mbps: bytes / 1e6 / median(runsOf.map(run => run.seconds)),
@@ -771,12 +923,12 @@ async function stream() {
             gpu: median(runsOf.map(run => sum(run.gpu))),
             idle: median(runsOf.map(run => sum(run.idle.cpu))),
          };
-      };
-      const [ghostty, tern] = [of('ghostty'), of('tern')];
-      medians[name] = { ghostty, tern };
-      const cpuCell = ({ cpu, deferred }: { cpu: number; deferred: number }) => `${cpu.toFixed(3)} (${deferred.toFixed(3)})`;
-      const cells = [name, (bytes / 1e6).toFixed(1), ghostty.mbps.toFixed(1), tern.mbps.toFixed(1), `${(tern.mbps / ghostty.mbps).toFixed(3)}×`, cpuCell(ghostty), cpuCell(tern)];
-      console.log([...cells, (ghostty.gpu * 1000).toFixed(1), (tern.gpu * 1000).toFixed(1), (ghostty.idle * 100).toFixed(1), (tern.idle * 100).toFixed(1)].join('\t'));
+      });
+      medians[name] = Object.fromEntries(APPS.map((app, k) => [app, rows[k]]));
+      const tern = rows.at(-1)?.mbps ?? NaN;
+      const cells = [name, (bytes / 1e6).toFixed(1), ...rows.map(m => m.mbps.toFixed(1)), ...rows.slice(0, -1).map(m => `${(tern / m.mbps).toFixed(3)}×`)];
+      cells.push(...rows.map(m => `${m.cpu.toFixed(3)} (${m.deferred.toFixed(3)})`), ...rows.map(m => (m.gpu * 1000).toFixed(1)), ...rows.map(m => (m.idle * 100).toFixed(1)));
+      console.log(cells.join('\t'));
    }
    write('stream', { scenario: 'stream', ...about, mib, runs, warmup, corpora, frames, medians, samples });
 }
@@ -802,6 +954,8 @@ const ANSWER = 5000;
 /** Where omp runs and the renderer it picks there. */
 const OMP: Record<string, { app: App; env: Record<string, string> }> = {
    ghostty: { app: 'ghostty', env: {} },
+   kitty: { app: 'kitty', env: {} },
+   iterm2: { app: 'iterm2', env: {} },
    'tern-tui': { app: 'tern', env: { PI_TUI_NATIVE: '0' } },
    'tern-tsp': { app: 'tern', env: {} },
 };
@@ -1012,7 +1166,7 @@ async function ompTurns() {
    const about = await setup(placement);
    const version = Bun.spawnSync([omp, '--version']).stdout.toString().trim();
    console.error(`omp: ${version}, ${replies.length} replies, ${runs} runs per app; grid ${placement.grid} (rows cols), ${about.machine}`);
-   const configs = Object.keys(OMP);
+   const configs = Object.keys(OMP).filter(config => APPS.includes(OMP[config]?.app ?? 'tern'));
    const samples: Record<string, OmpRun[]> = {};
    for (let run = 0; run < runs; run++) {
       // The apps take turns going first.
@@ -1049,8 +1203,10 @@ async function ompTurns() {
 }
 
 try {
+   if (others.includes('iterm2')) takeIterm();
    await (scenario === 'stream' ? stream() : ompTurns());
 } finally {
    for (const term of open) term.kill();
+   restoreIterm();
    sweep();
 }

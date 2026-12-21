@@ -1095,7 +1095,7 @@ fn unconnected(app: &Tern) -> Vec<crate::daemon::remote::SavedHost> {
 /// Hosts' saved rows and the palette's Forget saved host… call it.
 #[cfg(native)]
 pub(crate) fn forget_saved(app: &mut Tern, spec: &crate::daemon::remote::HostSpec, name: &str) {
-	use stencil_system::{DialogResult, MessageBox, MessageKind};
+	use stencil_window::system::{DialogResult, MessageBox, MessageKind};
 	let address = spec.to_string();
 	let who = if name == address {
 		address

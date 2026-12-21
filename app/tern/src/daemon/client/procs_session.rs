@@ -114,7 +114,7 @@ impl ProcsSession {
 	/// Sends `signal` to each of `targets` (id, name and birth) on the host,
 	/// which signals only the process born then; how it went comes as a
 	/// [`crate::daemon::procs::ProcsReply::Signaled`].
-	pub fn signal(&self, signal: stencil_sys::process::Signal, targets: Vec<(u32, String, u64)>) {
+	pub fn signal(&self, signal: stencil_os::process::Signal, targets: Vec<(u32, String, u64)>) {
 		let (targets, born) = targets
 			.into_iter()
 			.map(|(pid, name, born)| ((pid, name), born))

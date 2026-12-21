@@ -143,7 +143,7 @@ use flume::{Receiver, RecvTimeoutError, Sender};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use stencil_encoding::hex;
-use stencil_sys::user::Env;
+use stencil_os::user::Env;
 use stencil_thread::Wake;
 
 use crate::{
@@ -1086,7 +1086,7 @@ pub fn replaced(exe: &Path) -> bool {
 /// iCloud Drive and Tern's other grants. Elsewhere nothing needs the path.
 #[cfg(target_os = "macos")]
 fn runs_from(path: &Path) -> bool {
-	stencil_sys::process::executables()
+	stencil_os::process::executables()
 		.iter()
 		.any(|exe| exe.starts_with(path))
 }
@@ -1110,7 +1110,7 @@ fn remove(path: &Path) -> io::Result<()> {
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 	let meta = from.symlink_metadata()?;
 	if meta.is_symlink() {
-		return stencil_sys::fs::copy_link(from, to);
+		return stencil_os::fs::copy_link(from, to);
 	}
 	if meta.is_dir() {
 		fs::create_dir(to)?;
@@ -1127,7 +1127,7 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 fn link_tree(from: &Path, to: &Path) -> io::Result<()> {
 	let meta = from.symlink_metadata()?;
 	if meta.is_symlink() {
-		return stencil_sys::fs::copy_link(from, to);
+		return stencil_os::fs::copy_link(from, to);
 	}
 	if meta.is_dir() {
 		fs::create_dir(to)?;
@@ -1335,7 +1335,7 @@ fn unpack(archive: &Path, root: &Path) -> Result<(), String> {
 		c.arg("-xzf").arg(archive).arg("-C").arg(root);
 		c
 	};
-	let output = stencil_sys::console::windowless(&mut command)
+	let output = stencil_os::console::windowless(&mut command)
 		.stdin(Stdio::null())
 		.output()
 		.map_err(|e| {
@@ -2419,7 +2419,7 @@ pub(crate) fn install_offer(
 )]
 fn root_owned_if_root(root: &Path) -> Result<(), String> {
 	#[cfg(unix)]
-	if stencil_sys::user::is_root() {
+	if stencil_os::user::is_root() {
 		return make_root_only(root).map_err(|e| format!("{}: {e}", root.display()));
 	}
 	let _ = root;
@@ -2673,7 +2673,7 @@ pub fn await_predecessor() -> bool {
 		return true;
 	};
 	let _span = tracing::debug_span!("update_await_predecessor", pid).entered();
-	let gone = stencil_sys::process::exited_within(pid, PREDECESSOR_EXIT);
+	let gone = stencil_os::process::exited_within(pid, PREDECESSOR_EXIT);
 	if !gone {
 		tracing::warn!(pid, "the Tern this restart replaces is still running");
 	}
@@ -2691,7 +2691,7 @@ pub fn after_predecessor(then: impl FnOnce() + Send + 'static) {
 	};
 	let spawned = stencil_thread::Builder::new("tern-predecessor", stencil_thread::Qos::Background)
 		.spawn(move || {
-			while !stencil_sys::process::exited_within(pid, Duration::from_hours(1)) {}
+			while !stencil_os::process::exited_within(pid, Duration::from_hours(1)) {}
 			tracing::info!(pid, "the Tern this restart replaces exited");
 			then();
 		});

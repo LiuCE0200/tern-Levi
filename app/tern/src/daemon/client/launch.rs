@@ -27,7 +27,7 @@ pub(in crate::daemon) fn gone_within(socket: &Path, wait: Duration) -> bool {
 /// accepts connections after both signals.
 #[cfg(unix)]
 pub(in crate::daemon) fn stop(pid: u32, socket: &Path) -> Result<(), String> {
-	use stencil_sys::process::{Signal, signal};
+	use stencil_os::process::{Signal, signal};
 
 	outlive_pane(socket);
 	for sent in [Signal::Terminate, Signal::Kill] {
@@ -77,7 +77,7 @@ pub(in crate::daemon) fn outlive_pane(socket: &Path) {
 /// could not be opened or terminated, or did not exit).
 #[cfg(windows)]
 pub(in crate::daemon) fn stop(pid: u32, socket: &Path) -> Result<(), String> {
-	use stencil_sys::process::{Signal, signal};
+	use stencil_os::process::{Signal, signal};
 
 	// A failure (the daemon may be exiting already) shows in whether the
 	// pipe goes.
@@ -175,7 +175,7 @@ pub(in crate::daemon) fn spawn_daemon(exe: &Path, socket: &Path) -> io::Result<(
 		use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, DETACHED_PROCESS};
 		// No new process group: it would start the daemon ignoring Ctrl+C,
 		// which each pane spawn has to undo for its program
-		// (`stencil_sys::console::heed_ctrl_c`).
+		// (`stencil_os::console::heed_ctrl_c`).
 		command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
 	}
 	let mut child = command.spawn().inspect_err(|error| {

@@ -1650,7 +1650,7 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 		Action::CopyBranch(name) => menus::copy(app, &name),
 		Action::SavePatch(id) => dialog::open(app, origin, Form::SavePatch { id }),
 		Action::Lfs(op) => git(app, Op::Lfs(op)),
-		Action::Refresh => app.session.repos.refresh(&origin.root),
+		Action::Refresh => app.session.repos.reload(&origin.root),
 		Action::JumpHead => {
 			let head = app
 				.session

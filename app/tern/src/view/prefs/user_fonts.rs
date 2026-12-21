@@ -11,9 +11,9 @@ use stencil_i18n::tr;
 #[cfg(target_os = "android")]
 use stencil_kit::{ToastLevel, prefs::actions};
 #[cfg(target_os = "android")]
-use stencil_system::{DialogResult, OpenDialog, PickSource};
-#[cfg(target_os = "android")]
 use stencil_ui::{Blob, Document, NodeId, Tag, ui};
+#[cfg(target_os = "android")]
+use stencil_window::system::{DialogResult, OpenDialog, PickSource};
 #[cfg(target_os = "android")]
 use tern_icons::Icon;
 

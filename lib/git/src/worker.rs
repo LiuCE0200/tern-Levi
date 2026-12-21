@@ -9,9 +9,11 @@
 //! before a queued mutation. Consecutive queued [`Job::Refresh`]es run
 //! once, and a newer diff, detail or file request drops the queued older one
 //! of its kind (the UI only wants the latest); a newer diff also cancels the
-//! one streaming. Events under ticket 0 answer a refresh the worker queued
-//! itself (an ovnfs checkout's change count landed different).
+//! one streaming. Ticket 0 carries the worker's own refreshes and linked
+//! worktree change counts.
 
+#[cfg(all(desktop, test))]
+pub(crate) use runner::WATCHED_WORKTREES;
 #[cfg(desktop)]
 pub use runner::Worker;
 
@@ -129,6 +131,14 @@ pub enum Event {
 		working:   Working,
 		/// The operation in progress.
 		operation: Option<Operation>,
+	},
+	/// Updated changed-path count from a linked worktree, independent of
+	/// history.
+	Worktree {
+		/// Root as listed in the snapshot.
+		path:    std::path::PathBuf,
+		/// Zero removes the working-tree row.
+		changes: usize,
 	},
 	/// A commit's detail.
 	Detail(Box<CommitDetail>),

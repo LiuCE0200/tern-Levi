@@ -1,21 +1,8 @@
-//! The Recorder panel.
-//!
-//! A toolbar (start / stop recording ⌘E, replay and
-//! its speed, copy as scenario, clear), the steps as editable scenario
-//! lines (each with its replay status, its failure inline and buttons to
-//! add a `wait` or `shot` after it or delete it), a line to add a step,
-//! and the save bar (name, path, Save).
-//!
-//! ```text
-//! ┌ [● Start recording] │ [▶ Replay] [Normal ▾] │ [⧉] [🗑] ───── 4 steps ┐
-//! │  1  size 1440 900                                       ⏱ ▣ ✕     │
-//! │  2  click "#save"                                    ✓  ⏱ ▣ ✕     │
-//! │  3  type "hello"                                     ✖  ⏱ ▣ ✕     │
-//! │     no element matches `.missing`                                  │
-//! │  +  Add a step…                                                    │
-//! ├ Name [recording]  Save to [~/src/stencil/goldens/recording.txt] [Save] ┤
-//! └────────────────────────────────────────────────────────────────────┘
-//! ```
+//! Recorder: edit and replay scenario lines, save them as a golden, or
+//! direct them as a film. Film controls never change the scenario export.
+
+#[cfg(desktop)]
+mod director;
 
 use std::{path::PathBuf, rc::Rc};
 
@@ -65,6 +52,8 @@ pub struct Panel {
 	note:        NodeId,
 	/// One row per step.
 	rows:        Vec<Row>,
+	#[cfg(desktop)]
+	film:        director::Studio,
 	/// The model version last rendered.
 	seen:        u64,
 	/// The path was typed by hand: the name no longer derives it.
@@ -83,6 +72,8 @@ struct Row {
 	shown:  String,
 	/// The status shown.
 	status: Status,
+	#[cfg(desktop)]
+	mark:   director::Mark,
 }
 
 impl Panel {
@@ -107,6 +98,7 @@ impl Panel {
 			mut path_in,
 			mut note,
 		] = [NodeId::default(); 14];
+		let [mut actions, mut work, mut footer] = [NodeId::default(); 3];
 		let root = ui!(retain ui, host =>
 			<div class="dt-rec">
 				<div class="dt-toolbar dt-rec-bar" role="toolbar" aria-label={tr!("recorder.toolbar")}>
@@ -134,15 +126,19 @@ impl Panel {
 						on:click={|doc, _| with_front(doc, |_, dt| dt.send(Request::Recorder(R::Clear)))}><i:trash/></button>
 					<span class="dt-fill"/>
 					<span ref={&mut count} class="dt-rec-count"/>
+					<span ref={&mut actions} class="dt-film-actions"/>
 				</div>
-				<div ref={&mut list} class="dt-rec-list" role="list" aria-label={tr!("recorder.steps")}>
-					<div ref={&mut empty} class="dt-empty dt-rec-empty"/>
-					<div ref={&mut add_row} class="dt-rec-step dt-rec-add" role="listitem">
-						<span class="n" aria-hidden="true">"+"</span>
-						<input ref={&mut add} class="dt-rec-line" placeholder={tr!("recorder.add_hint")}
-							aria-label={tr!("recorder.add")} spellcheck="false" autocomplete="off"/>
+				<div ref={&mut work} class="dt-rec-work">
+					<div ref={&mut list} class="dt-rec-list" role="list" aria-label={tr!("recorder.steps")}>
+						<div ref={&mut empty} class="dt-empty dt-rec-empty"/>
+						<div ref={&mut add_row} class="dt-rec-step dt-rec-add" role="listitem">
+							<span class="n" aria-hidden="true">"+"</span>
+							<input ref={&mut add} class="dt-rec-line" placeholder={tr!("recorder.add_hint")}
+								aria-label={tr!("recorder.add")} spellcheck="false" autocomplete="off"/>
+						</div>
 					</div>
 				</div>
+				<div ref={&mut footer} class="dt-film-footer"/>
 				<div class="dt-toolbar dt-rec-save" role="group" aria-label={tr!("recorder.save")}>
 					<label class="dt-rec-fld">{tr!("recorder.name")}
 						<input ref={&mut name_in} class="dt-rec-in" aria-label={tr!("recorder.recording_name")}
@@ -200,7 +196,18 @@ impl Panel {
 			});
 		}
 		ui.on(root, EventKind::KeyDown, |doc, ev: &mut Event| {
-			with_front(doc, |_, dt| keys(dt, ev));
+			with_front(doc, |doc, dt| {
+				#[cfg(desktop)]
+				if dt.panels.recorder.film.editing {
+					if ev.key == Some(Key::Escape) {
+						ev.prevent();
+						ev.stop();
+						dt.panels.recorder.toggle_source(doc);
+					}
+					return;
+				}
+				keys(dt, ev);
+			});
 		});
 		Self {
 			root,
@@ -218,6 +225,8 @@ impl Panel {
 			path: path_in,
 			note,
 			rows: Vec::new(),
+			#[cfg(desktop)]
+			film: director::Studio::mount(ui, root, actions, work, footer),
 			seen: u64::MAX,
 			path_edited: false,
 		}
@@ -225,6 +234,8 @@ impl Panel {
 
 	/// Renders what the agent published, while the panel shows.
 	pub(crate) fn render(ui: &mut Document, dt: &mut FrontState) {
+		#[cfg(desktop)]
+		dt.panels.recorder.film.refresh(ui);
 		if dt.view().tab != Tab::Recorder {
 			return;
 		}
@@ -265,6 +276,8 @@ impl Panel {
 		ui.toggle_class(panel.root, "recording", recording);
 
 		render_note(ui, panel.note, model);
+		#[cfg(desktop)]
+		panel.film.sync(ui, model, &panel.rows);
 
 		for (i, step) in model.steps.iter().enumerate() {
 			if i == panel.rows.len() {
@@ -353,12 +366,22 @@ fn mount_row(ui: &mut Document, list: NodeId, before: NodeId, i: usize) -> Row {
 	});
 	ui.set_attr(line, "autocomplete", "off");
 	ui.insert_before(root, line, Some(tools));
-	Row { root, line, msg, shown: String::new(), status: Status::Idle }
+	Row {
+		root,
+		line,
+		msg,
+		shown: String::new(),
+		status: Status::Idle,
+		#[cfg(desktop)]
+		mark: director::Mark::mount(ui, root, tools, i),
+	}
 }
 
 /// Brings a recorder row in line with its published step.
 fn sync_row(ui: &mut Document, row: &mut Row, step: &Step) {
 	ui.sync_input_value(row.line, None, &step.line);
+	#[cfg(desktop)]
+	row.mark.sync(ui, step);
 	if row.shown != step.line {
 		row.shown.clone_from(&step.line);
 	}
@@ -423,22 +446,42 @@ fn toggle_replay(dt: &mut FrontState) {
 /// The replay speed menu.
 fn speed_menu(ui: &mut Document, dt: &mut FrontState) {
 	let current = dt.model().recorder.speed;
+	let anchor = dt.panels.recorder.speed;
+	choices(
+		ui,
+		dt,
+		anchor,
+		tr!("recorder.speed").into_owned(),
+		Speed::ALL.map(|s| (s, s.label())),
+		current,
+		|_, dt, speed| dt.send(Request::Recorder(R::Speed(speed))),
+	);
+}
+
+/// The same radio menu for speed, film preset and step direction.
+fn choices<T: Copy + Eq + 'static>(
+	ui: &mut Document,
+	dt: &mut FrontState,
+	anchor: NodeId,
+	label: String,
+	options: impl IntoIterator<Item = (T, std::borrow::Cow<'static, str>)>,
+	current: T,
+	choose: impl Fn(&mut Document, &mut FrontState, T) + Copy + 'static,
+) {
 	let mut actions: Vec<Rc<dyn Fn(&mut Document, &mut FrontState)>> = Vec::new();
-	let mut items = vec![MenuItemSpec::Section { label: tr!("recorder.speed").into_owned() }];
-	for speed in Speed::ALL {
+	let mut items = vec![MenuItemSpec::Section { label: label.clone() }];
+	for (value, name) in options {
 		let key = actions.len().to_string();
-		actions.push(Rc::new(move |_, dt| dt.send(Request::Recorder(R::Speed(speed)))));
+		actions.push(Rc::new(move |ui, dt| choose(ui, dt, value)));
 		items.push(MenuItemSpec::Row(MenuRow {
 			key,
-			label: speed.label().into_owned(),
-			checked: Some(speed == current),
+			label: name.into_owned(),
+			checked: Some(value == current),
 			radio: true,
 			..Default::default()
 		}));
 	}
-	let spec =
-		MenuSpec { items, label: Some(tr!("recorder.speed").into_owned()), ..Default::default() };
-	let anchor = dt.panels.recorder.speed;
+	let spec = MenuSpec { items, label: Some(label), ..Default::default() };
 	dt.open_menu_below(ui, spec, actions, anchor);
 }
 

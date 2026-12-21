@@ -180,6 +180,7 @@ fn math(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 				cwd:         None,
 				base:        Rc::default(),
 				diff_tools:  false,
+				schemes:     stencil_markdown::Schemes::NONE,
 			}));
 		},
 	}

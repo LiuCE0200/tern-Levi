@@ -63,7 +63,7 @@ use stencil_thread::{Builder, Qos};
 use crate::{
 	Repo,
 	model::{Worktree, WorktreeKind},
-	read::{COUNTED_WORKTREES, config_regexp, is_oid},
+	read::{config_regexp, is_oid},
 };
 
 /// The file in a repository's common git directory that holds its checkout
@@ -241,7 +241,7 @@ impl Cli {
 		let cmd = args.first().copied().unwrap_or_default();
 		let _span = tracing::debug_span!("ovnfs", cmd).entered();
 		let mut command = Command::new(&self.program);
-		stencil_sys::console::windowless(&mut command)
+		stencil_os::console::windowless(&mut command)
 			.args(args)
 			.arg("--json")
 			.stdin(Stdio::null())
@@ -340,6 +340,9 @@ impl Entry {
 		self.touched.is_empty() || self.counted.as_ref() != Some(&self.touched)
 	}
 }
+
+/// Maximum number of ovnfs checkouts whose changes are counted.
+const COUNTED_WORKTREES: usize = 16;
 
 impl Checkouts {
 	/// Checkouts for a repository's worker, counting changes on a thread of

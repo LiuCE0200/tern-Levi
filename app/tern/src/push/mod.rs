@@ -52,7 +52,7 @@ use std::{fmt, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use stencil_secrets::Secrets;
-use stencil_system::{PushKey, PushService, PushToken};
+use stencil_window::system::{PushKey, PushService, PushToken};
 
 pub use self::gateway::{GatewayError, Method, Reply, Request, Transport};
 use crate::{

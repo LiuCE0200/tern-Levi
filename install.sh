@@ -163,18 +163,34 @@ size_of() {
     wc -c < "$1" | tr -d ' '
 }
 
+# Downloads $1 into file $2, at most $3 bytes, retrying transient failures
+# like the build service answer's download. Fails, with REFUSAL saying why,
+# when the download fails or its body is empty or over $3 bytes.
+fetch_capped() {
+    # `head` caps what lands on disk even when the server sends no length.
+    { curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 "$1" 2> "$2.err" || : > "$2.failed"; } |
+        head -c "$(($3 + 1))" > "$2"
+    got=$(size_of "$2")
+    if [ "$got" -le "$3" ] && [ -f "$2.failed" ]; then
+        REFUSAL="its signed manifest couldn't be fetched: $(tail -n 1 "$2.err")"
+        return 1
+    fi
+    if [ "$got" -eq 0 ] || [ "$got" -gt "$3" ]; then
+        REFUSAL="its manifest or signature is empty or too large"
+        return 1
+    fi
+}
+
 # Sets SIGNED_SHA256 and SIGNED_SIZE to what the signed manifest of Tern $1
 # lists for file $2 on target $3, with channel $4 required when non-empty.
 # Downloads the manifest and its signature into directory $5 and checks the
-# signature with openssl against TERN_RELEASE_KEYS; fails when anything does
-# not match.
+# signature with openssl against TERN_RELEASE_KEYS. Fails, with REFUSAL
+# saying why (in the words of Tern's updater, app/tern/src/signed.rs), when
+# anything does not match.
 signed_file() {
     base="${BUILD_URL}/web/tern/$1"
-    # `head` caps what lands on disk even when the server sends no length; a
-    # failed or oversized download leaves nothing the signature check accepts.
-    curl -fsL --connect-timeout 10 --max-time 60 "${base}/tern-build-manifest.txt" | head -c 65537 > "$5/manifest"
-    curl -fsL --connect-timeout 10 --max-time 60 "${base}/tern-build-manifest.txt.sig" | head -c 1025 > "$5/signature"
-    [ "$(size_of "$5/manifest")" -le 65536 ] && [ "$(size_of "$5/signature")" -le 1024 ] || return 1
+    fetch_capped "${base}/tern-build-manifest.txt" "$5/manifest" 65536 || return 1
+    fetch_capped "${base}/tern-build-manifest.txt.sig" "$5/signature" 1024 || return 1
     { printf 'stencil.build-manifest.v1\n'; cat "$5/manifest"; } > "$5/message"
     # One PEM file per pinned key; any of them may have signed the manifest.
     printf '%s\n' "$TERN_RELEASE_KEYS" | awk -v dir="$5" '
@@ -189,14 +205,17 @@ signed_file() {
             break
         fi
     done
-    [ -n "$verified" ] || return 1
+    if [ -z "$verified" ]; then
+        REFUSAL="its manifest signature doesn't verify with Stencil's release key"
+        return 1
+    fi
     # One `key value…` line each, LF-terminated (app/tern/src/signed.rs);
     # unknown keys are later additions and are skipped.
     product="" version="" channel="" sha="" size="" seen=""
     while IFS=' ' read -r key a b c d rest; do
         case "$key" in
             product | version | channel | source)
-                case "$seen " in *" $key "*) return 1 ;; esac
+                case "$seen " in *" $key "*) REFUSAL="its manifest has a singleton twice"; return 1 ;; esac
                 seen="$seen $key"
                 ;;
         esac
@@ -206,17 +225,32 @@ signed_file() {
             channel) channel=$a ;;
             file)
                 if [ "$c" = "$3" ] && [ "$d" = "$2" ] && [ -z "$rest" ]; then
-                    [ -z "$sha" ] || return 1
+                    if [ -n "$sha" ]; then
+                        REFUSAL="its manifest lists a file twice"
+                        return 1
+                    fi
                     sha=$a
                     size=$b
                 fi
                 ;;
         esac
     done < "$5/manifest"
-    [ "$product" = "tern" ] && [ "$version" = "$1" ] || return 1
-    [ -z "$4" ] || [ "$channel" = "$4" ] || return 1
-    printf '%s\n' "$sha" | grep -Eq '^[0-9a-f]{64}$' || return 1
-    printf '%s\n' "$size" | grep -Eq '^[0-9]+$' || return 1
+    if [ "$product" != "tern" ] || [ "$version" != "$1" ]; then
+        REFUSAL="its manifest is for ${product} ${version}, not tern $1"
+        return 1
+    fi
+    if [ -n "$4" ] && [ "$channel" != "$4" ]; then
+        REFUSAL="its manifest is for the ${channel} channel, not $4"
+        return 1
+    fi
+    if [ -z "$sha" ]; then
+        REFUSAL="its manifest lists no $2 for $3"
+        return 1
+    fi
+    if ! printf '%s\n' "$sha" | grep -Eq '^[0-9a-f]{64}$' || ! printf '%s\n' "$size" | grep -Eq '^[0-9]+$'; then
+        REFUSAL="its manifest lists an invalid file"
+        return 1
+    fi
     SIGNED_SHA256=$sha
     SIGNED_SIZE=$size
 }
@@ -364,7 +398,7 @@ fetch_archive() {
     [ -n "$REQUESTED" ] || channel="stable"
     mkdir "$STAGE/verify"
     if ! signed_file "$VERSION" "$name" "$TARGET" "$channel" "$STAGE/verify"; then
-        fail "Tern ${VERSION} has no valid release signature for ${name}; refusing to install it"
+        fail "Tern ${VERSION} has no valid release signature for ${name}; refusing to install it: ${REFUSAL}"
     fi
     echo "Using Tern ${VERSION} (signature verified)"
 

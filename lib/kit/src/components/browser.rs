@@ -544,7 +544,7 @@ fn stills(ui: &Document) -> Option<Rc<dyn PageStills>> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum BrowserAction {
 	/// Open `url` in the default browser: hosts route it to the platform
-	/// (e.g. `stencil_system::System::open_url`).
+	/// (e.g. `stencil_window::system::System::open_url`).
 	OpenOutside(String),
 	/// The page of tab `tab` reported its title, address, load progress, a
 	/// failure or its history. The view already shows it; hosts keeping the

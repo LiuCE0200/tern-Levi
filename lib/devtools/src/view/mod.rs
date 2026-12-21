@@ -240,13 +240,13 @@ pub struct Front {
 	/// Front-end state shared with document callbacks.
 	pub(crate) state: Rc<RefCell<FrontState>>,
 	/// This window's native file dialogs.
-	#[cfg(feature = "sources")]
-	system:           stencil_system::System,
+	#[cfg(any(desktop, feature = "sources"))]
+	system:           stencil_window::system::System,
 }
 
-#[cfg(feature = "sources")]
-impl stencil_system::HasSystem for Front {
-	fn system(&mut self) -> &mut stencil_system::System {
+#[cfg(any(desktop, feature = "sources"))]
+impl stencil_window::system::HasSystem for Front {
+	fn system(&mut self) -> &mut stencil_window::system::System {
 		&mut self.system
 	}
 }
@@ -291,8 +291,8 @@ impl Front {
 			ui,
 			link,
 			state,
-			#[cfg(feature = "sources")]
-			system: stencil_system::System::default(),
+			#[cfg(any(desktop, feature = "sources"))]
+			system: stencil_window::system::System::default(),
 		};
 		dt.refresh();
 		dt
@@ -327,20 +327,23 @@ impl Front {
 	/// Advances frame-driven front-end work to `now_ms` (the Sources
 	/// editor's caret, highlighting and layout). Returns whether a frame is
 	/// needed on every refresh.
-	#[cfg(feature = "sources")]
 	pub fn tick(&mut self, now_ms: f64) -> bool {
+		#[cfg(any(desktop, feature = "sources"))]
 		let mut state = self.state.borrow_mut();
-		if let Some(patch) = state.patch_to_save.take() {
-			sources::save_patch(&mut self.system, patch);
+		#[cfg(desktop)]
+		state.panels.recorder.export_dialog(&mut self.system);
+		#[cfg(feature = "sources")]
+		{
+			if let Some(patch) = state.patch_to_save.take() {
+				sources::save_patch(&mut self.system, patch);
+			}
+			state.tick(&mut self.ui, now_ms)
 		}
-		state.tick(&mut self.ui, now_ms)
-	}
-
-	/// Advances frame-driven front-end work to `now_ms`: none without the
-	/// Sources panel, so no frame is needed.
-	#[cfg(not(feature = "sources"))]
-	pub const fn tick(&mut self, _now_ms: f64) -> bool {
-		false
+		#[cfg(not(feature = "sources"))]
+		{
+			let _ = now_ms;
+			false
+		}
 	}
 
 	/// Host requests queued since the last call.

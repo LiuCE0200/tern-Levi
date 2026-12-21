@@ -57,7 +57,7 @@ mod live;
 use std::time::Duration;
 
 use stencil_i18n::tr;
-use stencil_system::{LiveActivityEnd, PushKey, PushToken};
+use stencil_window::system::{LiveActivityEnd, PushKey, PushToken};
 use web_time::Instant;
 
 use super::{
@@ -772,7 +772,7 @@ fn follow(app: &mut Tern) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_system::PushService;
+	use stencil_window::system::PushService;
 
 	use super::*;
 	use crate::session::tests::Played;
@@ -861,7 +861,7 @@ mod tests {
 
 	#[test]
 	fn a_button_on_a_pushed_notification_only_opens_its_pane() {
-		use stencil_system::{HasSystem as _, SystemEvent};
+		use stencil_window::system::{HasSystem as _, SystemEvent};
 
 		let mut app = phone();
 		let home = app.session.space;
@@ -899,7 +899,7 @@ mod tests {
 
 	#[test]
 	fn a_button_answers_an_approval_only_on_a_notification_this_window_posted() {
-		use stencil_system::AppPhase;
+		use stencil_window::system::AppPhase;
 
 		use super::super::notices;
 		use crate::session::Alert;
@@ -1306,7 +1306,7 @@ mod tests {
 
 	#[test]
 	fn a_tap_on_a_hosts_live_surface_opens_its_waiting_pane_and_answers_nothing() {
-		use stencil_system::{HasSystem as _, SystemEvent};
+		use stencil_window::system::{HasSystem as _, SystemEvent};
 
 		let mut app = phone();
 		let home = app.session.space;

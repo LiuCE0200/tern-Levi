@@ -1,7 +1,7 @@
 //! Pointer input on the pet (port of `PetView`'s mouse handling): a drag
 //! moves the window, pulling upward also stretches the cat, a secondary
 //! press opens the context menu. Global key and scroll input arrives as
-//! [`stencil_system::SystemEvent::GlobalInput`] (see [`Pet::key_down`],
+//! [`stencil_window::system::SystemEvent::GlobalInput`] (see [`Pet::key_down`],
 //! [`Pet::scroll`]).
 
 use std::{cell::RefCell, rc::Rc};

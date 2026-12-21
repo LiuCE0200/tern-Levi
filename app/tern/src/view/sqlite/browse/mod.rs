@@ -2335,7 +2335,9 @@ fn follow_link(app: &mut Tern, id: u64, row: usize, col: usize) {
 			return;
 		}
 		if text.contains("://") || text.starts_with("mailto:") {
-			app.system.open_url(text);
+			if !crate::view::github::route(app, id, &text) {
+				app.system.open_url(text);
+			}
 		} else {
 			let path = std::path::PathBuf::from(&text);
 			if path.exists() {
@@ -2638,8 +2640,8 @@ fn select_all(app: &mut Tern, id: u64) {
 		selection_changed(app, id);
 		return;
 	}
-	let message = stencil_system::MessageBox {
-		kind:     stencil_system::MessageKind::Question,
+	let message = stencil_window::system::MessageBox {
+		kind:     stencil_window::system::MessageKind::Question,
 		title:    Some(tr!("sqlite.browse.load_every_row_first").into_owned()),
 		message:  tr!("sqlite.browse.not_all_rows_are_loaded_load_them").into_owned(),
 		detail:   Some(tr!("sqlite.browse.loading_a_big_table_can_take_a").into_owned()),
@@ -2667,9 +2669,13 @@ fn select_all(app: &mut Tern, id: u64) {
 
 /// Asks the area's native question `message` (load every row, paste
 /// anyway); its button 0 runs `yes`.
-fn ask(app: &mut Tern, message: stencil_system::MessageBox, yes: impl FnOnce(&mut Tern) + 'static) {
+fn ask(
+	app: &mut Tern,
+	message: stencil_window::system::MessageBox,
+	yes: impl FnOnce(&mut Tern) + 'static,
+) {
 	super::message_box_then(app, message, move |app, result| {
-		if matches!(result, stencil_system::DialogResult::Message { button: 0, .. }) {
+		if matches!(result, stencil_window::system::DialogResult::Message { button: 0, .. }) {
 			yes(app);
 		}
 	});

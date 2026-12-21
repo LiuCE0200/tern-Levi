@@ -14,7 +14,7 @@
 //!   and fades the tint out over .3s on release; `.tp-press.tp-btn` (compact
 //!   buttons, never rows or anything wider than ~240px) also dips to .97.
 
-use stencil_system::HapticFeedback;
+use stencil_window::system::HapticFeedback;
 
 use super::{Tern, phone};
 

@@ -35,7 +35,7 @@ use std::{
 	time::Duration,
 };
 
-use stencil_sys::process::bsd_info;
+use stencil_os::process::bsd_info;
 use stencil_trace::errln;
 
 /// The helper's option, after `tern sandbox` ([`crate::limits::HELPER`]'s
@@ -480,7 +480,7 @@ mod tests {
 	#[test]
 	fn only_the_users_own_process_is_capped() {
 		let me = std::process::id();
-		let uid = stencil_sys::user::uid();
+		let uid = stencil_os::user::uid();
 		let start = super::super::macos::start(&bsd_info(me).expect("this process"));
 		assert_eq!(owned(me, start, uid), Ok(()));
 		assert!(owned(me, start + 1, uid).is_err(), "a reused id");

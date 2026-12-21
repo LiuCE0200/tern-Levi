@@ -26,8 +26,8 @@ const EMBED_MAX: u64 = 256 * 1024;
 pub struct Prompt {
 	/// The `session/prompt` content: text, resource links, images.
 	pub blocks:  Vec<ContentBlock>,
-	/// The images sent.
-	pub images:  usize,
+	/// One optional preview blob per image block, in send order.
+	pub images:  Vec<Option<String>>,
 	/// The images found but left out: the agent doesn't take images.
 	pub dropped: usize,
 }
@@ -52,7 +52,7 @@ pub fn build(
 	caps: &acp::PromptCapabilities,
 ) -> Prompt {
 	let images_ok = caps.image;
-	let mut prompt = Prompt { blocks: Vec::new(), images: 0, dropped: 0 };
+	let mut prompt = Prompt { blocks: Vec::new(), images: Vec::new(), dropped: 0 };
 	if !text.trim().is_empty() {
 		prompt
 			.blocks
@@ -107,11 +107,11 @@ pub fn build(
 			},
 		}
 	});
-	for Attachment { data, mime, .. } in typed.chain(attachments) {
+	for Attachment { data, mime, preview } in typed.chain(attachments) {
 		if images_ok {
 			let image = ImageContent::new(STANDARD.encode(data), mime);
 			prompt.blocks.push(ContentBlock::Image(image));
-			prompt.images += 1;
+			prompt.images.push(preview.map(|p| p.blob));
 		} else {
 			prompt.dropped += 1;
 		}
@@ -292,11 +292,11 @@ mod tests {
 			(STANDARD.encode(b"tiff").as_str(), "image/tiff"),
 			(STANDARD.encode(b"gif").as_str(), "image/gif"),
 		]);
-		assert_eq!((prompt.images, prompt.dropped), (4, 0));
+		assert_eq!((prompt.images.len(), prompt.dropped), (4, 0));
 
 		let without = build(&text, &root, vec![pasted], &acp::PromptCapabilities::new());
 		assert_eq!(without.blocks.iter().filter_map(image).count(), 0);
-		assert_eq!((without.images, without.dropped), (0, 4));
+		assert_eq!((without.images.len(), without.dropped), (0, 4));
 	}
 
 	#[test]

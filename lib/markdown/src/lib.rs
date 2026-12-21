@@ -92,7 +92,7 @@ use stencil_color::Rgba8;
 pub use self::{
 	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
 	diffs::{DiffFile, DiffHunk, DiffLine, DiffLineKind, diff_files},
-	inline::plain,
+	inline::{Schemes, plain},
 	location::{Location, in_app_target, location},
 	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, Pos, Run, RunKind, SourceMap},
 	math::{Math, Span as MathSpan},
@@ -122,6 +122,9 @@ pub struct Options {
 	/// The math read: `$…$` and `\(…\)` inline, `$$…$$`, `\[…\]` and
 	/// `\begin{env}` blocks ([`Math::On`] by default).
 	pub math:            Math,
+	/// Link schemes kept beyond the usual ones ([`Inline::Link`]), for the
+	/// reader to act on.
+	pub schemes:         Schemes,
 }
 
 /// A parsed markdown document, borrowing from its source.
@@ -681,9 +684,11 @@ pub enum Inline<'a> {
 	},
 	/// Link: inline `[text](href "title")`, reference `[text][ref]` /
 	/// `[text][]` / `[text]`, angle autolink `<https://…>`, or a bare URL,
-	/// `www.` host or email. Only `http:`, `https:`, `mailto:`, `file:` and
-	/// scheme-less (relative) targets become links; any other scheme
-	/// (`javascript:`, `data:`, …) leaves just the content.
+	/// `www.` host or email. Only `http:`, `https:`, `mailto:`, `file:`,
+	/// scheme-less (relative) targets and, other than in a bare URL or an
+	/// HTML `<a>` tag, the schemes the reader claims ([`Options::schemes`])
+	/// become links; any other scheme (`javascript:`, `data:`, …) leaves just
+	/// the content.
 	Link {
 		/// Link content.
 		content:  Vec<Self>,

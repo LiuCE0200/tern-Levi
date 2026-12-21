@@ -21,8 +21,8 @@
 //!   (`App::WEB_VIEWS`, the `webview` feature) before anything else, and takes
 //!   `--open-url` / `--open-file` out of the launch's arguments (and of a
 //!   single-instance app's forwarded second launches), delivering them as
-//!   `stencil-system`'s `SystemEvent::OpenUrl` / `SystemEvent::OpenFiles` once
-//!   the document is attached.
+//!   `system`'s `SystemEvent::OpenUrl` / `SystemEvent::OpenFiles` once the
+//!   document is attached.
 //! - [`Menus`] are a document's native menus (Electron's application and window
 //!   menus, context menus, Dock menu and tray): the app keeps them in its
 //!   document and changes them from any handler; [`DocWindow`] installs them in
@@ -88,21 +88,21 @@
 //!   ([`Extension::menu`](crate::Extension::menu)). `tree` marks their elements
 //!   with what the view shows (`web`).
 //! - Optional services are extensions that find what they serve among the
-//!   document's [`Doc::SERVICES`]. `stencil-system` is a document's system
-//!   integration (Electron's `dialog`, `shell`, `Notification`, clipboard
-//!   writes, Dock / taskbar and window state, recent documents,
-//!   `globalShortcut`, `powerSaveBlocker`, accent color and displays, share UI,
-//!   URL-scheme / file-type registration, the global input monitor, privacy
-//!   permissions and sounds): handlers call its `System` without a [`Host`],
-//!   its `Integration` extension pushes the requests after every event, wake
-//!   and frame, and the answers arrive at its `HasSystem::system_event` on
-//!   every driver. Headless sessions record every request (`ctl system`) and
-//!   answer them deterministically through its words (`dialog open /a`, `dialog
-//!   button 1 checked`, `notification-click ID`, `global-shortcut ACCEL`,
-//!   `global-input key`, `permission accessibility on`, `open-files`, `power
-//!   lock`, `push-token TOKEN`, `live-activity-answer ID ASK ANSWER`,
-//!   `share-finish SERVICE`, …); registration there only flips the recorded
-//!   state.
+//!   document's [`Doc::SERVICES`]. The `system` module (the `system` feature)
+//!   is a document's system integration (Electron's `dialog`, `shell`,
+//!   `Notification`, clipboard writes, Dock / taskbar and window state, recent
+//!   documents, `globalShortcut`, `powerSaveBlocker`, accent color and
+//!   displays, share UI, URL-scheme / file-type registration, the global input
+//!   monitor, privacy permissions and sounds): handlers call its `System`
+//!   without a [`Host`], its `Integration` extension pushes the requests after
+//!   every event, wake and frame, and the answers arrive at its
+//!   `HasSystem::system_event` on every driver. Headless sessions record every
+//!   request (`ctl system`) and answer them deterministically through its words
+//!   (`dialog open /a`, `dialog button 1 checked`, `notification-click ID`,
+//!   `global-shortcut ACCEL`, `global-input key`, `permission accessibility
+//!   on`, `open-files`, `power lock`, `push-token TOKEN`, `live-activity-answer
+//!   ID ASK ANSWER`, `share-finish SERVICE`, …); registration there only flips
+//!   the recorded state.
 //! - `stencil-secrets` is the app's secure storage (Electron's `safeStorage`
 //!   and keychain secrets), for handlers and workers: the system's store under
 //!   the app id in a window (owner-only files under the app's state directory
@@ -184,7 +184,7 @@
 //! notes.menus.popup(menu, event.x, event.y);
 //! ```
 //!
-//! So do dialogs and other system calls (`stencil-system`); a dialog's
+//! So do dialogs and other system calls (the `system` module); a dialog's
 //! answer runs the continuation its call gave:
 //!
 //! ```ignore
@@ -198,7 +198,7 @@
 //! notes.system.set_badge(Some("3"));
 //!
 //! impl Doc for Notes {
-//! 	const SERVICES: &'static [Service] = &[stencil_system::service::<Self>()];
+//! 	const SERVICES: &'static [Service] = &[system::service::<Self>()];
 //! }
 //!
 //! impl HasSystem for Notes {
@@ -262,6 +262,8 @@ mod pane;
 pub mod perf;
 mod resample;
 mod shared;
+#[cfg(feature = "system")]
+pub mod system;
 pub mod tap;
 #[cfg(wasm)]
 pub mod web;
@@ -348,7 +350,7 @@ pub trait Doc: 'static {
 	/// The document.
 	fn ui(&mut self) -> &mut Document;
 	/// The services the document implements for the app's extensions
-	/// (`stencil_system::service::<Self>()`, …), which find theirs here
+	/// (`system::service::<Self>()`, …), which find theirs here
 	/// ([`Lent::service`]); none by default, so service extensions leave the
 	/// document alone.
 	const SERVICES: &'static [Service] = &[];

@@ -28,6 +28,7 @@ pub const OPTIONS: Options = Options {
 	trailing_spaces: true,
 	breaks:          false,
 	math:            Math::On,
+	schemes:         crate::Schemes::NONE,
 };
 
 /// A parsed document.

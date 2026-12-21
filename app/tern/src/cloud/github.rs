@@ -10,8 +10,10 @@
 use std::time::{Duration, Instant};
 
 use stencil_login::env;
-use stencil_os::bounded::{self, Bounded};
-use stencil_sys::console;
+use stencil_os::{
+	bounded::{self, Bounded},
+	console,
+};
 
 /// How long `gh` or the credential helper gets to answer.
 const TIMEOUT: Duration = Duration::from_secs(10);

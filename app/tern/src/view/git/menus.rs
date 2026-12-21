@@ -22,7 +22,7 @@ use stencil_git::{
 use stencil_i18n::tr;
 use stencil_kit::{MenuHandle, MenuItem};
 #[cfg(desktop)]
-use stencil_sys::console::windowless;
+use stencil_os::console::windowless;
 use stencil_ui::NodeId;
 use tern_icons::Icon;
 

@@ -466,7 +466,7 @@ fn back_label(app: &Tern) -> Option<String> {
 /// Explains why no sessions are open and offers the same rollback as Settings.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) fn recovery(app: &mut Tern) {
-	use stencil_system::{DialogResult, MessageBox, MessageKind};
+	use stencil_window::system::{DialogResult, MessageBox, MessageKind};
 
 	app.desktop.update.recovering = true;
 	app.desktop.update.back = update::saved_back();

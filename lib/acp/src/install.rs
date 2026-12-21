@@ -214,7 +214,7 @@ fn run(
 	mut command: Command,
 	progress: &mut dyn FnMut(Progress),
 ) -> io::Result<(ExitStatus, String)> {
-	stencil_sys::console::windowless(&mut command)
+	stencil_os::console::windowless(&mut command)
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());

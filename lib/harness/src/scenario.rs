@@ -177,7 +177,7 @@
 //!   which runs [`Doc::paste`](stencil_window::Doc::paste) before a text
 //!   field's paste.
 //!
-//! The app's extensions bring words of their own (`stencil-system`'s
+//! The app's extensions bring words of their own (`stencil_window::system`'s
 //! `dialog`, `notification-click`, …; `stencil-spelling`'s `spelling`),
 //! which scenario files use like these ([`Command::Extension`]).
 
@@ -1514,6 +1514,12 @@ pub trait World: Grammar {
 	/// # Errors
 	/// The command is unsupported, failed, or ends what the scenario can do.
 	fn run(&self, app: &mut Self::App) -> Result<crate::Settle<Self::App>, crate::CommandError>;
+
+	/// Imports a local session recording as timed scenario lines for `film`.
+	/// Returns an error when the app cannot replay this recording.
+	fn film_session(_path: &std::path::Path) -> Result<Vec<String>, String> {
+		Err("this app does not import session recordings".into())
+	}
 
 	/// The file a `drop … file PATH` carries for `path` as the scenario wrote
 	/// it: an app may hand out its own copy of a committed fixture (one in

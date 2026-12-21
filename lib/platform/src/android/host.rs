@@ -619,7 +619,7 @@ impl Host {
 	}
 
 	/// Fails: Android has no trash (the free
-	/// [`trash`](stencil_sys::trash::trash)).
+	/// [`trash`](stencil_os::trash::trash)).
 	///
 	/// # Errors
 	/// Always.

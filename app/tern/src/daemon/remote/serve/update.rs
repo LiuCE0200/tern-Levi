@@ -147,7 +147,7 @@ pub(super) fn start_again(exe: &Path) -> ExitCode {
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
 		.stderr(Stdio::null());
-	match stencil_sys::process::spawn_detached(&mut command) {
+	match stencil_os::process::spawn_detached(&mut command) {
 		Ok(child) => {
 			tracing::info!(program = "tern", pid = child.id(), "remote server started again");
 			ExitCode::SUCCESS

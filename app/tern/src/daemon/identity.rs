@@ -24,7 +24,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use stencil_sys::user;
+use stencil_os::user;
 
 /// Pane environment variable holding the pane's [`Identity`] as JSON.
 pub const IDENTITY_ENV: &str = "TERN_IDENTITY";

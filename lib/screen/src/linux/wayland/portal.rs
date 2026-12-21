@@ -973,11 +973,9 @@ fn save_token(path: &Path, token: Option<&str>) {
 	};
 	let saved = (|| {
 		let dir = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
-		stencil_sys::fs::private_dirs()
-			.recursive(true)
-			.create(dir)?;
+		stencil_os::fs::private_dirs().recursive(true).create(dir)?;
 		let partial = path.with_extension(new_token());
-		let mut file = stencil_sys::fs::private_files()
+		let mut file = stencil_os::fs::private_files()
 			.write(true)
 			.create(true)
 			.truncate(true)

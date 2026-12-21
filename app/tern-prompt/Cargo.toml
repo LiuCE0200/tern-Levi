@@ -18,7 +18,6 @@ serde_json.workspace = true
 # network segments; on native targets repository discovery for `vcs` and
 # `dir` and file watches for `Watch::files`.
 stencil-os.workspace = true
-stencil-sys.workspace = true
 # The types segments produce and the shell state they read.
 stencil-term.workspace = true
 stencil-thread.workspace = true

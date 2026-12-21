@@ -39,10 +39,10 @@ use stencil_kit::{
 	form::{self, FormRow},
 	toast_level,
 };
-use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_ui::{Document, NodeId, ui};
 #[cfg(native)]
 use stencil_window::grammar::{Grammar, OnOff};
+use stencil_window::system::{DialogResult, FileFilter, SaveDialog};
 use tern_icons::Icon;
 
 use super::{

@@ -15,8 +15,8 @@ use stencil_diff::{Hunk, structured_patch_hunks};
 use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{Empty, ToastLevel};
-use stencil_system::{DialogResult, FileFilter, SaveDialog, System};
 use stencil_ui::{Document, NodeId, Tag, ui};
+use stencil_window::system::{DialogResult, FileFilter, SaveDialog, System};
 
 use super::{Request, Sheet};
 use crate::{

@@ -23,7 +23,7 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
-use stencil_sys::process::{Signal, signal};
+use stencil_os::process::{Signal, signal};
 
 use super::{
 	client::{outlive_pane, spawn_daemon},

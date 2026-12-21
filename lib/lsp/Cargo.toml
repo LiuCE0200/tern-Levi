@@ -19,7 +19,6 @@ flume.workspace = true
 parking_lot.workspace = true
 stencil-hash.workspace = true
 stencil-os.workspace = true
-stencil-sys.workspace = true
 stencil-thread.workspace = true
 tracing.workspace = true
 

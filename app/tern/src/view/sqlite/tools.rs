@@ -27,9 +27,11 @@ use stencil_kit::{
 	CheckAction, Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldAction,
 	FieldHandle, MenuItem, TextField, ToastLevel, form,
 };
-use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind};
 use stencil_ui::{Document, Tag, ui};
-use stencil_window::grammar::{Grammar, OnOff};
+use stencil_window::{
+	grammar::{Grammar, OnOff},
+	system::{DialogResult, FileFilter, MessageBox, MessageKind},
+};
 use tern_icons::Icon;
 
 use super::{Reload, SqliteView, execute, project, structure};

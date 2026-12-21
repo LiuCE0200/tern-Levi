@@ -406,7 +406,7 @@ impl Object {
 		// SAFETY: `fd` is a fresh descriptor nothing else owns.
 		let file = unsafe { std::fs::File::from_raw_fd(fd) };
 		let meta = file.metadata().map_err(failed)?;
-		let (uid, gid) = (stencil_sys::user::uid(), stencil_sys::user::gid());
+		let (uid, gid) = (stencil_os::user::uid(), stencil_os::user::gid());
 		if meta.uid() != uid || meta.gid() != gid {
 			return Err(KittenError::Owner);
 		}

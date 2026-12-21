@@ -140,7 +140,7 @@ pub const INPUT_HOLD_MS: f64 = 1000.0;
 ///
 /// After every event, wake and frame the window lends the document and its
 /// host to the extensions ([`Extension::synced`](crate::Extension::synced);
-/// `stencil-system` pushes the document's system requests), and host
+/// `system` pushes the document's system requests), and host
 /// events go to them before the window handles them
 /// ([`Extension::host_event`](crate::Extension::host_event)). A second
 /// launch's `--open-url` / `--open-file` requests arrive as
@@ -1945,7 +1945,7 @@ impl<D: Doc> DocWindow<D> {
 	/// and Windows start the web views' host process a moment later) and, on
 	/// the process's first launch with glibc's allocator, hands what the
 	/// launch freed back to the system, off the main thread
-	/// ([`stencil_sys::memory::release_free_heap`]).
+	/// ([`stencil_os::memory::release_free_heap`]).
 	#[cfg_attr(
 		not(any(target_os = "macos", windows)),
 		expect(
@@ -1965,7 +1965,7 @@ impl<D: Doc> DocWindow<D> {
 				static TRIMMED: std::sync::Once = std::sync::Once::new();
 				TRIMMED.call_once(|| {
 					stencil_thread::pool(stencil_thread::Qos::Utility)
-						.spawn(stencil_sys::memory::release_free_heap);
+						.spawn(stencil_os::memory::release_free_heap);
 				});
 			}
 			#[cfg(any(target_os = "macos", windows))]

@@ -8,7 +8,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_sys::user::Env;
+use stencil_os::user::Env;
 
 use super::associations::quoted;
 use crate::{Agent, AgentError, app_identity};

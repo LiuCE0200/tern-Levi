@@ -237,7 +237,7 @@
 //! Everything happens on the main thread; the app receives a [`Host`] handle
 //! in every callback. The OS primitives that need no [`Host`] (processes,
 //! signals, files, paths, the user's directories, the trash, file system
-//! watches, …) live in `stencil-sys`.
+//! watches, …) live in `stencil-os`.
 // Unix-domain sockets for the single-instance handoff on Windows.
 #![cfg_attr(windows, feature(windows_unix_domain_sockets))]
 
@@ -280,6 +280,8 @@ mod custom_cursor;
 mod dialog;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod dispatch;
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "webview"))]
+mod webkit_encoding;
 // Shared libraries loaded at run time: the web engines, PulseAudio on Linux,
 // AAudio on Android.
 #[cfg(any(

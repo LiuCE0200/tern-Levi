@@ -130,7 +130,7 @@ impl From<&crate::profiling::Error> for Failure {
 /// machine: `<cache>/profiles/<process>-<pid>-<since>.<ext>`.
 #[cfg(native)]
 pub fn profile_path(process: &str, pid: u32, since: u64) -> Option<PathBuf> {
-	let dir = stencil_sys::user::Env::current()
+	let dir = stencil_os::user::Env::current()
 		.cache_dir("Tern")?
 		.join("profiles");
 	let name: String = process
@@ -151,7 +151,7 @@ pub fn profile_path(process: &str, pid: u32, since: u64) -> Option<PathBuf> {
 /// cache's `profiles` folder).
 #[cfg(native)]
 pub fn forget(path: &Path) {
-	let ours = stencil_sys::user::Env::current()
+	let ours = stencil_os::user::Env::current()
 		.cache_dir("Tern")
 		.is_some_and(|c| path.starts_with(c.join("profiles")));
 	if ours

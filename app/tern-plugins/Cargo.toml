@@ -44,7 +44,6 @@ mlua.workspace = true
 parking_lot.workspace = true
 tern-surface.workspace = true
 stencil-os.workspace = true
-stencil-sys.workspace = true
 stencil-thread = { workspace = true, features = ["ureq"] }
 tokio.workspace = true
 toml.workspace = true

@@ -207,7 +207,7 @@ fn command(
 		}
 	}
 	// No console window (or Windows Terminal tab) per child from GUI `tern.exe`.
-	stencil_sys::console::windowless(&mut cmd);
+	stencil_os::console::windowless(&mut cmd);
 	cmd.args(args)
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())

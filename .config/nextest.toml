@@ -23,3 +23,6 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 platform = 'cfg(windows)'
 filter = 'package(=stencil-gfx) & test(=hlsl::every_entry_point_translates_to_shader_model_5_hlsl)'
 threads-required = 'num-test-threads'
+# This is a whole compiler suite, not a single draw. On hosted runners
+# even an exclusive sweep of both sampling modes can take over four minutes.
+slow-timeout = { period = "60s", terminate-after = 10 }

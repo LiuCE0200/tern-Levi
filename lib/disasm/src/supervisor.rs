@@ -968,7 +968,7 @@ fn create_dir_link(target: &Path, link: &Path) -> std::io::Result<()> {
 	}
 	#[cfg(windows)]
 	{
-		stencil_sys::fs::junction(target, link)
+		stencil_os::fs::junction(target, link)
 	}
 }
 

@@ -61,6 +61,8 @@
 mod background;
 mod convert;
 pub(crate) mod emit;
+#[cfg(native)]
+mod film;
 pub(crate) mod filters;
 pub(crate) mod functions;
 pub(crate) mod geometry;
@@ -391,6 +393,7 @@ impl PaintCx<'_> {
 			radii:   gfx::Radii::ZERO,
 			widths:  l.border,
 			padding: l.padding,
+			lines:   None,
 		};
 		let fitted = object_fit(self.style, layout.content_box(), natural);
 		geometry::PxRect::new(geometry::snap_rect(fitted, self.snap, self.doc.scale))
@@ -2249,16 +2252,64 @@ pub(crate) fn capture_in(
 	gpu: &gfx::Gpu,
 	renderer: &mut gfx::Renderer,
 ) -> Result<SubtreeRaster, crate::snapshot::SnapshotError> {
-	use crate::snapshot::{SnapshotError, SnapshotInfo};
-	if !doc.contains(node) {
-		return Err(SnapshotError::SourceRemoved);
+	let subject = emit::Subject { node, field_overlays: false };
+	let (scene, info, bounds) =
+		with_capture_plan(doc, |doc, plan| subtree_scene(doc, plan, subject, space, gpu, renderer))?;
+	let image = renderer.render_to_texture(
+		gpu,
+		&scene,
+		&mut doc.fonts,
+		info.pixel_size[0],
+		info.pixel_size[1],
+		info.scale,
+		Rgba::TRANSPARENT,
+	);
+	let image = renderer.retire_image_on_drop(image);
+	let mut dependencies = Vec::new();
+	if space.is_some() {
+		for image in scene.image_dependencies() {
+			if !dependencies.iter().any(|(known, _)| *known == image) {
+				dependencies.push((image, renderer.image_version(image)));
+			}
+		}
 	}
+	Ok(SubtreeRaster { image, info, bounds, dependencies })
+}
+
+/// All passes of one capture share the same settled geometry. Keep the
+/// plan out of its cell while painters run, and restore it even on errors.
+fn with_capture_plan<T>(
+	doc: &mut Document,
+	capture: impl FnOnce(&mut Document, &order::Plan) -> T,
+) -> T {
 	let mut plan = std::mem::take(doc.paint.order.plan.get_mut());
 	let built = doc.paint.order.built.get();
 	doc.paint.order.built.set(None);
 	let key = update(doc, &mut plan, built, false);
 	// A capture paints its subtree wherever it lies.
 	settle(doc, &mut plan);
+	let result = capture(doc, &plan);
+	*doc.paint.order.plan.get_mut() = plan;
+	doc.paint.order.built.set(key);
+	result
+}
+
+/// The same cropped, transparent display list for a retained snapshot
+/// and for a film's independently composited subject.
+fn subtree_scene(
+	doc: &mut Document,
+	plan: &order::Plan,
+	subject: emit::Subject,
+	space: Option<NodeId>,
+	gpu: &gfx::Gpu,
+	renderer: &mut gfx::Renderer,
+) -> Result<(gfx::Scene, crate::snapshot::SnapshotInfo, gfx::Rect), crate::snapshot::SnapshotError>
+{
+	use crate::snapshot::{SnapshotError, SnapshotInfo};
+	let node = subject.node;
+	if !doc.contains(node) {
+		return Err(SnapshotError::SourceRemoved);
+	}
 	let inline_owner = capture_inline_owner(doc, node);
 	let painted = plan.items.iter().any(|item| {
 		matches!(item, order::Item::Box { node: candidate, .. }
@@ -2266,8 +2317,6 @@ pub(crate) fn capture_in(
 				|| Some(*candidate) == inline_owner)
 	});
 	if !painted {
-		*doc.paint.order.plan.get_mut() = plan;
-		doc.paint.order.built.set(key);
 		return Err(SnapshotError::NoPaintBox);
 	}
 	let (local_bounds, to_viewport) = if let Some(owner) = inline_owner {
@@ -2385,8 +2434,6 @@ pub(crate) fn capture_in(
 		|| pixel_size.contains(&0)
 		|| pixel_size.iter().any(|&n| n > limit)
 	{
-		*doc.paint.order.plan.get_mut() = plan;
-		doc.paint.order.built.set(key);
 		return Err(SnapshotError::InvalidBounds);
 	}
 	let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -2398,11 +2445,37 @@ pub(crate) fn capture_in(
 	)) * to_capture;
 	crop.set_raster_grid(doc.scale, Vec2::ZERO);
 	scene.push_layer(crop);
-	let corners = space
-		.is_none()
-		.then(|| doc.paint.corners.map(|c| c.shape(doc.viewport)))
-		.flatten();
-	if let Some((rect, radii)) = corners {
+	replay_capture(
+		doc,
+		plan,
+		gpu,
+		renderer,
+		&mut scene,
+		emit::Capture::Only(subject),
+		space.map(|_| viewport_bounds),
+	);
+	scene.pop_layer();
+	let info = SnapshotInfo { local_bounds, viewport_bounds, to_viewport, scale, pixel_size };
+	Ok((scene, info, capture_bounds))
+}
+
+/// Replays paint only: no frame advancement, callbacks, retained fragment
+/// writes, or changes to the last window scene.
+fn replay_capture(
+	doc: &mut Document,
+	plan: &order::Plan,
+	gpu: &gfx::Gpu,
+	renderer: &mut gfx::Renderer,
+	scene: &mut gfx::Scene,
+	capture: emit::Capture<'_>,
+	local: Option<gfx::Rect>,
+) {
+	let corners = doc.paint.corners.filter(|_| local.is_none());
+	if let Some(corners) = corners {
+		let (rect, radii) = corners.shape(doc.viewport);
+		if capture.root().is_none() {
+			scene.fill(rect, radii, &gfx::Paint::Solid(corners.fill));
+		}
 		scene.push_clip(rect, radii);
 	}
 	let mut fonts = std::mem::take(&mut doc.fonts);
@@ -2411,7 +2484,7 @@ pub(crate) fn capture_in(
 	{
 		let mut emitter = emit::Emitter::new(
 			doc,
-			&mut scene,
+			scene,
 			&mut fonts,
 			gpu,
 			renderer,
@@ -2419,44 +2492,16 @@ pub(crate) fn capture_in(
 			doc.paint.frame,
 			&mut timed,
 		);
-		if space.is_some() {
-			emitter.subtree_local(&plan, node, viewport_bounds);
-		} else {
-			emitter.subtree(&plan, node);
+		emitter.replay(plan, capture, local);
+		if capture.root().is_none() {
+			crate::input::paint_handles(emitter.doc, emitter.scene);
 		}
 	}
 	if corners.is_some() {
 		scene.pop_clip();
 	}
-	scene.pop_layer();
-	let image = renderer.render_to_texture(
-		gpu,
-		&scene,
-		&mut fonts,
-		pixel_size[0],
-		pixel_size[1],
-		scale,
-		Rgba::TRANSPARENT,
-	);
-	let image = renderer.retire_image_on_drop(image);
-	let mut dependencies = Vec::new();
-	if space.is_some() {
-		for image in scene.image_dependencies() {
-			if !dependencies.iter().any(|(known, _)| *known == image) {
-				dependencies.push((image, renderer.image_version(image)));
-			}
-		}
-	}
 	doc.fonts = fonts;
 	doc.paint.caches = caches;
-	*doc.paint.order.plan.get_mut() = plan;
-	doc.paint.order.built.set(key);
-	Ok(SubtreeRaster {
-		image,
-		info: SnapshotInfo { local_bounds, viewport_bounds, to_viewport, scale, pixel_size },
-		bounds: capture_bounds,
-		dependencies,
-	})
 }
 
 /// Publishes a slot overlay without letting the transient look memo pin

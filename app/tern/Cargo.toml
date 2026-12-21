@@ -98,7 +98,6 @@ stencil-db.workspace = true
 tern-carly.workspace = true
 tern-surface.workspace = true
 stencil-os.workspace = true
-stencil-sys.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
 tern-icons.workspace = true
@@ -109,14 +108,13 @@ stencil-trace.workspace = true
 stencil-secrets.workspace = true
 stencil-settings.workspace = true
 stencil-spelling.workspace = true
-stencil-system.workspace = true
 stencil-theme-geist.workspace = true
 # Screenshots (`stencil_ui::screenshot`): the window's and plot exports.
 stencil-ui = { workspace = true, features = ["capture"] }
 stencil-ui-loaders.workspace = true
 stencil-vcs.workspace = true
 stencil-webview.workspace = true
-stencil-window = { workspace = true, features = ["associations", "webview"] }
+stencil-window = { workspace = true, features = ["associations", "system", "webview"] }
 thiserror.workspace = true
 tracing.workspace = true
 url.workspace = true

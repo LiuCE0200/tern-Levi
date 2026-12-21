@@ -41,11 +41,13 @@ use stencil_kit::{
 	form::{self, Form},
 	toast_level,
 };
-use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick, SaveDialog};
 use stencil_ui::{Document, NodeId, RetainedComponent, Signal, Tag, ui};
-use stencil_window::grammar::Grammar;
 #[cfg(native)]
 use stencil_window::grammar::OnOff;
+use stencil_window::{
+	grammar::Grammar,
+	system::{DialogResult, FileFilter, OpenDialog, Pick, SaveDialog},
+};
 use tern_icons::Icon;
 
 #[cfg(native)]

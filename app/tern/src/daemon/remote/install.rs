@@ -78,7 +78,7 @@ use std::{
 use stencil_net::NodeKey;
 #[cfg(unix)]
 use stencil_net::policy::{self, Method, Policy, Privilege};
-use stencil_sys::user::{self, Account};
+use stencil_os::user::{self, Account};
 use stencil_thread::{Builder, Qos};
 
 #[cfg(unix)]
@@ -1049,7 +1049,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(exe) => exe,
 		Err(error) => return fail(&error.to_string()),
 	};
-	let root = stencil_sys::user::is_root();
+	let root = stencil_os::user::is_root();
 	// The system service proper (not staged, not a user's): it runs as root.
 	let system = !args.user && !staging && root;
 	let exe = if system {
@@ -1658,7 +1658,7 @@ pub(super) fn start_detached() -> Result<(), String> {
 }
 
 /// Runs `program` with `args` detached
-/// ([`stencil_sys::process::spawn_detached`]), its output in
+/// ([`stencil_os::process::spawn_detached`]), its output in
 /// [`DETACHED_LOG`]; reaped once it stops. Blocks for [`DETACHED_GRACE`].
 ///
 /// # Errors
@@ -1682,7 +1682,7 @@ fn run_detached(program: &str, args: &[String]) -> Result<(), String> {
 		.stdout(output)
 		.stderr(stderr);
 	let mut child =
-		stencil_sys::process::spawn_detached(&mut command).map_err(|e| format!("{program}: {e}"))?;
+		stencil_os::process::spawn_detached(&mut command).map_err(|e| format!("{program}: {e}"))?;
 	tracing::info!(pid = child.id(), "remote service started detached");
 	let deadline = Instant::now() + DETACHED_GRACE;
 	while Instant::now() < deadline {
@@ -1908,10 +1908,10 @@ fn runs_replaced(pid: u32, _program: &Path) -> bool {
 
 /// Whether process `pid` runs an older build than `program` holds now: it
 /// started before the program file last changed (an update renames a new
-/// one into place: [`stencil_sys::fs::changed`]).
+/// one into place: [`stencil_os::fs::changed`]).
 #[cfg(windows)]
 fn runs_replaced(pid: u32, program: &Path) -> bool {
-	match (stencil_sys::process::started(pid), stencil_sys::fs::changed(program)) {
+	match (stencil_os::process::started(pid), stencil_os::fs::changed(program)) {
 		(Some(started), Some(changed)) => started < changed,
 		_ => false,
 	}

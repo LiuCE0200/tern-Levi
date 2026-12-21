@@ -960,7 +960,7 @@ mod host {
 		policy::{self, Method, Policy, Privilege},
 		proof,
 	};
-	use stencil_sys::user::Account;
+	use stencil_os::user::Account;
 
 	use super::{Check, RELAY_TIMEOUT, Report, diag, relay_check};
 	#[cfg(windows)]
@@ -1104,7 +1104,7 @@ mod host {
 			return ExitCode::FAILURE;
 		};
 		#[cfg(unix)]
-		let root = stencil_sys::user::is_root();
+		let root = stencil_os::user::is_root();
 		// Root's own user service when it has one, else the system's; anyone
 		// else's unless only the system's is installed.
 		#[cfg(unix)]

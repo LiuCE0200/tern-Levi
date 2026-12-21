@@ -312,7 +312,7 @@ mod imp {
 			})
 			.collect();
 		#[cfg(target_os = "linux")]
-		let dir = private_dir(&stencil_sys::user::runtime_dir(), &std::env::temp_dir())?;
+		let dir = private_dir(&stencil_os::user::runtime_dir(), &std::env::temp_dir())?;
 		#[cfg(all(unix, not(target_os = "linux")))]
 		let dir = private_dir(&std::env::temp_dir(), &std::env::temp_dir())?;
 		#[cfg(windows)]
@@ -332,8 +332,8 @@ mod imp {
 		if private(preferred).is_ok() {
 			return Ok(preferred.to_path_buf());
 		}
-		let own = temp.join(format!("stencil-instance-{}", stencil_sys::user::uid()));
-		if let Err(error) = stencil_sys::fs::private_dirs().create(&own)
+		let own = temp.join(format!("stencil-instance-{}", stencil_os::user::uid()));
+		if let Err(error) = stencil_os::fs::private_dirs().create(&own)
 			&& error.kind() != ErrorKind::AlreadyExists
 		{
 			return Err(error);
@@ -352,7 +352,7 @@ mod imp {
 		// A trailing separator would have the system follow a link.
 		let dir: PathBuf = dir.components().collect();
 		let meta = std::fs::symlink_metadata(&dir)?;
-		if meta.is_dir() && meta.uid() == stencil_sys::user::uid() && meta.mode() & 0o077 == 0 {
+		if meta.is_dir() && meta.uid() == stencil_os::user::uid() && meta.mode() & 0o077 == 0 {
 			return Ok(());
 		}
 		let what = if meta.is_symlink() {
@@ -377,8 +377,8 @@ mod imp {
 	/// process's user: launches go to and come from that user only.
 	#[cfg(unix)]
 	pub(super) fn own_user(stream: &UnixStream) -> bool {
-		match stencil_sys::user::peer_uid(stream) {
-			Ok(peer) if peer == stencil_sys::user::uid() => true,
+		match stencil_os::user::peer_uid(stream) {
+			Ok(peer) if peer == stencil_os::user::uid() => true,
 			Ok(peer) => {
 				tracing::warn!(peer, "another user is at the other end of the instance socket");
 				false
@@ -737,7 +737,7 @@ mod tests {
 		let dir = path.parent().expect("in a directory");
 		let meta = std::fs::symlink_metadata(dir).expect("the directory exists");
 		assert!(meta.is_dir(), "{} is a directory", dir.display());
-		assert_eq!(meta.uid(), stencil_sys::user::uid(), "{} is the user's", dir.display());
+		assert_eq!(meta.uid(), stencil_os::user::uid(), "{} is the user's", dir.display());
 		assert_eq!(meta.mode() & 0o077, 0, "{} is closed to others", dir.display());
 	}
 
@@ -760,7 +760,7 @@ mod tests {
 		assert_eq!(own.parent(), Some(temp.as_path()), "under the temporary directory");
 		let meta = std::fs::symlink_metadata(&own).expect("made");
 		assert!(meta.is_dir());
-		assert_eq!(meta.uid(), stencil_sys::user::uid());
+		assert_eq!(meta.uid(), stencil_os::user::uid());
 		assert_eq!(meta.mode() & 0o077, 0, "closed to others");
 		assert_eq!(imp::private_dir(&open, &temp).expect("again"), own, "the same for every launch");
 
@@ -783,7 +783,7 @@ mod tests {
 		std::fs::remove_dir(&own).expect("rmdir");
 
 		let elsewhere = tmp.path().join("elsewhere");
-		stencil_sys::fs::private_dirs()
+		stencil_os::fs::private_dirs()
 			.create(&elsewhere)
 			.expect("mkdir");
 		std::os::unix::fs::symlink(&elsewhere, &own).expect("symlink");
@@ -811,7 +811,7 @@ mod tests {
 
 		let tmp = tempfile::tempdir().expect("tmp");
 		let own = tmp.path().join("own");
-		stencil_sys::fs::private_dirs().create(&own).expect("mkdir");
+		stencil_os::fs::private_dirs().create(&own).expect("mkdir");
 		std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o700)).expect("chmod");
 		imp::private(&own).expect("the user's own directory");
 

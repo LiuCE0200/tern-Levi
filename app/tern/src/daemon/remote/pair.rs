@@ -342,7 +342,7 @@ fn entries(text: &str) -> Vec<Entry> {
 /// when missing, too big or not to be trusted.
 #[cfg(desktop)]
 fn read(dir: &Path) -> Vec<Entry> {
-	let Ok(file) = stencil_sys::fs::open_no_follow(&dir.join(OFFERS), OpenOptions::new().read(true))
+	let Ok(file) = stencil_os::fs::open_no_follow(&dir.join(OFFERS), OpenOptions::new().read(true))
 	else {
 		return Vec::new();
 	};
@@ -370,18 +370,18 @@ fn read(dir: &Path) -> Vec<Entry> {
 fn private(file: &std::fs::File) -> io::Result<bool> {
 	use std::os::unix::fs::MetadataExt as _;
 	let meta = file.metadata()?;
-	Ok(meta.is_file() && meta.uid() == stencil_sys::user::uid() && meta.mode() & 0o077 == 0)
+	Ok(meta.is_file() && meta.uid() == stencil_os::user::uid() && meta.mode() & 0o077 == 0)
 }
 
 /// Whether the offers `file` is a regular file this user's alone: theirs
 /// (the state directory's inherited ACL keeps others out, as
-/// [`stencil_sys::fs::private_files`] relies on).
+/// [`stencil_os::fs::private_files`] relies on).
 ///
 /// # Errors
 /// When its metadata or owner cannot be read.
 #[cfg(windows)]
 fn private(file: &std::fs::File) -> io::Result<bool> {
-	Ok(file.metadata()?.is_file() && stencil_sys::fs::owned_by_me(file)?)
+	Ok(file.metadata()?.is_file() && stencil_os::fs::owned_by_me(file)?)
 }
 
 /// How long [`rewrite`] waits for another holder of the offers lock
@@ -398,10 +398,8 @@ const LOCK_WAIT: std::time::Duration = if cfg!(test) {
 /// throughout; returns what `change` returned.
 #[cfg(desktop)]
 fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
-	use stencil_sys::fs::{open_no_follow, private_files};
-	stencil_sys::fs::private_dirs()
-		.recursive(true)
-		.create(dir)?;
+	use stencil_os::fs::{open_no_follow, private_files};
+	stencil_os::fs::private_dirs().recursive(true).create(dir)?;
 	let path = dir.join(format!(".{OFFERS}.lock"));
 	let lock = open_no_follow(
 		&path,
@@ -581,7 +579,7 @@ pub(super) fn admit(
 /// cannot be read or written.
 #[cfg(desktop)]
 pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result<bool> {
-	use stencil_sys::fs::{open_no_follow, private_files};
+	use stencil_os::fs::{open_no_follow, private_files};
 	if !matches!(key.key(), sshkey::Key::Ed25519(_)) {
 		return Err(io::Error::new(
 			io::ErrorKind::InvalidInput,
@@ -597,9 +595,7 @@ pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result
 		return Ok(false);
 	}
 	if let Some(dir) = path.parent().filter(|d| !d.is_empty()) {
-		stencil_sys::fs::private_dirs()
-			.recursive(true)
-			.create(dir)?;
+		stencil_os::fs::private_dirs().recursive(true).create(dir)?;
 	}
 	let mut line = String::new();
 	if !existing.is_empty() && !existing.ends_with('\n') {
@@ -713,7 +709,7 @@ pub fn code(dir: &Path, now: i64) -> Result<(Link, Offer), String> {
 	} else {
 		stencil_i18n::tr!("files_carly.pair_sheet.this_user_has_no_password_database_entry")
 	};
-	let user = stencil_sys::user::Account::current()
+	let user = stencil_os::user::Account::current()
 		.map(|a| a.name)
 		.ok_or(unknown)?;
 	let link = Link {

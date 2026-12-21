@@ -110,7 +110,7 @@ fn sample(job: &Job, perf: &Path, data: &Path) -> Result<Duration, Error> {
 			let sampled = started.elapsed();
 			job.symbolicating();
 			// Asks `perf record` to stop sampling and write what it has.
-			let _ = stencil_sys::process::signal(child.id(), stencil_sys::process::Signal::Interrupt);
+			let _ = stencil_os::process::signal(child.id(), stencil_os::process::Signal::Interrupt);
 			break (child.wait(), true, sampled);
 		}
 	};

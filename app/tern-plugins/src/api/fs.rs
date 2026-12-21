@@ -73,7 +73,7 @@ pub fn read_bounded_checked(
 		return Err(oversized());
 	}
 	// A raced-in link is opened as itself and refused, not followed.
-	let mut file = stencil_sys::fs::open_no_follow(path, fs::OpenOptions::new().read(true))?;
+	let mut file = stencil_os::fs::open_no_follow(path, fs::OpenOptions::new().read(true))?;
 	let meta = file.metadata()?;
 	if !meta.file_type().is_file() {
 		return Err(rejected());

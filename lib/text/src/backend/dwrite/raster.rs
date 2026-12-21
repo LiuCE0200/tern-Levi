@@ -3,23 +3,21 @@
 //! (`font_platform_data_win.cc`: antialiased, subpixel positioned, hinted,
 //! embedded bitmaps allowed): grayscale coverage from
 //! `IDWriteGlyphRunAnalysis` in the rendering mode Skia picks for the face
-//! and size ([`mode`]), pre-blended with Chrome's mask gamma on Windows
-//! ([`PRE_BLEND`]). Color glyphs paint from the font bytes ([`color`]).
-//! Glyphs DirectWrite gives no bounds (too large to antialias) and faces it
-//! rejects fill their outlines with tiny-skia ([`outline::fill`]), as Skia
-//! draws such glyphs from their paths.
+//! and size ([`mode`]). At small sizes TrueType outlines without hinting
+//! instructions use the portable backend's vertical grid fitting instead.
+//! Both paths use the same Windows mask gamma ([`PRE_BLEND`]). Color glyphs
+//! paint from the font bytes ([`color`]). Glyphs DirectWrite gives no bounds
+//! and faces it rejects fall back to unhinted outlines.
 
 use std::{mem::ManuallyDrop, sync::LazyLock};
 
 use skrifa::{
-	FontRef, GlyphId, MetadataProvider, Tag,
-	instance::{LocationRef, Size},
-	outline::DrawSettings,
+	FontRef, MetadataProvider, Tag,
+	outline::{HintingInstance, OutlineGlyphFormat},
 	raw::{TableProvider, tables::gasp::GaspRangeBehavior},
 };
 use smallvec::SmallVec;
 use stencil_color::Rgb8;
-use tiny_skia::PathBuilder;
 use windows::Win32::{
 	Foundation::ERROR_SUCCESS,
 	Graphics::{
@@ -39,15 +37,15 @@ use windows_core::{HSTRING, Interface, PCWSTR};
 
 use super::{Com, dwrite};
 use crate::{
-	backend::{
-		MAX_EDGE, color,
-		outline::{self, PathPen},
-	},
-	fonts::{Face, FontInstance, SizedFont},
+	backend::{MAX_EDGE, color, outline},
+	fonts::{Face, FontInstance, SizedFont, symbolic},
 	raster::{
 		DeviceGamma, FontSmoothing, GlyphBitmap, GlyphMask, gamma_table, mask_gamma_tables, pre_blend,
 	},
 };
+
+/// Skia's upper limit for small-text grid fitting, in device pixels.
+const SMALL_PX: f32 = 20.0;
 
 /// How DirectWrite draws one font instance at one size.
 struct Setup {
@@ -61,21 +59,46 @@ struct Setup {
 	measuring: DWRITE_MEASURING_MODE,
 }
 
-impl Setup {
-	/// Skia's setup for `font`, an instance of the face with DirectWrite face
-	/// `base` and bytes `data` (collection `index`), at `px` device px.
-	fn new(base: &IDWriteFontFace, data: &[u8], index: u32, font: &FontInstance, px: f32) -> Self {
+/// Chosen once per size and variation position, not per glyph or subpixel bin.
+enum Rasterizer {
+	Native(Setup),
+	Outline(Option<HintingInstance>),
+}
+
+impl Rasterizer {
+	fn new(face: &mut Face, font: &FontInstance, px: f32) -> Self {
+		let data = FontRef::from_index(&face.data, face.index)
+			.expect("face bytes parsed when the face was loaded");
+		let (size, rendering, measuring) = mode(&data, px, font.skew == 0.0);
+		// Symmetric AA leaves flat stems spread across rows if there are no
+		// instructions to fit them. Keep native hints, bitmap strikes and
+		// symbols; fit only the y coordinates of small unhinted text.
+		if px <= SMALL_PX
+			&& rendering == DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC
+			&& measuring == DWRITE_MEASURING_MODE_NATURAL
+			&& !face.color
+			&& !hinted(&data)
+			&& !symbolic(&data)
+		{
+			let outlines = data.outline_glyphs();
+			if outlines.format() == Some(OutlineGlyphFormat::Glyf)
+				&& let Ok(hinter) =
+					outline::light_hinter(&mut face.platform.engine, &outlines, font, px)
+			{
+				return Self::Outline(Some(hinter));
+			}
+		}
+		let Some(base) = face.platform.base(&face.data, face.index) else {
+			return Self::Outline(None);
+		};
 		let face = instance(base, &font.variations);
-		let font_ref = FontRef::from_index(data, index).ok();
-		let (size, rendering, measuring) = mode(font_ref.as_ref(), px, font.skew == 0.0);
-		Self { face: Com(face), size, rendering, measuring }
+		Self::Native(Setup { face: Com(face), size, rendering, measuring })
 	}
 }
 
-/// DirectWrite state of a sized font: its [`Setup`], made on its first
-/// raster.
+/// Rasterizer for a sized font, created on its first atlas miss.
 #[derive(Default)]
-pub struct SizedHandle(Option<Setup>);
+pub struct SizedHandle(Option<Rasterizer>);
 
 /// `base` at the variation position `variations` (user-space values) from
 /// its font resource (Windows 10 1709); `base` itself for a static face, or
@@ -174,15 +197,12 @@ fn hinted(font: &FontRef) -> bool {
 /// natural (asymmetric) at the GDI size, since such fonts' hints were only
 /// ever tested with GDI's `ClearType` (crbug.com/385897).
 fn mode(
-	font: Option<&FontRef>,
+	font: &FontRef,
 	px: f32,
 	axis_aligned: bool,
 ) -> (f32, DWRITE_RENDERING_MODE, DWRITE_MEASURING_MODE) {
 	let gdi = (px * 64.0).round() / 64.0;
 	let gdi = if gdi == 0.0 { 1.0 } else { gdi };
-	let Some(font) = font else {
-		return (px, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL);
-	};
 	let ppem = gdi as i32;
 	let strike = gasp_range(font, ppem)
 		.filter(|range| range.behavior.bits() == GaspRangeBehavior::GASP_GRIDFIT.bits())
@@ -206,7 +226,7 @@ fn mode(
 			DWRITE_RENDERING_MODE_NATURAL
 		};
 		(px, rendering, DWRITE_MEASURING_MODE_NATURAL)
-	} else if px > 20.0 || !hinted(font) {
+	} else if px > SMALL_PX || !hinted(font) {
 		(px, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL)
 	} else {
 		(gdi, DWRITE_RENDERING_MODE_NATURAL, DWRITE_MEASURING_MODE_NATURAL)
@@ -295,7 +315,7 @@ enum Drawn {
 }
 
 /// Rasterizes `glyph` of `sized` (an instance `font` of `face`) at x-subpixel
-/// `bin` as DirectWrite's grayscale coverage, mapped through Chrome's mask
+/// `bin` as grayscale coverage, mapped through Chrome's mask
 /// gamma on Windows for [`GlyphMask::PreBlended`] (the masks [`glyph_mask`]
 /// never selects keep plain coverage). Color glyphs of color faces paint in
 /// RGBA ([`color::rasterize`]). `None` when the glyph is too large.
@@ -312,21 +332,24 @@ pub fn rasterize(
 	{
 		return Some(bitmap);
 	}
-	if sized.platform.0.is_none() {
-		let Some(base) = face.platform.base(&face.data, face.index) else {
-			return filled(face, font, sized.px, glyph, bin, mask);
-		};
-		sized.platform.0 = Some(Setup::new(base, &face.data, face.index, font, sized.px));
-	}
-	let setup = sized.platform.0.as_ref()?;
-	match draw(setup, glyph, bin, font.skew) {
-		Drawn::Coverage(mut bitmap) => {
-			pre_blend(&PRE_BLEND, mask, &mut bitmap.data);
-			Some(bitmap)
+	let rasterizer = sized
+		.platform
+		.0
+		.get_or_insert_with(|| Rasterizer::new(face, font, sized.px));
+	let filled = |hinter| {
+		let data = FontRef::from_index(&face.data, face.index).ok()?;
+		outline::rasterize(&data.outline_glyphs(), font, sized.px, glyph, bin, hinter)
+	};
+	let mut bitmap = match rasterizer {
+		Rasterizer::Native(setup) => match draw(setup, glyph, bin, font.skew) {
+			Drawn::Coverage(bitmap) => bitmap,
+			Drawn::TooLarge => return None,
+			Drawn::Nothing => filled(None)?,
 		},
-		Drawn::TooLarge => None,
-		Drawn::Nothing => filled(face, font, sized.px, glyph, bin, mask),
-	}
+		Rasterizer::Outline(hinter) => filled(hinter.as_ref())?,
+	};
+	pre_blend(&PRE_BLEND, mask, &mut bitmap.data);
+	Some(bitmap)
 }
 
 /// `glyph` drawn by DirectWrite as `setup` says, `bin` quarter pixels right
@@ -406,27 +429,4 @@ fn draw(setup: &Setup, glyph: u16, bin: u8, skew: f32) -> Drawn {
 		data,
 		color: false,
 	})
-}
-
-/// `glyph`'s unhinted outline of `font` at `px` device px filled by
-/// tiny-skia, pre-blended for `mask`: Skia's path fallback, for glyphs
-/// DirectWrite draws nothing of and faces it rejects.
-fn filled(
-	face: &Face,
-	font: &FontInstance,
-	px: f32,
-	glyph: u16,
-	bin: u8,
-	mask: GlyphMask,
-) -> Option<GlyphBitmap> {
-	let font_ref = FontRef::from_index(&face.data, face.index).ok()?;
-	let Some(shape) = font_ref.outline_glyphs().get(GlyphId::from(glyph)) else {
-		return Some(GlyphBitmap::default());
-	};
-	let mut pen = PathPen(PathBuilder::new());
-	let settings = DrawSettings::unhinted(Size::new(px), LocationRef::new(&font.coords));
-	shape.draw(settings, &mut pen).ok()?;
-	let mut bitmap = outline::fill(pen.0, font.skew, bin)?;
-	pre_blend(&PRE_BLEND, mask, &mut bitmap.data);
-	Some(bitmap)
 }

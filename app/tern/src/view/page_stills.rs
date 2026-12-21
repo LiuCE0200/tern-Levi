@@ -144,7 +144,7 @@ fn store() -> Option<&'static Store> {
 
 /// Opens the store in Tern's cache directory and starts its worker.
 fn open() -> Option<Store> {
-	let dir = stencil_sys::user::Env::current()
+	let dir = stencil_os::user::Env::current()
 		.cache_dir("Tern")?
 		.join(DIR);
 	let memory = Arc::new(Mutex::new(Memory::new(MEMORY_BYTES)));

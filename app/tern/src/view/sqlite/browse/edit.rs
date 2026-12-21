@@ -1056,8 +1056,8 @@ pub fn paste(app: &mut Tern, id: u64, data: stencil_window::ClipboardData) -> bo
 	};
 	drop(tab);
 	if plan.mismatch {
-		let message = stencil_system::MessageBox {
-			kind:     stencil_system::MessageKind::Question,
+		let message = stencil_window::system::MessageBox {
+			kind:     stencil_window::system::MessageKind::Question,
 			title:    Some(tr!("sqlite.browse_edit.paste_anyway").into_owned()),
 			message:  tr!("sqlite.browse_edit.the_clipboard_holds_more_cells_than_the").into_owned(),
 			detail:   Some(

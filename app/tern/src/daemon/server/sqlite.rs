@@ -475,7 +475,7 @@ impl Feeds {
 	/// Stages in the user's cache (`Tern/sqlite`), emptied of what an
 	/// earlier daemon left there.
 	pub(super) fn stage_in_cache(&mut self) {
-		if let Some(cache) = stencil_sys::user::Env::current().cache_dir("Tern") {
+		if let Some(cache) = stencil_os::user::Env::current().cache_dir("Tern") {
 			self.root = cache.join("sqlite");
 			stage::sweep(&self.root);
 		}

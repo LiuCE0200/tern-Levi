@@ -129,8 +129,7 @@ pub struct User {
 	pub text:        String,
 	/// How many images went with it.
 	pub images:      usize,
-	/// The blob ids of the images a replay carried (thumbnails); a live
-	/// prompt's images are only counted.
+	/// Preview blob ids for the images with thumbnails.
 	pub blobs:       Vec<String>,
 	/// Resource links and embedded resources a replay carried, as chips.
 	pub attachments: Vec<Attachment>,
@@ -142,6 +141,14 @@ pub struct User {
 }
 
 impl User {
+	/// A prompt of `text` sent at `at` with `images`, one optional preview
+	/// blob each: those with one show as thumbnails, the rest are counted.
+	pub fn live(text: String, images: Vec<Option<String>>, at: u64) -> Self {
+		let mut user = Self::new(text, images.len(), at);
+		user.blobs = images.into_iter().flatten().collect();
+		user
+	}
+
 	/// A prompt of `text` with `images` images (counted, not shown), sent at
 	/// `at`.
 	pub const fn new(text: String, images: usize, at: u64) -> Self {

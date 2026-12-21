@@ -10,8 +10,9 @@ license.workspace = true
 [dependencies]
 # `home`: the private home the process entered last.
 parking_lot.workspace = true
-# `console::windowless`: omp starts without a console window on Windows.
-stencil-sys.workspace = true
+# `console::windowless` (omp starts without a console window on Windows) and
+# `path`.
+stencil-os.workspace = true
 tracing.workspace = true
 
 [build-dependencies]
@@ -21,7 +22,6 @@ stencil-cfg.workspace = true
 # its own until a deadline.
 [target.'cfg(unix)'.dependencies]
 flume.workspace = true
-stencil-os.workspace = true
 stencil-thread.workspace = true
 
 [target.'cfg(windows)'.dependencies]

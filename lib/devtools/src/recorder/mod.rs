@@ -67,13 +67,35 @@ impl Model {
 	}
 }
 
-/// One scenario line and how its replay went.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// One scenario line, its replay and its optional camera direction.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Step {
 	/// The scenario line.
-	pub line:   String,
+	pub line:      String,
 	/// Its replay.
-	pub status: Status,
+	pub status:    Status,
+	/// How to film this step. Does not change the replay or golden.
+	pub direction: Direction,
+	/// CSS selector overriding the command's inferred target.
+	pub target:    String,
+}
+
+/// A direction in the film script's `direct` list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Direction {
+	/// Leave the camera to the preset.
+	#[default]
+	Auto,
+	/// Compose around this target.
+	Frame,
+	/// Track the target as it moves.
+	Follow,
+	/// Raise the target above its surroundings.
+	Lift,
+	/// Change shots here.
+	Cut,
+	/// Hide the target in the rendered film.
+	Redact,
 }
 
 /// How a step's replay went.
@@ -153,6 +175,15 @@ pub enum Request {
 	},
 	/// Removes step `index`.
 	Delete(usize),
+	/// Changes the film treatment of one line.
+	Direct {
+		/// The step.
+		index:     usize,
+		/// Its camera direction.
+		direction: Direction,
+		/// Its target override.
+		target:    String,
+	},
 	/// Replays the steps from the first (stops recording).
 	Replay,
 	/// Stops the replay.
@@ -230,10 +261,15 @@ struct Replay {
 }
 
 /// Applies `request`.
-pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, request: Request) {
+pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, model: &mut Model, request: Request) {
 	state.dirty = true;
 	state.copied = false;
 	state.status.resize(state.rec.steps.len(), Status::Idle);
+	// Film marks live on the published steps. Keep their slots aligned even
+	// when several edits arrive together or identical commands repeat.
+	model
+		.steps
+		.resize_with(state.rec.steps.len(), Step::default);
 	match request {
 		Request::Record(on) => {
 			if on {
@@ -243,6 +279,7 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, requ
 					.rec
 					.start(format!("size {} {}", record::num(size.w), record::num(size.h)));
 				state.status.clear();
+				model.steps.clear();
 				state.replay = None;
 				state.saved = None;
 				state.clock.read(cx);
@@ -254,6 +291,7 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, requ
 		Request::Clear => {
 			state.rec = Recording::default();
 			state.status.clear();
+			model.steps.clear();
 			state.replay = None;
 			state.recording = false;
 			state.saved = None;
@@ -270,12 +308,20 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, requ
 			let index = index.min(state.rec.steps.len());
 			state.rec.steps.insert(index, line.trim().to_owned());
 			state.status.insert(index, Status::Idle);
+			model.steps.insert(index, Step::default());
 		},
 		Request::Delete(index) => {
 			state.rec.close();
 			if index < state.rec.steps.len() {
 				state.rec.steps.remove(index);
 				state.status.remove(index);
+				model.steps.remove(index);
+			}
+		},
+		Request::Direct { index, direction, target } => {
+			if let Some(step) = model.steps.get_mut(index) {
+				step.direction = direction;
+				step.target = target;
 			}
 		},
 		Request::Replay => {
@@ -332,20 +378,20 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	model.speed = state.speed;
 	model.copied = state.copied;
 	model.saved.clone_from(&state.saved);
-	model.steps.truncate(state.rec.steps.len());
-	for (i, (line, status)) in state.rec.steps.iter().zip(&state.status).enumerate() {
-		match model.steps.get_mut(i) {
-			Some(step) => {
-				if step.line != *line {
-					step.line.clone_from(line);
-				}
-				if step.status != *status {
-					step.status = status.clone();
-				}
-			},
-			None => model
-				.steps
-				.push(Step { line: line.clone(), status: status.clone() }),
+	model
+		.steps
+		.resize_with(state.rec.steps.len(), Step::default);
+	for ((step, line), status) in model
+		.steps
+		.iter_mut()
+		.zip(&state.rec.steps)
+		.zip(&state.status)
+	{
+		if step.line != *line {
+			step.line.clone_from(line);
+		}
+		if step.status != *status {
+			step.status = status.clone();
 		}
 	}
 	cx.bump(&mut model.version);

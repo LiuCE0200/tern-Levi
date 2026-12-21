@@ -976,11 +976,11 @@ pub fn paint_inline(
 			scale: e.scale,
 			offset: e.offset,
 			now: e.now,
-			capture_root: e.capture_root,
+			capture_root: e.capture.and_then(emit::Capture::root),
 		});
 	}
 	if is_field
-		&& e.capture_root.is_none()
+		&& !matches!(e.capture, Some(emit::Capture::Only(subject)) if !subject.field_overlays)
 		&& let Some(inline) = &n.layout.inline
 	{
 		spelling_marks(e, root, inline, bx, by);
@@ -1193,10 +1193,7 @@ fn paragraph(
 	}
 	let doc = e.doc;
 	let atoms = FieldAtoms::of(doc, root);
-	if e
-		.capture_root
-		.is_none_or(|capture| e.doc.inclusive_ancestors(root).any(|id| id == capture))
-	{
+	if !e.outside_capture(root) {
 		if let Some(atoms) = &atoms {
 			atoms.backgrounds(e, para, dx, dy);
 		}
@@ -1220,7 +1217,7 @@ fn paragraph(
 	// run effects come with `affects_subtree`) picks or reshapes runs.
 	let plain_base = !affected
 		&& atoms.is_none()
-		&& e.capture_root.is_none()
+		&& e.capture.is_none()
 		&& !info.has_shadows
 		&& info.effect_outsets == gfx::Insets::ZERO;
 	if plain_base && baked.emit_whole(e, inline, gfx::Vec2::new(dx, dy), view) {
@@ -1266,11 +1263,10 @@ fn paragraph(
 			if si >= spans.len() || run.glyphs.is_empty() {
 				continue;
 			}
-			if e.capture_root.is_some_and(|capture| {
-				!doc
-					.inclusive_ancestors(inline.spans[si])
-					.any(|id| id == capture)
-			}) {
+			if e
+				.capture
+				.is_some_and(|capture| capture.excludes(doc, inline.spans[si]))
+			{
 				continue;
 			}
 			if let Some(v) = view {
@@ -1439,11 +1435,10 @@ fn vertical_paragraph(
 					continue;
 				};
 				if run.glyphs.is_empty()
-					|| e.capture_root.is_some_and(|capture| {
-						!doc
-							.inclusive_ancestors(inline.spans[si])
-							.any(|id| id == capture)
-					}) {
+					|| e
+						.capture
+						.is_some_and(|capture| capture.excludes(doc, inline.spans[si]))
+				{
 					continue;
 				}
 				if !info.ready {
@@ -1906,11 +1901,10 @@ fn paragraph_shadows(
 				continue;
 			};
 			if run.glyphs.is_empty()
-				|| e.capture_root.is_some_and(|capture| {
-					!doc
-						.inclusive_ancestors(inline.spans[si])
-						.any(|id| id == capture)
-				}) {
+				|| e
+					.capture
+					.is_some_and(|capture| capture.excludes(doc, inline.spans[si]))
+			{
 				continue;
 			}
 			if !info.ready {
@@ -2613,7 +2607,13 @@ fn inline_geom(
 	scale: f32,
 ) -> BoxGeom {
 	let border = geometry::snap_rect(border, at, scale);
-	BoxGeom { border, radii: convert::radii(style, border.w, border.h), widths, padding }
+	BoxGeom {
+		border,
+		radii: convert::radii(style, border.w, border.h),
+		widths,
+		padding,
+		lines: None,
+	}
 }
 
 /// Whether an inline element paints any box decoration.
@@ -2686,11 +2686,7 @@ fn decorate_inline(
 ) {
 	let doc = e.doc;
 	for decoration in &info.decorations {
-		if e.capture_root.is_some_and(|capture| {
-			!doc
-				.inclusive_ancestors(decoration.node)
-				.any(|id| id == capture)
-		}) {
+		if e.outside_capture(decoration.node) {
 			continue;
 		}
 		let style = &*doc.node(decoration.node).style.computed;
@@ -2905,12 +2901,21 @@ fn field_overlays(
 		}
 		caret += p.cursor.map_or(p.text.len(), |c| c.1);
 	}
+	// A side render samples this instant without publishing a new owner
+	// for the window's live blink slot.
 	let Some((opacity, blinks)) = input::caret_paint(doc, root) else {
-		doc.paint.caret_painted(root, false);
+		if e.capture.is_none() {
+			doc.paint.caret_painted(root, false);
+		}
 		return;
 	};
-	let slot = doc.paint.caret_slot().filter(|_| blinks);
-	doc.paint.caret_painted(root, slot.is_some());
+	let slot = doc
+		.paint
+		.caret_slot()
+		.filter(|_| blinks && e.capture.is_none());
+	if e.capture.is_none() {
+		doc.paint.caret_painted(root, slot.is_some());
+	}
 	let color = input::caret_color(style);
 	let mut r = para.caret_rect(0, caret, 1.0).translate(dx, dy);
 	if para.writing_mode.is_vertical() {

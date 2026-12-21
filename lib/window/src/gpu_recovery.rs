@@ -209,7 +209,7 @@ pub fn prepare(app: &str, mut options: GpuOptions) -> GpuOptions {
 	{
 		return options;
 	}
-	let env = stencil_sys::user::Env::current();
+	let env = stencil_os::user::Env::current();
 	let Some(dir) = env.runtime_dir(app).or_else(|| env.cache_dir(app)) else {
 		return options;
 	};

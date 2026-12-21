@@ -31,7 +31,6 @@ use stencil_platform::{
 };
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_platform::{Display, Rect};
-use stencil_system::{Call, HasSystem, System, SystemEvent};
 use stencil_termview::Keyboard;
 use stencil_thread::Wake;
 use stencil_ui::{
@@ -39,7 +38,10 @@ use stencil_ui::{
 	picture::Picture as CanvasPicture,
 };
 use stencil_webview::{WebCalls, WebReport};
-use stencil_window::{ClipboardData, Doc, GpuPolicy, Menus, RenderOptions};
+use stencil_window::{
+	ClipboardData, Doc, GpuPolicy, Menus, RenderOptions,
+	system::{Call, HasSystem, System, SystemEvent},
+};
 
 use super::{
 	Tern, commands::Command, menus, palette, peek, services::Capability, stage, tabbar,
@@ -1393,7 +1395,7 @@ fn paste_held(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) -> bool
 
 impl Doc for Tern {
 	const SERVICES: &'static [stencil_window::Service] =
-		&[stencil_webview::service::<Self>(), stencil_system::service::<Self>()];
+		&[stencil_webview::service::<Self>(), stencil_window::system::service::<Self>()];
 
 	fn ui(&mut self) -> &mut Document {
 		self.stage.lend_terms(&mut self.session);
@@ -1812,6 +1814,7 @@ impl Doc for Tern {
 		super::sidebar::sync_width(self);
 		super::inbox::sync_sight(self);
 		super::canvas::tick(self);
+		super::annotate::follow(self);
 		// An occlusion change is an app-frame cause even if no DOM changed.
 		super::procs::tick(self);
 		#[cfg(native)]

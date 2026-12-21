@@ -158,6 +158,22 @@ fn a_rendered_markdown_file_shows_its_images() {
 }
 
 #[test]
+fn a_system_open_reveals_the_existing_file_without_replacing_another() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, first) = window_on(&hub, dir.path());
+	let other = file_in(dir.path(), "two.txt", "two");
+	open_files(&mut app, std::slice::from_ref(&other.path));
+	let second = app.session.focus_id().expect("new tab");
+	assert_ne!(first, second);
+	let tabs = app.session.tabs.len();
+	open_files(&mut app, &[dir.path().join("block.md")]);
+	assert_eq!(app.session.focus_id(), Some(first));
+	assert_eq!(app.session.tabs.len(), tabs);
+	assert_eq!(app.session.blocks_showing(&other), [second]);
+}
+
+#[test]
 fn cpu_profiles_open_as_profiles_and_source_opens_as_a_file() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
@@ -1326,7 +1342,7 @@ fn closing_a_tab_writes_each_unsaved_file_before_it_closes() {
 	};
 	assert!(open_tab(&app), "nothing closes before the answer");
 	let save = DialogResult::Message { button: 0, checked: false };
-	stencil_system::answer_dialog(&mut app, id, save);
+	stencil_window::system::answer_dialog(&mut app, id, save);
 	until(&mut app, "the tab closing once its files are written", |app| !open_tab(app));
 	for file in &files {
 		assert_eq!(std::fs::read_to_string(&file.path).expect("the file"), "edited\n");
@@ -1355,7 +1371,7 @@ fn saving_a_new_file_on_close_writes_it_before_the_block_closes() {
 		panic!("one close question");
 	};
 	let save = DialogResult::Message { button: 0, checked: false };
-	stencil_system::answer_dialog(&mut app, id, save);
+	stencil_window::system::answer_dialog(&mut app, id, save);
 	until(&mut app, "the block closing once written", |app| app.session.pane(shown).is_none());
 	assert_eq!(std::fs::read_to_string(&path).expect("the new file"), "fresh\n");
 }

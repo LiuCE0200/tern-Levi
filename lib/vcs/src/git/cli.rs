@@ -140,7 +140,7 @@ pub fn run_sync_bytes(
 		.stderr(Stdio::null());
 	apply_env(&mut cmd);
 	super::program::with_login_path(&mut cmd);
-	stencil_sys::console::windowless(&mut cmd);
+	stencil_os::console::windowless(&mut cmd);
 	let Some(out) = stencil_os::block_on(capture(cmd, cwd, timeout, limit))? else {
 		tracing::warn!(cmd = subcommand(args), ?timeout, "git timed out");
 		let prefix = if add_prefix {

@@ -1,3 +1,81 @@
+[film.extension]
+en = "Choose a file name ending in .mp4."
+
+[film.preview]
+en = "Preview"
+
+[film.export]
+en = "Export MP4"
+
+[film.copy]
+en = "Copy Lua"
+
+[film.copied]
+en = "Lua copied. Redaction hides pixels in the film, not the text in the script."
+
+[film.reset]
+en = "Reset from steps"
+
+[film.lua]
+en = "Film script"
+
+[film.trust]
+en = "Preview and export run Lua and app commands. Only run trusted recordings."
+
+[film.rendering]
+en = "Rendering preview…"
+
+[film.exporting]
+en = "Exporting MP4…"
+
+[film.exported]
+en = "Exported {path}"
+
+[film.preset]
+en = "Film preset"
+
+[film.studio]
+en = "Studio"
+
+[film.close]
+en = "Close"
+
+[film.flat]
+en = "Flat"
+
+[film.beat]
+en = "Beat"
+
+[film.direction]
+en = "Direction"
+
+[film.target]
+en = "CSS selector"
+
+[film.auto]
+en = "Auto"
+
+[film.frame]
+en = "Frame"
+
+[film.follow]
+en = "Follow"
+
+[film.lift]
+en = "Lift"
+
+[film.cut]
+en = "Cut"
+
+[film.redact]
+en = "Redact"
+
+[film.invalid_bpm]
+en = "Enter a tempo greater than zero."
+
+[film.redact_target]
+en = "Enter a CSS selector to redact on step {index}."
+
 [recorder.add]
 en = "Add a step"
 ar = "إضافة خطوة"

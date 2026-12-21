@@ -304,6 +304,8 @@ pub struct Nav {
 	pub active:   usize,
 	/// The tab each space showed last (space id → tab id).
 	recent:       HashMap<u64, u64>,
+	/// The last terminal directory in each space, kept when its tabs close.
+	last_dirs:    HashMap<u64, PathBuf>,
 	/// The spaces this window showed, least recently first, each once: the
 	/// window goes back to the last of them when the space it shows ends
 	/// ([`Self::came_from`]).
@@ -674,6 +676,7 @@ impl Session {
 			nav: Nav {
 				active:       0,
 				recent:       HashMap::new(),
+				last_dirs:    HashMap::new(),
 				visited:      Vec::new(),
 				shown_tab:    None,
 				broadcast:    false,
@@ -1044,6 +1047,10 @@ impl Session {
 		}
 		self.version += 1;
 		self.note_host_space();
+		// Capture the directory before updating focus and space history.
+		if self.plugin.focus != self.tab().map(|tab| tab.focus) {
+			self.remember_terminal();
+		}
 		let panes = &self.panes;
 		self
 			.inbox
@@ -1070,6 +1077,10 @@ impl Session {
 			self.nav.shown_tab = shown;
 		}
 		let spaces = &self.spaces;
+		self
+			.nav
+			.last_dirs
+			.retain(|id, _| spaces.iter().any(|s| s.id == *id));
 		self
 			.nav
 			.visited
@@ -1888,17 +1899,26 @@ impl Session {
 		self.new_tab_in(cwd);
 	}
 
-	/// Where a new tab starts by [`Settings::new_tabs`]: the focused pane's
-	/// directory, or the start folder.
+	/// Where a new tab starts: the focused pane's directory (the last
+	/// terminal's in an empty session), or the configured start folder.
 	fn tab_dir(&self) -> PathBuf {
 		match self.settings.new_tabs {
-			// omp's session worktrees go when their session ends: start at
-			// the main checkout, where the next omp makes its own.
-			#[cfg(desktop)]
-			TabDir::Focused if self.current_host() == hosts::LOCAL => {
-				crate::omp::worktree::new_tab_dir(self.start_dir(), &self.git)
+			TabDir::Focused => {
+				let cwd = if self.tab().is_none()
+					&& let Some(dir) = self.nav.last_dirs.get(&self.space)
+				{
+					dir.clone()
+				} else {
+					self.start_dir()
+				};
+				// omp's session worktrees go when their session ends: start at
+				// the main checkout, where the next omp makes its own.
+				#[cfg(desktop)]
+				if self.current_host() == hosts::LOCAL {
+					return crate::omp::worktree::new_tab_dir(cwd, &self.git);
+				}
+				cwd
 			},
-			TabDir::Focused => self.start_dir(),
 			TabDir::Home if self.current_host() == hosts::LOCAL => self.local_home(),
 			TabDir::Home => hosts::remote_home(),
 		}
@@ -2506,6 +2526,10 @@ impl Session {
 	/// their cards from the decks.
 	fn end(&mut self, ids: &[u64]) {
 		tracing::debug!(count = ids.len(), "panes closed");
+		// A closing terminal is gone by the time `touch` sees the new focus.
+		if self.plugin.focus.is_some_and(|id| ids.contains(&id)) {
+			self.remember_terminal();
+		}
 		if self.nav.choosing.is_some_and(|c| ids.contains(&c)) {
 			self.nav.choosing = None;
 		}
@@ -2602,6 +2626,22 @@ impl Session {
 		ended.extend(tab.blocks());
 		self.end(&ended);
 		self.touch();
+	}
+
+	/// Remember the terminal we are leaving, not a background tab that
+	/// happened to close later, or a file opened after the terminal.
+	fn remember_terminal(&mut self) {
+		if let Some(&space) = self.nav.visited.last()
+			&& let Some(pane) = self.plugin.focus.and_then(|id| self.pane(id))
+			&& pane.body.is_program()
+		{
+			if pane.dir.host.is_some() {
+				// A path reported by ssh belongs to another machine.
+				self.nav.last_dirs.remove(&space);
+			} else if self.nav.last_dirs.get(&space) != Some(&pane.dir.path) {
+				self.nav.last_dirs.insert(space, pane.dir.path.clone());
+			}
+		}
 	}
 
 	/// Takes tab `index` out without ending its panes; when it was active,
@@ -3335,6 +3375,7 @@ impl Session {
 		let parked: Vec<u64> = self.spaces[at].park.cards().collect();
 		self.end(&parked);
 		self.nav.recent.remove(&id);
+		self.nav.last_dirs.remove(&id);
 		if self.spaces.len() == 1 {
 			self.touch();
 			return;
@@ -4423,6 +4464,7 @@ pub mod explorer;
 pub mod file;
 pub mod fullscreen;
 pub mod git;
+pub mod github;
 pub mod glimpse;
 mod handoff;
 pub mod host_prefs;
@@ -4457,6 +4499,7 @@ pub use disasm::DisasmBlock;
 pub use explorer::ExplorerBlock;
 pub use file::FileBlock;
 pub use git::GitBlock;
+pub use github::GitHubBlock;
 pub use glimpse::Glimpse;
 pub use handoff::Handoff;
 pub use notebook::NotebookBlock;
@@ -4575,7 +4618,7 @@ pub fn home_dir() -> PathBuf {
 	if let Some(home) = stencil_login::home::current() {
 		return home.path().to_owned();
 	}
-	stencil_sys::user::home().unwrap_or_else(|| PathBuf::from("/"))
+	stencil_os::user::home().unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// Where world commands stage fixtures (`scratch_dir().join(name)`, no

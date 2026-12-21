@@ -12,7 +12,7 @@ default = ["sources", "console-luau", "webview"]
 reduce-transparency = ["stencil-window/reduce-transparency", "stencil-ui/reduce-transparency"]
 # The Sources panel: stylesheets and snippets in code views, and the Changes
 # drawer's diffs.
-sources = ["dep:stencil-code", "dep:stencil-diff", "dep:stencil-system", "dep:stencil-textbuf"]
+sources = ["dep:stencil-code", "dep:stencil-diff", "dep:stencil-textbuf"]
 # The Console's Luau REPL; without it the Console shows the log only.
 console-luau = ["dep:mlua"]
 # Web view introspection: the Application panel's web views, the Elements
@@ -42,13 +42,12 @@ stencil-icons.workspace = true
 stencil-highlight.workspace = true
 stencil-kit.workspace = true
 stencil-platform.workspace = true
-stencil-system = { workspace = true, optional = true }
 stencil-textbuf = { workspace = true, optional = true }
 stencil-theme-geist.workspace = true
 stencil-thread.workspace = true
 stencil-trace.workspace = true
 stencil-ui = { workspace = true, features = ["inspect", "serde"] }
-stencil-window = { workspace = true, features = ["serde"] }
+stencil-window = { workspace = true, features = ["serde", "system"] }
 stencil-webview = { workspace = true, optional = true }
 tracing.workspace = true
 # The Console's Luau VM (mlua has no wasm32-unknown-unknown backend).
@@ -57,6 +56,8 @@ mlua = { workspace = true, optional = true }
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
 ciborium = "0.2.2"
 stencil-harness.workspace = true
+stencil-image.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
 stencil-harness.workspace = true

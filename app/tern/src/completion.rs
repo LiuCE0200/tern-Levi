@@ -585,6 +585,25 @@ const COMMANDS: &[Cmd] = &[
 	},
 	Cmd {
 		flags: &[
+			valued("--run", "run a trusted local production script with host access", Arg::Path),
+			valued("--out", "write the video or image here", Arg::Path),
+			valued("--still", "render one beat", Arg::Text),
+			valued("--sheet", "render a sheet of comma-separated beats", Arg::Text),
+			valued("--from", "start at this beat", Arg::Text),
+			valued("--to", "stop at this beat", Arg::Text),
+			valued("--plan", "write the resolved timeline", Arg::Path),
+			valued("--cache", "reuse renders here", Arg::Dir),
+			valued("--dir", "start Tern in this directory", Arg::Dir),
+			flag("--fresh", "render without reusing cached takes"),
+			flag("--recut", "keep matching captures from earlier builds"),
+			flag("--draft", "render a quick preview"),
+			flag("--mute", "omit the soundtrack"),
+		],
+		rest: Some(Arg::Path),
+		..cmd("film", "render a Lua film or a local tern record session")
+	},
+	Cmd {
+		flags: &[
 			valued("--control", "on this endpoint", Arg::Text),
 			valued("--out", "shots go here", Arg::Dir),
 		],
@@ -622,6 +641,8 @@ const REMOTE: &[Cmd] = &[
 				Arg::Words(&[("none", "no relay: direct connections only")]),
 			),
 			valued("--relay-ca", "trust this certificate for the relay", Arg::Path),
+			flag("--no-stun", "ask no public STUN server for its address"),
+			flag("--no-portmap", "ask the router for no port mapping"),
 		],
 		..cmd("serve", "the network service in front of session daemons")
 	},

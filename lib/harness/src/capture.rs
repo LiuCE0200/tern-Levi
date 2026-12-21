@@ -31,39 +31,9 @@ pub fn capture(
 	caret: Caret,
 ) -> gfx::Image {
 	let clear = clear_color(pane.background(), transparent);
-	renderer.set_options(gpu, &pane.render_options());
-	// Each round pulls what landed; a pull can ask for more (lines lexed
-	// while the viewport moved). A round that brings nothing new ends it.
-	for _ in 0..TRACKER_ROUNDS {
-		if !settle(Phase::Tick) {
-			break;
-		}
-		pane.tick(now_ms);
-		let now = pane.doc().now;
-		pane.update(now);
-	}
-	if settle(Phase::Update) {
-		let now = pane.doc().now;
-		pane.update(now);
-	}
-	// Updates show what workers built when the app's callbacks run; a round
-	// that brings nothing ends it.
-	while settle(Phase::Updates) {
-		let now = pane.doc().now;
-		pane.update(now);
-	}
-	let doc = pane.doc();
+	prepare(pane, gpu, renderer, now_ms, caret);
 	let hide = caret == Caret::Hidden;
-	if hide {
-		doc.set_caret_hidden(true);
-	}
-	doc.scene(gpu, renderer);
-	while settle(Phase::Scene) {
-		doc.scene(gpu, renderer);
-	}
-	if doc.paint().animating {
-		doc.scene(gpu, renderer);
-	}
+	let doc = pane.doc();
 	let (scale, gfx::Size { w, h }) = (doc.scale, doc.viewport);
 	let px = |v: f32| (v * scale).round() as u32;
 	let (scene, glyphs) = doc.frame(gpu, renderer);
@@ -94,6 +64,45 @@ pub fn capture(
 		doc.set_caret_hidden(false);
 	}
 	image
+}
+
+/// Settle the same app update and paint phases before a still or a layered
+/// take.
+pub(crate) fn prepare(
+	pane: &mut dyn Pane,
+	gpu: &gfx::Gpu,
+	renderer: &mut gfx::Renderer,
+	now_ms: f64,
+	caret: Caret,
+) {
+	renderer.set_options(gpu, &pane.render_options());
+	for _ in 0..TRACKER_ROUNDS {
+		if !settle(Phase::Tick) {
+			break;
+		}
+		pane.tick(now_ms);
+		let now = pane.doc().now;
+		pane.update(now);
+	}
+	if settle(Phase::Update) {
+		let now = pane.doc().now;
+		pane.update(now);
+	}
+	while settle(Phase::Updates) {
+		let now = pane.doc().now;
+		pane.update(now);
+	}
+	let doc = pane.doc();
+	if caret == Caret::Hidden {
+		doc.set_caret_hidden(true);
+	}
+	doc.scene(gpu, renderer);
+	while settle(Phase::Scene) {
+		doc.scene(gpu, renderer);
+	}
+	if doc.paint().animating {
+		doc.scene(gpu, renderer);
+	}
 }
 
 /// Most renders [`capture`] adds for [`Phase::Render`] settlers (a backdrop

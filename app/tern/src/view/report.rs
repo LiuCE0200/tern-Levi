@@ -643,7 +643,7 @@ fn set_kind(app: &mut Tern, value: &str) {
 /// Native picker. Its answer and the decoder's result belong to this
 /// particular draft, not the next one opened in the same window.
 fn pick(app: &mut Tern) {
-	use stencil_system::{DialogResult, FileFilter, OpenDialog};
+	use stencil_window::system::{DialogResult, FileFilter, OpenDialog};
 	let Some(dialog) = app.desktop.report.dialog.as_ref().filter(|d| !d.loading) else {
 		return;
 	};
@@ -1129,15 +1129,15 @@ fn fix_report(app: &mut Tern, dir: PathBuf) {
 		fix_it(app, root, &dir);
 		return;
 	}
-	let dialog = stencil_system::OpenDialog {
+	let dialog = stencil_window::system::OpenDialog {
 		title: Some(format!("Tern — {}", tr!("git.dialog.choose_a_folder"))),
 		button: Some(tr!("stage.report.fix_it").into_owned()),
-		pick: stencil_system::Pick::Directories,
-		..stencil_system::OpenDialog::default()
+		pick: stencil_window::system::Pick::Directories,
+		..stencil_window::system::OpenDialog::default()
 	};
 	app.system
 		.open_dialog_then(dialog, move |app: &mut Tern, result| {
-			if let stencil_system::DialogResult::Open { files, .. } = result
+			if let stencil_window::system::DialogResult::Open { files, .. } = result
 				&& let Some(root) = files.into_iter().next()
 			{
 				let source = root.join(file!());

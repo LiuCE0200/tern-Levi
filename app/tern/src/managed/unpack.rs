@@ -338,7 +338,7 @@ impl Out<'_> {
 			if let Some(dir) = path.parent() {
 				fs::create_dir_all(dir)?;
 			}
-			stencil_sys::fs::symlink(to, path, stencil_sys::fs::LinkTo::File)?;
+			stencil_os::fs::symlink(to, path, stencil_os::fs::LinkTo::File)?;
 		}
 		Ok(())
 	}

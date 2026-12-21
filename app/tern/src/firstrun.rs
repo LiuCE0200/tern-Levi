@@ -55,7 +55,7 @@ use std::process::{Command, Stdio};
 use std::{fs, io};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use stencil_sys::fs::LinkTo;
+use stencil_os::fs::LinkTo;
 
 /// What [`integrate`] does with Tern's integration with the system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,7 +125,7 @@ impl Relocation {
 	pub fn current() -> Option<Self> {
 		let exe = fs::canonicalize(std::env::current_exe().ok()?).ok()?;
 		let bundle = bundle_of(&exe)?;
-		let home = stencil_sys::user::home()?;
+		let home = stencil_os::user::home()?;
 		let origin = origin(&bundle, &home, writable)?;
 		Some(Self { bundle, origin })
 	}
@@ -139,7 +139,7 @@ impl Relocation {
 	/// rename failed (nothing changed then).
 	pub fn run(&self) -> Result<PathBuf, String> {
 		let _span = tracing::debug_span!("bundle_relocation").entered();
-		let home = stencil_sys::user::home().ok_or_else(|| {
+		let home = stencil_os::user::home().ok_or_else(|| {
 			stencil_i18n::tr!("core.firstrun.tern_can_t_find_your_home_folder").into_owned()
 		})?;
 		let dir = applications(Path::new("/Applications"), &home, writable).map_err(|e| {
@@ -176,7 +176,7 @@ impl Relocation {
 				error = stencil_i18n::Arg::display(&error)
 			));
 		}
-		if let Err(error) = stencil_sys::trash::rename_new(&staged, &dest) {
+		if let Err(error) = stencil_os::trash::rename_new(&staged, &dest) {
 			let _ = fs::remove_dir_all(&staged);
 			return Err(stencil_i18n::tr!(
 				"core.firstrun.can_t_move_tern_into_value1_error",
@@ -186,7 +186,7 @@ impl Relocation {
 		}
 		if self.origin == Origin::Downloads
 			&& let Some(Err(error)) =
-				stencil_sys::trash::trash(std::slice::from_ref(&self.bundle)).pop()
+				stencil_os::trash::trash(std::slice::from_ref(&self.bundle)).pop()
 		{
 			tracing::warn!(path = %self.bundle.display(), error = %error, "cannot trash old bundle");
 		}
@@ -349,7 +349,7 @@ fn ditto(from: &Path, to: &Path) -> Result<(), String> {
 /// sets aside, which it deletes at its next start).
 #[cfg(target_os = "macos")]
 fn set_aside(path: &Path) -> io::Result<()> {
-	if let Some(Ok(_)) = stencil_sys::trash::trash(&[path.to_path_buf()]).pop() {
+	if let Some(Ok(_)) = stencil_os::trash::trash(&[path.to_path_buf()]).pop() {
 		return Ok(());
 	}
 	let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -375,7 +375,7 @@ fn writable(dir: &Path) -> bool {
 /// [`Relocation::current`] would move it does nothing.
 #[cfg(target_os = "macos")]
 pub fn integrate(how: Integration) {
-	let Some(home) = stencil_sys::user::home() else {
+	let Some(home) = stencil_os::user::home() else {
 		return;
 	};
 	let Ok(exe) = std::env::current_exe().and_then(fs::canonicalize) else {
@@ -593,7 +593,7 @@ pub fn integrate(how: Integration) {
 		return;
 	}
 	worker(how, move || {
-		let home = stencil_sys::user::home();
+		let home = stencil_os::user::home();
 		let app = stencil_platform::app_identity();
 		let associations = stencil_window::associations();
 		if how == Integration::Remove {
@@ -670,7 +670,7 @@ pub(crate) fn link(exe: &Path, at: &Path, replace_dead: bool) -> io::Result<bool
 		Link::Keep | Link::Linked => return Ok(false),
 		Link::Create => {
 			fs::create_dir_all(bin)?;
-			stencil_sys::fs::symlink(exe, at, LinkTo::File)?;
+			stencil_os::fs::symlink(exe, at, LinkTo::File)?;
 		},
 		Link::Replace => replace_link(exe, at)?,
 	}
@@ -689,7 +689,7 @@ fn replace_link(exe: &Path, at: &Path) -> io::Result<()> {
 	};
 	let staged = bin.join(format!(".{}.link-{}", name.display(), std::process::id()));
 	let _ = fs::remove_file(&staged);
-	stencil_sys::fs::symlink(exe, &staged, LinkTo::File)?;
+	stencil_os::fs::symlink(exe, &staged, LinkTo::File)?;
 	fs::rename(&staged, at)
 }
 

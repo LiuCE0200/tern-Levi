@@ -48,7 +48,7 @@ const TCC_DB: &str = "Library/Application Support/com.apple.TCC/TCC.db";
 /// [`TCC_DB`]. `None` when there is no home directory, or opening it fails
 /// for another reason than the permission.
 fn full_disk_access() -> Option<bool> {
-	let path = stencil_sys::user::Env::current().home()?.join(TCC_DB);
+	let path = stencil_os::user::Env::current().home()?.join(TCC_DB);
 	match File::open(&path) {
 		Ok(_) => Some(true),
 		Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Some(false),

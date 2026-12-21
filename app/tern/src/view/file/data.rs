@@ -168,7 +168,7 @@ pub(super) fn watch_access(ui: &mut UiDocument, root: stencil_ui::NodeId) {
 pub(super) fn cache_dir() -> Option<PathBuf> {
 	#[cfg(native)]
 	{
-		stencil_sys::user::Env::current()
+		stencil_os::user::Env::current()
 			.cache_dir("Tern")
 			.map(|dir| dir.join("data"))
 	}

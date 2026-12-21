@@ -926,8 +926,8 @@ fn ask_drop(app: &mut Tern, id: u64, oid: &ObjectId) {
 		rows = stencil_i18n::Arg::display(&(rows)),
 		value_2 = stencil_i18n::Arg::display(&(oid.schema))
 	);
-	let message = stencil_system::MessageBox {
-		kind:     stencil_system::MessageKind::Warning,
+	let message = stencil_window::system::MessageBox {
+		kind:     stencil_window::system::MessageKind::Warning,
 		title:    Some(question.clone()),
 		message:  question,
 		detail:   Some(tr!("sqlite.phone_db.undo_takes_it_back_until_you_write").into_owned()),

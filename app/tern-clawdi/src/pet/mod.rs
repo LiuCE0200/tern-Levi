@@ -42,10 +42,10 @@ use std::{
 use serde_json::json;
 use stencil_color::Rgba;
 use stencil_math::{DRect, DSize, DVec2, Vec2};
-use stencil_system::{GlobalInput, HasSystem, System, SystemEvent};
 use stencil_ui::{Document, Sheet, gfx::RenderOptions, sheet, text::FontSystem};
 use stencil_window::{
 	Chrome as WindowChrome, Doc, GpuPolicy, Level, Menus, Mode, Shared, WindowOptions,
+	system::{GlobalInput, HasSystem, System, SystemEvent},
 };
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_window::{Display, Host};
@@ -659,7 +659,8 @@ impl GpuPolicy for Pet {
 }
 
 impl Doc for Pet {
-	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
+	const SERVICES: &'static [stencil_window::Service] =
+		&[stencil_window::system::service::<Self>()];
 
 	fn ui(&mut self) -> &mut Document {
 		&mut self.ui

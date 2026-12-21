@@ -240,7 +240,7 @@ pub(super) fn repos(settings: &GitSettings, ephemeral: bool) -> Repos {
 		let cache = if ephemeral {
 			None
 		} else {
-			stencil_sys::user::Env::current()
+			stencil_os::user::Env::current()
 				.cache_dir("Tern")
 				.map(|dir| dir.join("git"))
 		};

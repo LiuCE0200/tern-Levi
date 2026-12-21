@@ -588,9 +588,7 @@ pub fn note_ids_in(text: &str) -> Vec<String> {
 /// Creates note file `path` (and its private directory) when missing.
 fn create_note(path: &Path) -> io::Result<()> {
 	if let Some(dir) = path.parent() {
-		stencil_sys::fs::private_dirs()
-			.recursive(true)
-			.create(dir)?;
+		stencil_os::fs::private_dirs().recursive(true).create(dir)?;
 	}
 	match std::fs::File::create_new(path) {
 		Ok(_) => Ok(()),

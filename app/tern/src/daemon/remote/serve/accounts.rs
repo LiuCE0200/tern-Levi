@@ -18,8 +18,8 @@ use stencil_net::{
 };
 #[cfg(unix)]
 use stencil_os::strict;
+use stencil_os::user::Account;
 use stencil_sshkey::AuthorizedKey;
-use stencil_sys::user::Account;
 
 use super::{Mode, Refusal, Server};
 use crate::daemon::remote::access::Forward;

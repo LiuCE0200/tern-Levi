@@ -695,7 +695,7 @@ fn ssh_keys(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: 
 		<button class="btn sm" on:click={move |doc: &mut Document, _| {
 			let text = super::with_model(doc, prefs, |m| m.settings.git.ssh_public_key.clone());
 			defer(doc, move |app| {
-				let file = pathpick::expand(&text, stencil_sys::user::home().as_deref());
+				let file = pathpick::expand(&text, stencil_os::user::home().as_deref());
 				match std::fs::read_to_string(&file) {
 					Ok(key) if !text.trim().is_empty() => menus::copy(app, key.trim()),
 					result => {

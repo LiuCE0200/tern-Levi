@@ -12,7 +12,7 @@ use stencil_net::{
 	direct::Direct,
 	gate::{self, Arriving, PeerAddr, PreAuthError},
 };
-use stencil_sys::user::Account;
+use stencil_os::user::Account;
 
 #[cfg(unix)]
 use super::attach::login_session;

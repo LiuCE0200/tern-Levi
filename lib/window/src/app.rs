@@ -57,7 +57,7 @@ pub trait App: Doc + Sized {
 	/// usage descriptions and launch agents `<app> bundle` writes
 	/// ([`stencil_platform::start_agent`] starts an agent), the URL schemes
 	/// and file types `<app> register` and
-	/// `stencil-system`'s `System::register_associations` register (opening
+	/// `system`'s `System::register_associations` register (opening
 	/// one reaches the app as its `SystemEvent::OpenUrl` / `OpenFiles`), its
 	/// `Info.plist` policy and its Linux desktop entry.
 	/// [`BundleConfig::DEFAULT`] by default.
@@ -80,7 +80,7 @@ pub trait App: Doc + Sized {
 	/// app id before booting ([`stencil_platform::single_instance`]), and a
 	/// launch while another instance runs hands its arguments and working
 	/// directory to that one (arriving as
-	/// `stencil-system`'s `SystemEvent::SecondInstance`,
+	/// `system`'s `SystemEvent::SecondInstance`,
 	/// its open requests as `OpenUrl` / `OpenFiles`) and exits 0. Headless
 	/// sessions and `ctl` never claim it. `false`: every launch opens its
 	/// own window.

@@ -140,7 +140,7 @@ pub fn run(app: &mut Tern, key: GitKey) {
 			changes::show(app, &origin);
 		},
 		GitKey::Composer => changes::focus_composer(app, &origin),
-		GitKey::Refresh => app.session.repos.refresh(&origin.root),
+		GitKey::Refresh => app.session.repos.reload(&origin.root),
 		GitKey::FilterRefs => refs::focus_filter(app),
 		GitKey::NextHunk => in_block(app, &origin, |app, id| diff::hunk(app, id, 1)),
 		GitKey::PrevHunk => in_block(app, &origin, |app, id| diff::hunk(app, id, -1)),

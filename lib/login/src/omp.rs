@@ -72,7 +72,7 @@ fn launch(program: &Path, env: Option<&[(String, String)]>) -> Command {
 	{
 		command.env("PATH", joined);
 	}
-	stencil_sys::console::windowless(&mut command);
+	stencil_os::console::windowless(&mut command);
 	command
 }
 

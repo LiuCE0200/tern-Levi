@@ -8,12 +8,12 @@
 //!
 //! They follow the needs-attention inbox ([`crate::inbox`]): an entry
 //! recorded while none of Tern's windows is the key window posts one through
-//! [`stencil_system::System::notify`] (Notification Center, a freedesktop
-//! notification, a Windows toast, the web Notification API), titled with the
-//! pane's label, under its session when that is another one, and saying
-//! what happened. Its id names the pane (`pane:12`), so a newer one about
-//! the same pane replaces it. Clicking it brings Tern forward, this window in
-//! front, on that pane (switching tab and session). While Tern is the
+//! [`stencil_window::system::System::notify`] (Notification Center, a
+//! freedesktop notification, a Windows toast, the web Notification API), titled
+//! with the pane's label, under its session when that is another one, and
+//! saying what happened. Its id names the pane (`pane:12`), so a newer one
+//! about the same pane replaces it. Clicking it brings Tern forward, this
+//! window in front, on that pane (switching tab and session). While Tern is the
 //! active app nothing posts: the banners ([`super::banners`]) say it.
 //! Entries already in the inbox when the window opens never post.
 //!
@@ -64,7 +64,7 @@
 use std::collections::HashMap;
 
 use stencil_i18n::tr;
-use stencil_system::{AppPhase, Notification, NotificationAction, NotificationChannel};
+use stencil_window::system::{AppPhase, Notification, NotificationAction, NotificationChannel};
 
 use super::{
 	Tern,
@@ -557,7 +557,7 @@ fn pane_of(id: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
 	use stencil_platform::HostError;
-	use stencil_system::{Call, HasSystem as _, SystemEvent};
+	use stencil_window::system::{Call, HasSystem as _, SystemEvent};
 
 	use super::*;
 

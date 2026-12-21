@@ -43,7 +43,7 @@
 //!
 //! After every frame's settle the session lends each document to the app's
 //! extensions with the headless clipboard
-//! ([`Extension::synced`](stencil_window::Extension::synced); `stencil-system`
+//! ([`Extension::synced`](stencil_window::Extension::synced); `stencil_window::system`
 //! records the document's system requests there). Like a window, a session
 //! splits `--open-url` / `--open-file` out of its arguments and hands them
 //! to the main document's extensions as `OpenUrl` / `OpenFiles` host events
@@ -107,6 +107,8 @@ use crate::{
 mod driver;
 mod exec;
 mod extensions;
+#[cfg(desktop)]
+pub(crate) mod film;
 mod frames;
 mod input;
 mod run;
@@ -409,6 +411,9 @@ struct Profile {
 	shot_costs: bool,
 	/// The video `record` is filming.
 	recording:  Option<Recording>,
+	/// A take being sampled for a native film.
+	#[cfg(desktop)]
+	take:       Option<Box<film::Recorder>>,
 }
 
 /// The running scenario's naming and the steps and sheets every scenario

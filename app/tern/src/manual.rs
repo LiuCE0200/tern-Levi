@@ -34,7 +34,7 @@ const ADDED: &str = "contents, and a line of links closing each page";
 /// When the system names no cache folder, or the book cannot be written
 /// there.
 pub fn root() -> io::Result<PathBuf> {
-	let base = stencil_sys::user::Env::current()
+	let base = stencil_os::user::Env::current()
 		.cache_dir("Tern")
 		.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?
 		.join("manual");

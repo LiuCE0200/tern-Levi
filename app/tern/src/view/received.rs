@@ -3,7 +3,7 @@
 //! `ACTION_SEND`).
 //!
 //! The system hands over copies
-//! ([`SystemEvent::Received`](stencil_system::SystemEvent::Received)) and
+//! ([`SystemEvent::Received`](stencil_window::system::SystemEvent::Received)) and
 //! Tern asks which chat they go to ([`received`]): every pane whose program
 //! takes attachments ([`super::surface::attaches`]), by session, the chat on
 //! screen first and ticked. The phone shell asks in a [`phone_sheet`] of

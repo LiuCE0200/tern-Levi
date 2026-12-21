@@ -126,6 +126,41 @@ describe('TSX', () => {
       });
    });
 
+   test('editor viewport props and per-line spans survive typed JSX', () => {
+      const tree = (
+         <editor
+            text={'const π = "🌍";\nπ'}
+            cursor={0}
+            lang="javascript"
+            highlight={false}
+            nowrap={false}
+            topline={0}
+            followCursor={false}
+            gutter={['1 │ ', [span('●', 'error'), ' 2 ']] as const}
+            virt={[' → 🌍', [span('✓', 'success'), ' 值']] as const}
+         />
+      );
+      expect(json(tree)).toEqual({
+         k: 'editor',
+         p: {
+            text: 'const π = "🌍";\nπ',
+            cursor: 0,
+            lang: 'javascript',
+            highlight: false,
+            nowrap: false,
+            topline: 0,
+            followCursor: false,
+            gutter: ['1 │ ', [{ t: '●', s: 'error' }, ' 2 ']],
+            virt: [' → 🌍', [{ t: '✓', s: 'success' }, ' 值']],
+         },
+      });
+   });
+
+   test('omitted editor viewport props leave defaults to Tern', () => {
+      expect(json(<editor text="draft" />)).toEqual({ k: 'editor', p: { text: 'draft' } });
+      expect(json(ui.editor())).toEqual({ k: 'editor' });
+   });
+
    test('meter cells carry the required meter wrapper on the wire', () => {
       const cells = { usage: { meter: { value: 0.5, title: 'Half' } } };
       const table = ui.table({ cols: [{ id: 'usage' }], rows: [{ id: 'a', cells }] });
@@ -885,6 +920,16 @@ describe('controls, chat and work kinds', () => {
             '---------- Checkpoint · 14:02 ----------',
          ],
          [ui.chart({ kind: 'line', series: [0, null, 7] }), '▁█'],
+         [
+            ui.chart({
+               kind: 'bars', stacked: true, yLog: true,
+               series: [
+                  { label: 'api', values: [1, 0, 10, 100] },
+                  { label: 'web', values: [8, -1, 2] },
+               ],
+            }),
+            'api ▁▅█\nweb █▁',
+         ],
          [
             ui.chart({ kind: 'donut', unit: '%', series: [{ value: 60, label: 'Hit' }, 40] }),
             'Hit 60%  40%',

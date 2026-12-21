@@ -25,7 +25,7 @@ impl Users {
 /// The passwd entry's name of `uid`.
 #[cfg(unix)]
 fn lookup(uid: &Uid) -> Option<String> {
-	stencil_sys::user::Account::of(**uid).map(|account| account.name)
+	stencil_os::user::Account::of(**uid).map(|account| account.name)
 }
 
 /// The account name of the SID `uid` (`SYSTEM`, `LOCAL SERVICE`, a user…).

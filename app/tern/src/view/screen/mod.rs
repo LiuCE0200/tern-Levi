@@ -1250,7 +1250,7 @@ fn receive_host(app: &mut Tern, id: u64, owner: NodeId) {
 /// when `here`); whether its chrome may have changed.
 fn receive(
 	ui: &mut Document,
-	system: &mut stencil_system::System,
+	system: &mut stencil_window::system::System,
 	view: &mut ScreenView,
 	block: &ScreenBlock,
 	here: bool,

@@ -79,7 +79,7 @@ fn ask_gh() -> Option<String> {
 	const ARGS: [&str; 4] = ["auth", "token", "--hostname", "github.com"];
 	let mut command = Command::new("gh");
 	stencil_vcs::git::program::with_login_path(&mut command);
-	stencil_sys::console::windowless(&mut command)
+	stencil_os::console::windowless(&mut command)
 		.args(ARGS)
 		.env("GH_PROMPT_DISABLED", "1")
 		.env("GH_NO_UPDATE_NOTIFIER", "1")

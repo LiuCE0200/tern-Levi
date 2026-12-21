@@ -33,7 +33,8 @@
 //!   `_meta["openhands.dev/metrics"].status_line` ([`status_line`]).
 //! - Kimi, Qwen: auth methods in an error's `data.authMethods`
 //!   ([`error_auth_methods`]).
-//! - Antigravity: its step list as `update_steps` tool calls ([`steps`]).
+//! - Antigravity: its step list as `update_steps` tool calls ([`steps`]), and
+//!   steering by another `session/prompt` ([`prompt_steering`]).
 //!
 //! Parsing is lenient: unknown strings and missing optional fields degrade
 //! to `None` (or [`AuthKind::Other`]) instead of failing.
@@ -67,6 +68,20 @@ pub fn steering(init: &acp::InitializeResponse) -> bool {
 		.and_then(|steering| steering.get("supported"))
 		.and_then(Value::as_bool)
 		.unwrap_or(false)
+}
+
+/// Antigravity's `agentInfo.name` (`agy acp`).
+const ANTIGRAVITY: &str = "Antigravity ACP Server";
+
+/// Whether the agent steers its running turn with another `session/prompt`.
+///
+/// Antigravity, which advertises nothing for it, answers the prompt before
+/// `end_turn` at once and carries the turn on under the new one.
+pub fn prompt_steering(init: &acp::InitializeResponse) -> bool {
+	init
+		.agent_info
+		.as_ref()
+		.is_some_and(|info| info.name == ANTIGRAVITY)
 }
 
 /// `_session/steering` params: `{sessionId, prompt, _meta: {steering:
@@ -679,6 +694,18 @@ mod tests {
 		let plain: acp::InitializeResponse =
 			serde_json::from_value(json!({ "protocolVersion": 1 })).unwrap();
 		assert!(!steering(&plain));
+		// agy 1.6.1's answer, trimmed: nothing advertised, yet a second
+		// `session/prompt` steers its turn.
+		let agy: acp::InitializeResponse = serde_json::from_value(json!({
+			"protocolVersion": 1,
+			"agentCapabilities": { "_meta": { "antigravity": { "turnUsage": true } } },
+			"agentInfo": { "name": "Antigravity ACP Server", "version": "1.6.1" },
+		}))
+		.unwrap();
+		assert!(!steering(&agy));
+		assert!(prompt_steering(&agy));
+		assert!(!prompt_steering(&init));
+		assert!(!prompt_steering(&plain));
 
 		let outcome = |value| SteerOutcome::parse(&value);
 		assert_eq!(outcome(json!({ "outcome": "injected" })), Some(SteerOutcome::Injected));

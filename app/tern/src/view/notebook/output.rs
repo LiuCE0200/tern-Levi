@@ -50,11 +50,11 @@ use stencil_notebook::{
 	media::{Destination, Kind},
 	outputs::Outputs,
 };
-use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_ui::{
 	Document, Event, EventKind, InlineStyle, Modifiers, NodeId, PaintCx, Painted, PointerButton,
 	Tag, gfx, ui,
 };
+use stencil_window::system::{DialogResult, FileFilter, SaveDialog};
 use tern_icons::Icon;
 
 pub use self::images::Images;

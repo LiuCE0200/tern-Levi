@@ -780,17 +780,16 @@ fn smoothing_masks_rasterize_separately() {
 	}
 }
 
-/// The portable backend hints like FreeType's light target: the flat tops and
-/// bottoms of `H`, `E` and `T` (cap height, baseline) land on whole device
-/// rows, so a glyph's first and last rows carry as much ink as their
-/// neighbors instead of fading out.
-#[cfg(portable)]
+/// Small faces without TrueType instructions need vertical grid fitting:
+/// the flat tops and bottoms of `H`, `E` and `T` (cap height, baseline) land
+/// on whole device rows rather than fading out at fractional heights.
+#[cfg(any(portable, dwrite))]
 #[test]
 fn light_hinting_lands_flat_edges_on_whole_rows() {
 	let mut fonts = fonts();
-	for size in [11.0, 13.0, 16.25, 19.5, 26.0] {
-		let paragraph =
-			layout(&mut fonts, &text("HET", &mono(size)), None, &ParagraphStyle::default());
+	let mut check = |style: TextStyle| {
+		let size = style.size;
+		let paragraph = layout(&mut fonts, &text("HET", &style), None, &ParagraphStyle::default());
 		let run = &paragraph.lines[0].runs[0];
 		let glyphs =
 			paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, TextSnap::None, 1.0);
@@ -806,7 +805,13 @@ fn light_hinting_lands_flat_edges_on_whole_rows() {
 			assert!(10 * rows[0] >= 9 * rows[1], "{size}px: faded top row in {rows:?}");
 			assert!(10 * rows[n - 1] >= 9 * rows[n - 2], "{size}px: faded bottom row in {rows:?}");
 		}
+	};
+	for size in [11.0, 12.0, 13.0, 16.25, 19.5] {
+		check(mono(size));
+		check(sans(size));
 	}
+	#[cfg(portable)]
+	check(mono(26.0));
 }
 
 /// Cascade-only faces (the web build's fallbacks) draw what a run's families

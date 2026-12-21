@@ -64,7 +64,7 @@ pub fn interpreters(dir: &Path) -> Vec<Interpreter> {
 /// Where kernels install their package and outputs write their pages:
 /// Tern's cache folder (`…/Tern/notebook`), else the temp folder.
 pub fn runtime_dir() -> PathBuf {
-	stencil_sys::user::Env::current()
+	stencil_os::user::Env::current()
 		.cache_dir("Tern")
 		.unwrap_or_else(std::env::temp_dir)
 		.join("notebook")

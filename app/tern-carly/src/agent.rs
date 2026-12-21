@@ -1508,7 +1508,7 @@ fn definition(tool: &Tool) -> Value {
 /// Writes `text` to `file` readable by its owner alone (it holds memory).
 fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
 	use std::io::Write as _;
-	stencil_sys::fs::private_files()
+	stencil_os::fs::private_files()
 		.write(true)
 		.create(true)
 		.truncate(true)

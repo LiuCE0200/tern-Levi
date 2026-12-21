@@ -19,7 +19,7 @@ use std::{
 use bytes::Bytes;
 use stencil_filetype::FileType;
 use stencil_hash::stable_hash;
-use stencil_sys::user::Env;
+use stencil_os::user::Env;
 
 use super::Daemon;
 use crate::browse;
@@ -86,7 +86,7 @@ fn save(png: &[u8]) -> io::Result<PathBuf> {
 			)
 		})?
 		.join("pastes");
-	stencil_sys::fs::private_dirs()
+	stencil_os::fs::private_dirs()
 		.recursive(true)
 		.create(&dir)?;
 	prune(&dir);

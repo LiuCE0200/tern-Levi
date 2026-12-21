@@ -872,7 +872,7 @@ fn kill(app: &mut Tern, id: u64, group: u32) {
 /// SIGKILL to process group `group` on this machine.
 #[cfg(all(unix, hosts))]
 fn signal_kill(group: u32) -> std::io::Result<()> {
-	stencil_sys::process::signal_group(group, stencil_sys::process::Signal::Kill)
+	stencil_os::process::signal_group(group, stencil_os::process::Signal::Kill)
 }
 
 /// This platform signals no process group.

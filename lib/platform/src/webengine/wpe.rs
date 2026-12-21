@@ -402,7 +402,7 @@ const LIBRARY: &str = "WPEWebKit-2.0.dll";
 /// runs it from too.
 fn installed_dir() -> Option<PathBuf> {
 	Some(
-		stencil_sys::user::home()?
+		stencil_os::user::home()?
 			.join(".o2")
 			.join("lib")
 			.join("abkit"),

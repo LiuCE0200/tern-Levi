@@ -337,10 +337,12 @@ tern-vt-bench *args:
     cargo build --release --locked -p stencil-term --features bench --example bench
     bun tools/tern/vt-bench.ts {{ args }}
 
-# Benchmark Tern against Ghostty as apps, each in a window on the same grid: CPU and GPU time while
-# the vt-bench corpora stream in (`stream`), and over one omp turn with omp's ANSI renderer in each
-# and the Tern Surface Protocol in Tern, with the bytes omp sent and read (`omp`). See
-# tools/tern/window-bench.ts, e.g. `just tern-window-bench stream --corpus ascii,gitlog`.
+# Benchmark Tern against Ghostty, kitty and iTerm2 as apps (`--apps ghostty,kitty,iterm2` picks
+# them), each in a window on the same grid: CPU and GPU time while the vt-bench corpora stream in
+# (`stream`), and over one omp turn with omp's ANSI renderer in each and the Tern Surface Protocol
+# in Tern, with the bytes omp sent and read (`omp`). iTerm2 must not be running: its preferences
+# are set aside and put back. See tools/tern/window-bench.ts, e.g.
+# `just tern-window-bench stream --corpus ascii,gitlog --apps kitty`.
 [group('tern')]
 tern-window-bench scenario *args:
     cargo build -p tern {{ tern_release }}
@@ -361,6 +363,15 @@ tern-race-video *args:
 tern-timelapse-video *args:
     cargo build -p tern {{ tern_release }}
     bun tools/tern/timelapse-video.ts {{ args }}
+
+# Film Tern's feature showcase: one fix followed from omp's TUI to a pushed tag, in takes scripted
+# on a beat grid and cut as lit slabs to a score made from the same beats
+# (lib/film/examples/launch-video/film.lua), e.g. `just tern-showcase-video`, a quick look with
+# `just tern-showcase-video --draft`, or one take laid out flat: `just tern-showcase-video take agent --sheet`.
+[group('tern')]
+tern-showcase-video *args:
+    cargo build -p tern {{ tern_release }}
+    target/release/tern film --run lib/film/examples/launch-video/film.lua {{ args }}
 
 # Fuzz editing Markdown in Rendered mode on a headless Tern (debug build): random typing, editing
 # keys, clicks and Source/Rendered switches; every panic, hang or crash is minimized into a
@@ -395,8 +406,7 @@ tern-sdk-figures *files:
 
 # Build the published Tern plugin SDK site (docs.stencil.so/tern/, deployed by the platform
 # repo's `deploy/publish.py docs`) into `out`: the docs mdBook with each page's Markdown beside its HTML
-# (`<page>.md`, for agents). The example plugins and `tern.d.luau` it points to ship in
-# github.com/stencil-hq/tern-sdk (.github/workflows/tern-sdk.yml).
+# (`<page>.md`, for agents).
 [group('tern')]
 tern-sdk-site out="target/tern-sdk-site": (assets "docs")
     #!/usr/bin/env bash

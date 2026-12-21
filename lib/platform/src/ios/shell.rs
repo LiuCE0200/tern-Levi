@@ -1,5 +1,5 @@
 //! Shell services: opening URLs with other apps and showing files in the
-//! Files app (the trash is [`stencil_sys::trash`]).
+//! Files app (the trash is [`stencil_os::trash`]).
 
 use std::path::Path;
 

@@ -62,9 +62,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
-use stencil_system::{DialogResult, MessageBox, MessageKind};
 #[cfg(target_os = "macos")]
 use stencil_ui::{NodeId, ui};
+use stencil_window::system::{DialogResult, MessageBox, MessageKind};
 #[cfg(target_os = "macos")]
 use tern_icons::Icon;
 

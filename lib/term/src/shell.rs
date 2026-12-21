@@ -772,7 +772,7 @@ mod tests {
 	impl Shell {
 		/// Kills it.
 		fn kill(&self) -> std::io::Result<()> {
-			stencil_sys::process::signal(self.0.cast_unsigned(), stencil_sys::process::Signal::Kill)
+			stencil_os::process::signal(self.0.cast_unsigned(), stencil_os::process::Signal::Kill)
 		}
 
 		/// Waits for it to exit (`flags` as `waitpid` takes them); its raw

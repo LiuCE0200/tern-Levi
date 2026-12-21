@@ -1697,7 +1697,7 @@ impl Main {
 				return;
 			}
 			root.index_dirty = false;
-			let home = stencil_sys::user::home();
+			let home = stencil_os::user::home();
 			let cap = if home.as_ref() == Some(&root.path) {
 				HOME_CAP
 			} else {

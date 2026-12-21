@@ -78,7 +78,7 @@ pub fn launch_mark(name: &'static str) {
 			.duration_since(web_time::UNIX_EPOCH)
 			.map_or_default(|d| d.as_secs_f64() * 1000.0);
 		#[cfg(windows)]
-		let before = stencil_sys::process::age().map(|age| age.as_secs_f64() * 1000.0);
+		let before = stencil_os::process::age().map(|age| age.as_secs_f64() * 1000.0);
 		#[cfg(not(windows))]
 		let before = None;
 		(Instant::now(), epoch, before, Vec::new())

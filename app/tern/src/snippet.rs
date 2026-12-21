@@ -26,7 +26,7 @@ use std::{
 
 use flume::{Receiver, Sender};
 use parking_lot::Mutex;
-use stencil_sys::process::{self, Signal};
+use stencil_os::process::{self, Signal};
 use stencil_thread::Wake;
 use tern_surface::Shell;
 

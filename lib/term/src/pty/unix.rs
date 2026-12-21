@@ -214,7 +214,7 @@ fn hang_up(pid: libc::pid_t) {
 						continue;
 					}
 					return error.raw_os_error() != Some(libc::ECHILD)
-						|| !stencil_sys::process::alive(pid as u32);
+						|| !stencil_os::process::alive(pid as u32);
 				},
 				_ => return true,
 			}

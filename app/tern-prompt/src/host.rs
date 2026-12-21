@@ -1,6 +1,6 @@
 //! The machine the engine runs on (the session daemon's: the shell's host).
 
-use stencil_sys::user;
+use stencil_os::user;
 
 /// Facts about the machine the shells run on, read once per engine.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

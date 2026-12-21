@@ -50,7 +50,7 @@ pub(crate) fn register_shaders() {
 		stencil_webview::WebViews,
 		#[cfg(all(feature = "devtools", native))]
 		stencil_devtools::Devtools::new().shortcut(false),
-		stencil_system::Integration,
+		stencil_window::system::Integration,
 		stencil_spelling::Spelling,
 		stencil_secrets::Accounts,
 	],

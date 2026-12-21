@@ -48,6 +48,12 @@
 //! `md` node `fleet.thread=<id>`, which opens that item: omp shows an agent's
 //! chat, else unfolds the item's thread.
 //!
+//! The node's `links` name link schemes the program claims: Markdown links
+//! to them stay links (other unknown schemes draw as their text) and wear
+//! `a[data-claimed]`, and a click on one sends the `md` node `link=<href>`
+//! instead of opening it ([`claim_links`]). omp's extension links
+//! (`registerLinkScheme`) ride on this.
+//!
 //! A mark with an `expansion` (the whole text a collapsed paste stands for,
 //! omp's `📄 #3`) is a button (`span.sf-pasted`): a click asks the host to
 //! show that text ([`Output::Pasted`]).
@@ -107,7 +113,7 @@ use std::{
 use stencil_diagram_view::figure;
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
-use stencil_markdown::{Block, Definitions, Math, Options};
+use stencil_markdown::{Block, Definitions, Math, Options, Schemes};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
 use stencil_term::{
 	Document as TermDoc, Kind, Node,
@@ -213,6 +219,8 @@ struct MdState {
 	defs:         Rc<Definitions>,
 	/// The node's `cwd`, which its chunks' relative images resolve against.
 	base:         Base,
+	/// The link schemes the node claims (`links`).
+	links:        Schemes,
 }
 
 /// An `md` node's `cwd`, shared with its chunks' image hooks: what their
@@ -247,6 +255,8 @@ pub(crate) struct Content<'a> {
 	pub base:        Base,
 	/// Diff fences offer a per-file layout toggle.
 	pub diff_tools:  bool,
+	/// Link schemes kept as links for the program ([`MarkdownView::schemes`]).
+	pub schemes:     Schemes,
 }
 
 /// Mounts a markdown view of `src` into `parent`.
@@ -275,6 +285,7 @@ pub(crate) fn mount_view(
 		cwd,
 		base,
 		diff_tools,
+		schemes,
 	} = content;
 	let code_marks = Rc::clone(&marks);
 	let code_hosts = Rc::clone(&mark_hosts);
@@ -287,6 +298,7 @@ pub(crate) fn mount_view(
 		.cwd(cwd)
 		.diff_layout_toggle(diff_tools)
 		.streaming(streaming)
+		.schemes(schemes)
 		.definitions(definitions)
 		.fences(true)
 		.sources(true)
@@ -514,7 +526,8 @@ impl SourceCopy for MdCopy {
 			None => drawn.len(),
 		};
 		// Parsed as the chunks draw it: a whole parse maps as the chunks'.
-		let opts = Options { breaks: true, math: s.body.math(), ..Options::default() };
+		let opts =
+			Options { breaks: true, math: s.body.math(), schemes: s.links, ..Options::default() };
 		let (_, map) = stencil_markdown::parse_mapped(drawn, &opts, &Definitions::default());
 		let range = u32::try_from(start).ok()?..u32::try_from(end).ok()?;
 		let copied = map.copied(drawn, range);
@@ -598,10 +611,24 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	if first {
 		let copy = MdCopy { st: Rc::downgrade(cx.rc), id: node.id().to_owned() };
 		cx.ui.set_copy_source(el, Some(Rc::new(copy)));
-		// A pasted text's label shows its text; a fleet chip unfolds its
-		// item's thread; a thought's step head opens or folds its step.
+		// A pasted text's label shows its text; a claimed link goes to the
+		// program; a fleet chip unfolds its item's thread; a thought's step
+		// head opens or folds its step.
 		let id = node.id().to_owned();
 		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
+			if let Some(link) = ui.closest(ev.target, "a[data-claimed]") {
+				// Never opened as a link, whatever the modifiers.
+				ev.stop();
+				if !view::click_selected(ui)
+					&& let Some(act) = ui
+						.attr(link, "href")
+						.and_then(|v| v.text())
+						.map(|href| format!("link={href}"))
+				{
+					view::run_action(st, ui, &id, &act, ev);
+				}
+				return;
+			}
 			if let Some(chip) = ui.closest(ev.target, ".sf-pasted") {
 				if !view::click_selected(ui)
 					&& let Some(Pasted(text)) = ui.state::<Pasted>(chip)
@@ -727,17 +754,20 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	s.source_epoch = Some(epoch);
 	let run_code = cx.env.run_code;
 	let code = run::CodeOpts::of(p);
+	let links = Schemes::new(p.arr("links").iter().filter_map(serde_json::Value::as_str));
 	if remark
 		|| redefined
 		|| s.stream != stream
 		|| s.run_code != run_code
 		|| s.code != code
 		|| s.body != body
+		|| s.links != links
 	{
 		for chunk in &mut s.chunks {
 			chunk.dirty = true;
 		}
 	}
+	s.links = links;
 	s.stream = stream;
 	s.run_code = run_code;
 	if s.code.cwd() != code.cwd() {
@@ -1034,6 +1064,7 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 				cwd:         s.code.cwd(),
 				base:        Rc::clone(&s.base),
 				diff_tools:  true,
+				schemes:     s.links,
 			}));
 			chunk.dirty = false;
 			chunk.live = live;
@@ -1046,6 +1077,7 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 			view.set_code_icons(s.code.icons);
 			view.set_cwd(s.code.cwd());
 			view.set_definitions(Rc::clone(&s.defs));
+			view.set_schemes(s.links);
 			view.set_source(cx.ui, &footnote_marks(&rail::shown(&chunk.src, chunk.cut)));
 			chunk.dirty = false;
 			chunk.live = live;
@@ -1054,6 +1086,8 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 			for (host, part) in chunk.hosts.borrow().iter() {
 				cx.st.chrome.hover.host_part(*host, id, part);
 			}
+			// Claimed first: the path link passes leave claimed links alone.
+			claim_links(cx.ui, view.root, &s.links);
 			if let Some(base) = s.code.cwd() {
 				crate::files::rebase_links(cx.ui, view.root, base);
 			}
@@ -1104,6 +1138,29 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 	} else {
 		crate::view::place(cx.ui, el, &order);
 		s.rail.clear(cx.ui, el);
+	}
+}
+
+/// Marks the links under `root`, a chunk just drawn, whose scheme the node
+/// claims (`a[data-claimed]`): a click on one is the program's, and the host
+/// offers it nowhere ([`stencil_termview::link_at`]). Their target is
+/// the program's own, so it titles none of them.
+fn claim_links(ui: &mut Document, root: NodeId, links: &Schemes) {
+	if links.is_empty() {
+		return;
+	}
+	let mut stack = vec![root];
+	while let Some(n) = stack.pop() {
+		if ui.node(n).tag() == Some(Tag::A)
+			&& ui
+				.attr(n, "href")
+				.and_then(|v| v.text())
+				.is_some_and(|href| links.claims(&href))
+		{
+			ui.set_attr(n, "data-claimed", "");
+			ui.remove_attr(n, "title");
+		}
+		stack.extend_from_slice(ui.children(n));
 	}
 }
 
@@ -1249,7 +1306,7 @@ pub fn block_of(ui: &Document, m: &Mounted, el: NodeId) -> Option<MarkdownAt> {
 		.inclusive_ancestors(el)
 		.find(|&n| ui.node(n).tag() == Some(Tag::Table))
 		.and_then(|table| {
-			let opts = Options { math: state.body.math(), ..Options::default() };
+			let opts = Options { math: state.body.math(), schemes: state.links, ..Options::default() };
 			copied_table(ui, view.root, table, &chunk.src, opts, &state.defs)
 		});
 	let figure = stencil_diagram_view::figure::source_at(ui, el)

@@ -116,7 +116,7 @@ pub use global::{Origin, Other};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use stencil_encoding::hex;
-use stencil_sys::user::Env;
+use stencil_os::user::Env;
 use stencil_thread::Wake;
 
 use crate::{account, signed, update};
@@ -1456,10 +1456,10 @@ fn switch_command(root: &Root, version: &str) -> io::Result<()> {
 	fs::create_dir_all(&bin)?;
 	let staged = bin.join(format!(".{}.link-{}", root.tool.exe, std::process::id()));
 	let _ = fs::remove_file(&staged);
-	stencil_sys::fs::symlink(
+	stencil_os::fs::symlink(
 		Path::new("..").join("versions").join(version),
 		&staged,
-		stencil_sys::fs::LinkTo::File,
+		stencil_os::fs::LinkTo::File,
 	)?;
 	fs::rename(&staged, root.current()).inspect_err(|_| {
 		let _ = fs::remove_file(&staged);

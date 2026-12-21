@@ -220,7 +220,7 @@ impl Probe {
 				tracing::debug!(%error, "cannot list disks");
 				Disks::new().expect("sysinfo has a backend on every `SUPPORTED` platform")
 			});
-		let home = stencil_sys::user::home()
+		let home = stencil_os::user::home()
 			.and_then(|home| home_volume(&home, disks.iter().map(|d| d.mount_point())));
 		Self {
 			sys: System::new_with_specifics(RefreshKind::nothing())

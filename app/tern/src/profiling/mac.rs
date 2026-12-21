@@ -93,8 +93,7 @@ fn sample(tool: &Path, job: &Job) -> Result<(), Error> {
 			if !progress.ended.load(Ordering::Acquire)
 				&& interrupted.is_none_or(|at| at.elapsed() >= AGAIN)
 			{
-				let _ =
-					stencil_sys::process::signal(child.id(), stencil_sys::process::Signal::Interrupt);
+				let _ = stencil_os::process::signal(child.id(), stencil_os::process::Signal::Interrupt);
 				interrupted = Some(Instant::now());
 			}
 		}

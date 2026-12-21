@@ -15,8 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use prost::Message as _;
-use stencil_os::path::from_vec;
-use stencil_sys::trash::Trashed;
+use stencil_os::{path::from_vec, trash::Trashed};
 use stencil_vcs::WorktreeSummary;
 
 use crate::{

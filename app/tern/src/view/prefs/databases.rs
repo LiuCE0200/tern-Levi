@@ -18,8 +18,8 @@ use stencil_kit::{
 		self as kit, Get, Set, Steps, actions, row, section, segmented, stack, stepper, switch, text,
 	},
 };
-use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick};
 use stencil_ui::{Document, Event, EventKind, InlineStyle, NodeId, Tag, css::Property as P, ui};
+use stencil_window::system::{DialogResult, FileFilter, OpenDialog, Pick};
 use tern_icons::Icon;
 
 use super::{At, TernPrefsModel};

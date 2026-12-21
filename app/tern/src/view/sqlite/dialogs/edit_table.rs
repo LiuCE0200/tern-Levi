@@ -37,11 +37,13 @@ use stencil_kit::{
 	CheckAction, Checkbox, Combo, ComboAction, Dialog, DialogHandle, DialogSize, Empty, EmptySize,
 	EmptySkin, FieldAction, Select, SelectAction, SelectOption, TextField, ToastLevel, Toolbar,
 };
-use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_ui::{Document, EventKind, Key, NodeId, RetainedComponent, Tag, ui};
-use stencil_window::grammar::Grammar;
 #[cfg(native)]
 use stencil_window::grammar::{Arg, OnOff};
+use stencil_window::{
+	grammar::Grammar,
+	system::{DialogResult, MessageBox, MessageKind},
+};
 use tern_icons::Icon;
 
 #[cfg(native)]
@@ -818,7 +820,7 @@ pub(super) fn open(app: &mut Tern, id: u64, table: Option<ObjectId>) {
 				app,
 				id,
 				MessageBox {
-					kind:     stencil_system::MessageKind::Question,
+					kind:     stencil_window::system::MessageKind::Question,
 					title:    Some(tr!("sqlite.dialogs_edit_table.modify_table").into_owned()),
 					message:  tr!("sqlite.dialogs_edit_table.editing_the_table_requires_to_save_all")
 						.into_owned(),
@@ -2277,7 +2279,7 @@ fn ask_remove(app: &mut Tern, id: u64) {
 		app,
 		id,
 		MessageBox {
-			kind:     stencil_system::MessageKind::Warning,
+			kind:     stencil_window::system::MessageKind::Warning,
 			title:    Some(tr!("sqlite.dialogs_edit_table.remove_field").into_owned()),
 			message:  tr!(
 				"sqlite.dialogs_edit_table.are_you_sure_you_want_to_delete",
@@ -2519,7 +2521,7 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 
 /// Shows `text` in a native message box (DB4S's warnings after the
 /// dialog).
-fn notice_box(app: &mut Tern, id: u64, kind: stencil_system::MessageKind, text: &str) {
+fn notice_box(app: &mut Tern, id: u64, kind: stencil_window::system::MessageKind, text: &str) {
 	super::ask_message(
 		app,
 		id,

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use stencil_sys::process::Signal;
+use stencil_os::process::Signal;
 use tern_carly::Answer;
 use web_time::Instant;
 

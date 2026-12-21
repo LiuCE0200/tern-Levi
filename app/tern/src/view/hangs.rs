@@ -18,9 +18,11 @@ use std::{
 };
 
 use stencil_i18n::tr;
-use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_ui::gfx::GpuInfo;
-use stencil_window::HungGpus;
+use stencil_window::{
+	HungGpus,
+	system::{DialogResult, MessageBox, MessageKind},
+};
 
 use super::{Tern, commands::Command};
 use crate::settings::Renderer;

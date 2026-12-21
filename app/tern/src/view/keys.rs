@@ -1807,6 +1807,7 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 		|| super::board::copy(app, id)
 		|| super::canvas::copy(app, id)
 		|| super::profiler::copy(app, id)
+		|| super::github::copy(app, id)
 	{
 		return true;
 	}

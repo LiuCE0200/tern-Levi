@@ -12,8 +12,8 @@
 //! in a new tab, the guide coming back once it ends ([`tick`]).
 //!
 //! Where macOS tells (Full Disk Access), a row shows whether Tern holds it
-//! ([`stencil_system::System::permission`]), read again as the window comes
-//! back to the front, perhaps from System Settings ([`window_focus`]).
+//! ([`stencil_window::system::System::permission`]), read again as the window
+//! comes back to the front, perhaps from System Settings ([`window_focus`]).
 //! Headless, the `permissions` world command opens it ([`Script`]).
 
 use std::{

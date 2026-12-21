@@ -156,7 +156,7 @@ fn saving_the_changes_patch_can_cancel_write_and_report_failure() {
 		fn extensions<D: Doc>() -> Extensions<D> {
 			Extensions::default()
 				.with(crate::Devtools::default())
-				.with(stencil_system::Integration::default())
+				.with(stencil_window::system::Integration::default())
 		}
 	}
 

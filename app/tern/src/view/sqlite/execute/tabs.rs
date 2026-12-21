@@ -27,9 +27,9 @@ use stencil_db::sqlite::project::{SqlSource, SqlTab};
 use stencil_editor::Load;
 use stencil_i18n::tr;
 use stencil_kit::{InlineEdit, InlineEditAction, ToastLevel};
-use stencil_system::{FileFilter, MessageBox, MessageKind};
 use stencil_textbuf::{ChangeSet, EditKind, Rope, Selections, Transaction, encoding};
 use stencil_ui::{Document as UiDocument, Key, NodeId, PointerButton, RetainedComponent, Tag, ui};
+use stencil_window::system::{FileFilter, MessageBox, MessageKind};
 use tern_icons::Icon;
 
 use super::{Applied, Asked, complete, results};

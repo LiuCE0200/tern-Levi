@@ -9,12 +9,46 @@ use tern_sdk::ui::Node;
 
 use super::{Effect, End, ForkPoint, Rewind, Transcript};
 use crate::{
-	model::{Block, CompactionStatus, Entry, Tone, ToolStatus, TurnStatus},
+	model::{Block, CompactionStatus, Entry, Tone, ToolStatus, TurnStatus, User},
 	msg::Msg,
 	view::{Context, Main, transcript::tool_node},
 };
 
 mod subagents;
+
+impl Transcript {
+	pub(crate) fn submit(&mut self, text: impl Into<String>, images: usize, now: u64) {
+		self.submit_user(User::new(text.into(), images, now));
+	}
+
+	fn steer(&mut self, text: impl Into<String>, images: usize, now: u64) {
+		self.steer_user(User::new(text.into(), images, now));
+	}
+}
+
+#[test]
+fn live_prompt_shows_previews_and_counts_only_missing_ones() {
+	let mut pasted = crate::composer::Attachment::new(vec![1], "image/png".into());
+	let missing = pasted.clone();
+	pasted.upload_preview(|_, _| Some("preview".into()));
+	let prompt = crate::prompt::build(
+		"look",
+		Path::new("."),
+		vec![missing, pasted],
+		&acp::PromptCapabilities::new().image(true),
+	);
+	let mut t = Transcript::new();
+	t.submit_user(User::live("look".into(), prompt.images, 1_000));
+	let Some(Entry::User(user)) = t.get(0) else {
+		panic!("missing user card");
+	};
+	assert_eq!(user.images, 2);
+	let nodes = render(&t);
+	let images = with_role(&nodes[0], "omp.user.image");
+	assert_eq!(images.len(), 1);
+	assert_eq!(images[0].props()["blob"], "preview");
+	assert!(at(&nodes, "main.e0.images").is_some());
+}
 
 /// Applies `update` of thread `thread` at `now`; whether a call claims
 /// the thread.
@@ -1137,9 +1171,9 @@ fn a_steer_keeps_its_images() {
 	let mut t = Transcript::new();
 	t.submit("go", 0, 1_000);
 	apply(&mut t, said("On it."), 1_100);
-	t.steer("", 2, 1_200);
+	t.steer_user(User::live(String::new(), vec![Some("blob".into()), None], 1_200));
 	assert!(
-		matches!(t.get(2), Some(Entry::User(user)) if user.text.is_empty() && user.images == 2),
+		matches!(t.get(2), Some(Entry::User(user)) if user.text.is_empty() && user.images == 2 && user.blobs == ["blob"]),
 		"{:?}",
 		t.get(2)
 	);

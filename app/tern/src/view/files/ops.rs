@@ -13,9 +13,11 @@ use std::path::{Path, PathBuf};
 
 use stencil_files::ops::{Op, validate_name};
 use stencil_kit::{InlineEdit, InlineEditAction, InlineSelection, TREE_ROW, ToastLevel};
-use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_ui::{EventKind, NodeId, Tag, css::Property as P};
-use stencil_window::ClipboardData;
+use stencil_window::{
+	ClipboardData,
+	system::{DialogResult, MessageBox, MessageKind},
+};
 
 use super::{Tern, file, input};
 use crate::{

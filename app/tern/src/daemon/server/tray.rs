@@ -138,7 +138,7 @@ impl Tray {
 	/// as Tern, and opening Tern would activate it instead of opening a window.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	pub(super) fn of(socket: &Path, wanted: bool, notes: &Arc<super::Notes>) -> Self {
-		let own = stencil_sys::user::Env::current()
+		let own = stencil_os::user::Env::current()
 			.path(crate::daemon::SOCKET_ENV)
 			.is_none()
 			&& crate::daemon::socket_path().as_deref() == Some(socket);

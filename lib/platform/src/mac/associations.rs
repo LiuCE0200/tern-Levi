@@ -511,7 +511,7 @@ fn write_launcher(
 	// Vec2 the executable at the binary (again, after it moved).
 	if fs::read_link(&layout.executable).ok().as_deref() != Some(binary.as_path()) {
 		remove_if_present(&layout.executable)?;
-		stencil_sys::fs::symlink(&binary, &layout.executable, stencil_sys::fs::LinkTo::File)?;
+		stencil_os::fs::symlink(&binary, &layout.executable, stencil_os::fs::LinkTo::File)?;
 	}
 	for icon in associations
 		.file_types

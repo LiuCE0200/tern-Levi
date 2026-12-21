@@ -48,7 +48,6 @@ stencil-math.workspace = true
 # The user's home and cache directories; programs on `PATH` and the paths of
 # dropped names' raw bytes (`path`).
 stencil-os.workspace = true
-stencil-sys.workspace = true
 # Headless runs (the clock pinned) pack scrollback pages in place.
 stencil-time.workspace = true
 thiserror.workspace = true

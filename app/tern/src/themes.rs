@@ -265,7 +265,7 @@ fn title_of(id: &str) -> String {
 /// Themes", beside Plugins); `None` without either directory.
 pub fn folder() -> Option<PathBuf> {
 	if cfg!(not(hosts)) {
-		return stencil_sys::user::home().map(|home| home.join("Documents").join("Themes"));
+		return stencil_os::user::home().map(|home| home.join("Documents").join("Themes"));
 	}
 	crate::settings::config_dir().map(|dir| dir.join("themes"))
 }
@@ -353,7 +353,7 @@ impl Source {
 		if folder.trim().is_empty() {
 			return Self::automatic();
 		}
-		let home = stencil_sys::user::home();
+		let home = stencil_os::user::home();
 		let dir = crate::view::git::pathpick::expand(folder, home.as_deref());
 		Some(Self { dir, profile: None })
 	}
@@ -2295,7 +2295,7 @@ mod tests {
 	fn token_colors_come_from_the_theme_and_read_where_they_draw() {
 		let theme = json(
 			r##"{"vars":{"h":"#ff8800"},
-			"colors":{"mdHeading":"h","syntaxComment":"#202024","userMessageBg":"#333333","text":""},
+			"colors":{"mdHeading":"h","mdExtensionLink":"#ffaa00","syntaxComment":"#202024","userMessageBg":"#333333","text":""},
 			"export":{"pageBg":"#101014"}}"##,
 		);
 		let (_, v) = derive(&theme);
@@ -2303,6 +2303,8 @@ mod tests {
 		let color = |name: &str| vars[name].expect(name);
 		// A color that reads already is the theme's own.
 		assert_eq!(color("--omp-mdHeading"), Rgb8::from_u32(0xff_88_00));
+		// A theme's own claimed-link color reaches the surfaces that draw one.
+		assert_eq!(color("--omp-mdExtensionLink"), Rgb8::from_u32(0xff_aa_00));
 		// A comment as dark as the page is relit until it reads, quietly, on
 		// every surface it lands on.
 		for on in [v.background, v.chrome.bg[3], v.chrome.bg[5]] {

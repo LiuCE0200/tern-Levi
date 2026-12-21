@@ -1467,7 +1467,7 @@ impl Scratch {
 		for attempt in 0..16u32 {
 			let path =
 				base.join(format!("tern-setup-{}-{}", std::process::id(), stamp.wrapping_add(attempt)));
-			match stencil_sys::fs::private_dirs().create(&path) {
+			match stencil_os::fs::private_dirs().create(&path) {
 				Ok(()) => return Ok(Self(path)),
 				Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {},
 				Err(error) => return Err(error),
@@ -1528,7 +1528,7 @@ impl<'a> Ssh<'a> {
 	fn bare(&self) -> Command {
 		let mut command = Command::new("ssh");
 		if !self.interactive {
-			stencil_sys::console::windowless(&mut command);
+			stencil_os::console::windowless(&mut command);
 		}
 		if let Some(port) = self.destination.port {
 			command.arg("-p").arg(port.to_string());

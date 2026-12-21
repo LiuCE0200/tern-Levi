@@ -20,7 +20,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_sys::user::Env;
+use stencil_os::user::Env;
 
 /// The log's name in the state directory.
 const FILE: &str = "crash.log";
@@ -64,7 +64,7 @@ pub fn install(window: bool) {
 			// thread's window procedure, which the panic may have interrupted
 			// with the window's state borrowed.
 			let shown = stencil_thread::Builder::new("tern-crash-box", stencil_thread::Qos::User)
-				.spawn(move || stencil_sys::console::alert("Tern", &message));
+				.spawn(move || stencil_os::console::alert("Tern", &message));
 			if let Ok(shown) = shown {
 				let _ = shown.join();
 			}

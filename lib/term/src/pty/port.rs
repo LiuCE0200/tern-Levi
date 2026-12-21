@@ -195,7 +195,7 @@ impl Port {
 						tracing::debug!(pid, %error, "cannot query pty program exit");
 						return None;
 					}
-					if !self.out.closed() || stencil_sys::process::alive(pid as u32) {
+					if !self.out.closed() || stencil_os::process::alive(pid as u32) {
 						return None;
 					}
 					*child = None;
@@ -273,7 +273,7 @@ impl Port {
 			match error.kind() {
 				std::io::ErrorKind::Interrupted => Some(true),
 				_ if error.raw_os_error() == Some(libc::ECHILD) => {
-					Some(stencil_sys::process::alive(pid))
+					Some(stencil_os::process::alive(pid))
 				},
 				_ => {
 					tracing::warn!(pid, %error, "cannot watch pty program exit");

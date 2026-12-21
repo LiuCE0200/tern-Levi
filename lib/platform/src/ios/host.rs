@@ -532,7 +532,7 @@ impl Host {
 	}
 
 	/// Moves `path` to the app's trash (`trashItemAtURL:`, the free
-	/// [`trash`](stencil_sys::trash::trash)).
+	/// [`trash`](stencil_os::trash::trash)).
 	///
 	/// # Errors
 	/// When the file manager refuses.

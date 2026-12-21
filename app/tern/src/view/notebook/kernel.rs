@@ -32,8 +32,8 @@ use stencil_notebook::{
 	},
 	python::Interpreter,
 };
-use stencil_system::{FileFilter, MessageBox, MessageKind};
 use stencil_ui::{Document, NodeId};
+use stencil_window::system::{FileFilter, MessageBox, MessageKind};
 use web_time::Instant;
 
 use super::{

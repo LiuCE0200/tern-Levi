@@ -35,8 +35,8 @@
 //! another app would, or `DragLeave` when the document rejects it. A drag
 //! out requested by injected input is not handed to the system (it can only
 //! drag from a real press); `drag-end` delivers its `DragEnded`.
-//! `stencil-system`'s words (`dialog`, `notification-click`, `system`, …)
-//! and `stencil-spelling`'s `spelling` are their extensions' own.
+//! `stencil_window::system`'s words (`dialog`, `notification-click`, `system`,
+//! …) and `stencil-spelling`'s `spelling` are their extensions' own.
 //! `css NAME PATH` restyles the window from a file on
 //! disk (replacing the sheet named `NAME`) and `css reload` from every
 //! sheet's edited file, bringing it up to date at once, so styles can be
@@ -776,7 +776,7 @@ fn watch_exit() {
 	);
 	// An error wakes the log's writer: give it the time to write the line.
 	std::thread::sleep(LOG_DRAIN);
-	let _ = stencil_sys::process::signal(std::process::id(), stencil_sys::process::Signal::Kill);
+	let _ = stencil_os::process::signal(std::process::id(), stencil_os::process::Signal::Kill);
 }
 
 /// Phone apps do not quit ([`Control::Quit`] refuses), so nothing to watch.

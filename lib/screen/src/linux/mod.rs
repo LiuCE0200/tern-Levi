@@ -68,7 +68,7 @@ fn runtime_dir(session: &SessionEnv) -> PathBuf {
 		.get("XDG_RUNTIME_DIR")
 		.map(PathBuf::from)
 		.filter(|dir| dir.is_absolute())
-		.unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", stencil_sys::user::uid())))
+		.unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", stencil_os::user::uid())))
 }
 
 /// Neither protocol reaches a graphical session.
@@ -94,7 +94,7 @@ mod tests {
 		let bare = SessionEnv::default();
 		assert_eq!(
 			runtime_dir(&bare),
-			PathBuf::from(format!("/run/user/{}", stencil_sys::user::uid()))
+			PathBuf::from(format!("/run/user/{}", stencil_os::user::uid()))
 		);
 	}
 }

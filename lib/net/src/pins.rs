@@ -27,7 +27,7 @@ use std::{
 };
 
 use stencil_i18n::tr;
-use stencil_sys::fs::{open_no_follow, private_dirs, private_files};
+use stencil_os::fs::{open_no_follow, private_dirs, private_files};
 
 /// Why the open `file` cannot be trusted as this user's own, if it cannot:
 /// another user owns it, or (Unix) others may write it.
@@ -37,7 +37,7 @@ use stencil_sys::fs::{open_no_follow, private_dirs, private_files};
 #[cfg(unix)]
 fn untrusted(file: &File) -> io::Result<Option<String>> {
 	let meta = file.metadata()?;
-	let me = stencil_sys::user::uid();
+	let me = stencil_os::user::uid();
 	if meta.uid() != me {
 		return Ok(Some(tr!("pins.owned_by_uid", uid = meta.uid())));
 	}
@@ -57,7 +57,7 @@ fn untrusted(file: &File) -> io::Result<Option<String>> {
 /// When its owner cannot be read.
 #[cfg(windows)]
 fn untrusted(file: &File) -> io::Result<Option<String>> {
-	Ok((!stencil_sys::fs::owned_by_me(file)?).then(|| tr!("pins.owned_by_other").into_owned()))
+	Ok((!stencil_os::fs::owned_by_me(file)?).then(|| tr!("pins.owned_by_other").into_owned()))
 }
 
 /// Checks that `dir` exists, is a directory of this user's, writable by

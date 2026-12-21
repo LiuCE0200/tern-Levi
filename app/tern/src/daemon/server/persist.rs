@@ -633,8 +633,8 @@ impl Daemon {
 	/// ([`state::typed_reopen`]), or its restartable command run again
 	/// ([`state::rerun`], [`state::typed_rerun`]); else its login shell.
 	pub(super) fn plan_launch(&self, pane: &PaneState, running: bool) -> Launch {
-		let resume_plan = (!stencil_sys::user::is_elevated())
-			.then(stencil_sys::user::current_id)
+		let resume_plan = (!stencil_os::user::is_elevated())
+			.then(stencil_os::user::current_id)
 			.flatten()
 			.and_then(|user| state::plan_resume(pane, &user, self.reopen_hooked()));
 		let login = || profile::login_args(&pane.program);

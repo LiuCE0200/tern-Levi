@@ -1,7 +1,7 @@
 //! The pet's sounds (port of `Sounds.swift`): the completion meow, the alert
 //! meow and the looped purr, played through the runtime's [`System`].
 
-use stencil_system::{Sound, System};
+use stencil_window::system::{Sound, System};
 
 use crate::assets;
 

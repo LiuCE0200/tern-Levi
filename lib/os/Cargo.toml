@@ -1,6 +1,6 @@
 [package]
 name = "stencil-os"
-description = "OS primitives for the apps that the UI toolkit does not need: async I/O in a quality-of-service class (a shared tokio runtime per class, child processes, bounded helper output), Unix signals as events, hangups, errno, descriptor flags, program lookup and raw path bytes, network interfaces, sshd's StrictModes rule, the open-file limit, the process macOS holds responsible for privacy permissions and file system watches."
+description = "OS primitives with no windowing host attached: other processes and child-process pipes, owner-only files, user accounts and directories, the Windows console and user SIDs, the trash, async I/O in a quality-of-service class (a shared tokio runtime per class, bounded helper output), Unix signals as events, hangups, errno, descriptor flags, program lookup and raw path bytes, network interfaces, sshd's StrictModes rule, the open-file limit, the process macOS holds responsible for privacy permissions and file system watches."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -11,6 +11,7 @@ license.workspace = true
 tempfile.workspace = true
 
 [dependencies]
+serde.workspace = true
 stencil-i18n.workspace = true
 
 [build-dependencies]
@@ -24,24 +25,29 @@ stencil-thread.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
-# `strict`: the account a hardened process runs as (macOS and Linux hosts).
-[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
-stencil-sys.workspace = true
-
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2.workspace = true
 libc.workspace = true
+objc2.workspace = true
 objc2-core-foundation.workspace = true
+objc2-foundation.workspace = true
 objc2-system-configuration.workspace = true
 
 [target.'cfg(target_os = "ios")'.dependencies]
 libc.workspace = true
+objc2.workspace = true
+objc2-foundation.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-core.workspace = true
 windows-sys = { workspace = true, features = [
 	"Win32_Foundation",
 	"Win32_Security",
 	"Win32_Security_Authorization",
+	"Win32_Storage_FileSystem",
+	"Win32_System_IO",
+	"Win32_System_SystemInformation",
 	"Win32_System_Threading",
 	"Win32_NetworkManagement_IpHelper",
 	"Win32_NetworkManagement_Ndis",

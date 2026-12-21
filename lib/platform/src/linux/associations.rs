@@ -35,7 +35,7 @@ use std::{
 };
 
 #[cfg(feature = "associations")]
-use stencil_sys::user::Env;
+use stencil_os::user::Env;
 
 #[cfg(feature = "associations")]
 use crate::{AppIdentity, Associations, HostError, OPEN_FILE_FLAG, OPEN_URL_FLAG};
@@ -52,7 +52,7 @@ const THEME_SIZES: [u32; 7] = [16, 32, 48, 64, 128, 256, 512];
 /// `$XDG_DATA_HOME`.
 #[cfg(feature = "associations")]
 fn data_home() -> Result<PathBuf, HostError> {
-	stencil_sys::user::Env::current()
+	stencil_os::user::Env::current()
 		.data_home()
 		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("association_error.no_home").into_owned()))
 }

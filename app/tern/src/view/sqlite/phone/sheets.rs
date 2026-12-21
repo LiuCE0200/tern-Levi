@@ -217,8 +217,8 @@ fn cell_closed(app: &mut Tern, id: u64) {
 		"sqlite.phone_sheets.discard_your_edit_to_value",
 		value = stencil_i18n::Arg::display(&(cell.name))
 	);
-	let message = stencil_system::MessageBox {
-		kind:     stencil_system::MessageKind::Question,
+	let message = stencil_window::system::MessageBox {
+		kind:     stencil_window::system::MessageKind::Question,
 		title:    Some(question.clone()),
 		message:  question,
 		detail:   Some(tr!("sqlite.phone_sheets.the_new_value_wasn_t_applied_to").into_owned()),
@@ -231,7 +231,7 @@ fn cell_closed(app: &mut Tern, id: u64) {
 		checkbox: None,
 	};
 	super::super::message_box_then(app, message, move |app, result| {
-		if matches!(result, stencil_system::DialogResult::Message { button: 0, .. }) {
+		if matches!(result, stencil_window::system::DialogResult::Message { button: 0, .. }) {
 			cell::discard(app, id);
 		} else {
 			open_cell(app, id, cell, sub);
@@ -448,7 +448,7 @@ fn filter_form(
 	ui!(patch ui, page =>
 		<div class="ps-page">
 			<h3 class="ps-section">{tr!("sqlite.phone_sheets.column")}</h3>
-			<div class="sqp-cchips" role="radiogroup" aria-label={tr!("sqlite.phone_sheets.column")}>
+			<div class="sqp-cchips" role="radiogroup" data-preserve-focus="" aria-label={tr!("sqlite.phone_sheets.column")}>
 				for (i, column) in tab.meta.columns.iter().enumerate(), key = column.name.clone() {
 					<button class="sqp-cchip tp-press tp-btn" class:on={i + 1 == draft.col} type="button" role="radio"
 						aria-checked={if i + 1 == draft.col { "true" } else { "false" }}
@@ -456,7 +456,7 @@ fn filter_form(
 				}
 			</div>
 			<h3 class="ps-section">{tr!("sqlite.phone_sheets.condition")}</h3>
-			<Segmented props={seg} aria-label={tr!("sqlite.phone_sheets.condition")}
+			<Segmented props={seg} data-preserve-focus="" aria-label={tr!("sqlite.phone_sheets.condition")}
 				on:action={move |doc, _, act: &SegmentedAction| {
 					let SegmentedAction::Select(value) = act;
 					if let Some(&op) = FilterOp::ALL.iter().find(|op| op.code() == value.as_str()) {

@@ -7243,6 +7243,12 @@ vi = "một phiên headless trên điểm cuối điều khiển, cho đến `qu
 zh-Hans = "在控制端点上运行无界面会话，直到收到 `quit`；与 shot 一样，--css DIR 会在启动时从 DIR 重新读取样式表"
 zh-Hant = "在控制端點上執行無介面工作階段，直到收到 `quit`；與 shot 一樣，--css DIR 會在啟動時從 DIR 重新讀取樣式表"
 
+[help.film_run]
+en = "Run a trusted local Lua production script. Unlike a timeline, it can read and write files, launch programs, serve local fixtures and synthesize audio."
+
+[help.film]
+en = "Direct a native film from a trusted Lua project, scenario, or local session. Render an MP4, a PNG at a beat, a contact sheet (comma-separated beats), or an editable plan. Projects run app commands and can capture private content. Keep recordings and caches private."
+
 [help.shot]
 en = "render scenarios offscreen: a PNG and its layout JSON per `shot` command, into DIR/<scenario>/ (--flat: DIR itself). SCENARIO is a .txt file, a directory of them or a goldens name (default: {shots}); --theme both shoots each light, then dark (`-dark` names); --css DIR reads the style sheets of the app's documents (companions included) again before each scenario, each file looked up from DIR and its parents (CSS edited since the build, as `css reload DIR`)"
 ar = "صيّر السيناريوهات خارج الشاشة: يُحفظ لكل أمر `shot` ملف PNG وملف JSON يصف تخطيطه في DIR/<scenario>/ (مع --flat: في DIR نفسه). ‏SCENARIO هو ملف ‎.txt أو دليل يضم هذه الملفات أو اسم مجموعة لقطات مرجعية (الافتراضي: {shots})؛ يلتقط --theme both كل لقطة بالمظهر الفاتح ثم الداكن (بلاحقة `-dark` في الأسماء)؛ يعيد --css DIR قراءة أوراق أنماط مستندات التطبيق (بما فيها المستندات المرافقة) قبل كل سيناريو، ويبحث عن كل ملف في DIR والأدلة الأعلى منه (لاستخدام CSS المعدّل منذ البناء، كما في `css reload DIR`)"

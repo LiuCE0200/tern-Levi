@@ -63,7 +63,7 @@ pub fn open_data(dir: &Path) -> Result<Shared<Data>, StoreError> {
 		stencil_kit::chrome::Chrome,
 		#[cfg(feature = "devtools")]
 		stencil_devtools::Devtools,
-		stencil_system::Integration,
+		stencil_window::system::Integration,
 		stencil_spelling::Spelling
 	],
 	state = state

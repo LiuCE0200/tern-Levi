@@ -52,8 +52,10 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use stencil_os::signal;
-use stencil_sys::process::{self, Signal, bsd_info};
+use stencil_os::{
+	process::{self, Signal, bsd_info},
+	signal,
+};
 
 use super::{Args, helper::Request};
 use crate::limits::Limits;
@@ -457,7 +459,7 @@ impl Governor {
 			throttle: Throttle::default(),
 			timebase: timebase(),
 			cpus: f64::from(cpus),
-			uid: stencil_sys::user::uid(),
+			uid: stencil_os::user::uid(),
 			helper: None,
 			reach: Instant::now(),
 			capped: HashMap::new(),

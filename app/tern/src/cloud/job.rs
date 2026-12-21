@@ -1076,7 +1076,7 @@ fn end_conversations(
 	emit(Event::End(ended.clone()));
 	let deadline = Instant::now() + END_LIMIT;
 	for pid in pids {
-		while !stencil_sys::process::exited_within(pid, TICK) {
+		while !stencil_os::process::exited_within(pid, TICK) {
 			watch.check()?;
 			if Instant::now() >= deadline {
 				return Err(Halt::Failed(
@@ -1176,7 +1176,7 @@ fn pack(ended: &[Ended], plan: &Plan, sign_ins: bool, runs_omp: bool) -> Result<
 	if sign_ins {
 		let json = omp(&[OsStr::new("auth"), OsStr::new("export")], "auth export")?;
 		let path = dir.join(SIGN_INS);
-		stencil_sys::fs::private_files()
+		stencil_os::fs::private_files()
 			.write(true)
 			.create_new(true)
 			.open(&path)

@@ -77,7 +77,7 @@ use std::{
 use bytes::Bytes;
 use flume::{Receiver, Sender};
 use stencil_hash::{HashMap, HashSet};
-use stencil_sys::user::Env;
+use stencil_os::user::Env;
 use stencil_term::{Config, Prompt, Screen, SurfaceEnv, Theme};
 
 use self::file::Log;
@@ -1008,7 +1008,7 @@ fn shell_exec_args(
 /// LF-terminated argument per line) inside `dir`.
 pub(super) fn write_resume_file(dir: &Path, pane: u64, argv: &[String]) -> Option<PathBuf> {
 	let contents = stencil_term::resume::encode_resume_file(argv)?;
-	if let Err(error) = stencil_sys::fs::private_dirs().recursive(true).create(dir) {
+	if let Err(error) = stencil_os::fs::private_dirs().recursive(true).create(dir) {
 		tracing::warn!(path = %dir.display(), %error, "cannot create resume directory");
 		return None;
 	}
@@ -1016,7 +1016,7 @@ pub(super) fn write_resume_file(dir: &Path, pane: u64, argv: &[String]) -> Optio
 	let _ = getrandom::fill(&mut nonce);
 	let tag = stencil_encoding::hex::encode(&nonce);
 	let path = dir.join(format!("pane-{pane}-{tag}"));
-	let mut file = match stencil_sys::fs::private_files()
+	let mut file = match stencil_os::fs::private_files()
 		.write(true)
 		.create_new(true)
 		.open(&path)
@@ -1676,14 +1676,12 @@ fn write_all(path: &Path, rx: &Receiver<StateUpdate>, seed: Vec<PaneState>) {
 /// When the directory or the file cannot be written.
 pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	if let Some(dir) = path.parent().filter(|d| !d.is_empty()) {
-		stencil_sys::fs::private_dirs()
-			.recursive(true)
-			.create(dir)?;
+		stencil_os::fs::private_dirs().recursive(true).create(dir)?;
 	}
 	let tmp = path.with_added_extension("tmp");
 	// A dead writer's leftover may have other permissions.
 	let _ = std::fs::remove_file(&tmp);
-	let mut file = stencil_sys::fs::private_files()
+	let mut file = stencil_os::fs::private_files()
 		.write(true)
 		.create_new(true)
 		.open(&tmp)?;

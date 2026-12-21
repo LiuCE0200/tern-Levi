@@ -483,7 +483,7 @@ fn follow_saves(app: &mut Tern) {
 /// process has. A global hotkey decided anew is parsed in the window that
 /// decided it (a toast there says why a spelling names no key), and the
 /// [`Registry::holder`] registers the hotkeys through its
-/// [`stencil_system::System`].
+/// [`stencil_window::system::System`].
 fn sync_global(app: &mut Tern) {
 	let s = &mut app.session.settings;
 	let seen = &mut app.windows.seen;

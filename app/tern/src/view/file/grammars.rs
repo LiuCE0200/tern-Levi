@@ -33,7 +33,7 @@ pub(super) fn ensure_dir(files: &mut Files) {
 			return;
 		}
 		files.grammars.dir_set = true;
-		if let Some(dir) = stencil_sys::user::Env::current()
+		if let Some(dir) = stencil_os::user::Env::current()
 			.cache_dir("Tern")
 			.map(|d| d.join("grammars"))
 		{

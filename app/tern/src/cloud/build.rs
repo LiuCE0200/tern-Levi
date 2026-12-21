@@ -346,7 +346,7 @@ impl Bundle {
 		getrandom::fill(&mut nonce).map_err(|e| EnvError::Http(e.to_string()))?;
 		let dir =
 			std::env::temp_dir().join(format!("tern-env-{}", stencil_encoding::hex::encode(&nonce)));
-		stencil_sys::fs::private_dirs().create(&dir)?;
+		stencil_os::fs::private_dirs().create(&dir)?;
 		let mut bundle = Self {
 			path: dir.join("source.bundle"),
 			dir,

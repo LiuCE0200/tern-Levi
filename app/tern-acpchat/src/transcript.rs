@@ -1,9 +1,9 @@
 //! Folds ACP session updates into the structured transcript (`model.rs`).
 //!
-//! One live turn at a time: [`Transcript::submit`] pushes the user's prompt
-//! and opens it (ACP doesn't echo live prompts), [`Transcript::apply`] lands
-//! each `session/update` in it, and [`Transcript::end_turn`] closes it from
-//! the `session/prompt` answer. Updates arriving with no live turn (a
+//! One live turn at a time: [`Transcript::submit_user`] pushes the user's
+//! prompt and opens it (ACP doesn't echo live prompts), [`Transcript::apply`]
+//! lands each `session/update` in it, and [`Transcript::end_turn`] closes it
+//! from the `session/prompt` answer. Updates arriving with no live turn (a
 //! `session/load` replay, agent-initiated output) go into a turn created as
 //! done.
 //!
@@ -11,9 +11,8 @@
 //! - entries: [`Transcript::push`], [`Transcript::update`] (mutate one in
 //!   place), [`Transcript::clear`], and the shorthands [`Transcript::notice`],
 //!   [`Transcript::error`]; read with [`Transcript::get`];
-//! - turns: `submit(text, images, now)`, `apply(update, now, &mut blob) ->
-//!   Effect`, `end_turn(End, now)`, `working()` (the live plan's `in_progress`
-//!   entry);
+//! - turns: `submit_user(user)`, `apply(update, now, &mut blob) -> Effect`,
+//!   `end_turn(End, now)`, `working()` (the live plan's `in_progress` entry);
 //! - session state the updates carry is in the public [`Transcript::session`]
 //!   ([`Session`]: commands, mode, config options, usage, rate limit, title);
 //!   `apply`'s [`Effect`] names what changed (`Effect::Title` → OSC 2);
@@ -49,10 +48,10 @@
 //!   (`ext::steps`; no card of their own);
 //! - fork points: `fork_point(index)` names the turn's last assistant message
 //!   (`messageId`, text fingerprint, occurrence) for `session/fork`;
-//! - steering: `steer(text, images, now)` splits the live turn at a user card;
-//!   the part before stays a segment whose calls still update, `end_turn`
-//!   settles every segment and the footer sits on the last; `retract` takes
-//!   back the whole submission (its prompt, steers and segments);
+//! - steering: `steer_user(user)` splits the live turn at a user card; the part
+//!   before stays a segment whose calls still update, `end_turn` settles every
+//!   segment and the footer sits on the last; `retract` takes back the whole
+//!   submission (its prompt, steers and segments);
 //! - reveal: `reveal_folds(id)` names the folds to open so call `id` shows;
 //! - `notice` and `compaction_update` / `compaction_summary_chunk` become
 //!   [`Block::Notice`] / [`Block::Compaction`] blocks (a compaction's fold key
@@ -551,6 +550,22 @@ impl Transcript {
 		self.reset(0);
 	}
 
+	/// Sets the entries aside for a `session/load` that replays the
+	/// conversation from empty, leaving this as [`Transcript::clear`] would;
+	/// [`Transcript::put_back`] restores them should the load fail.
+	pub fn set_aside(&mut self) -> Self {
+		let replay = Self { next: self.next, session: self.session.clone(), ..Self::default() };
+		std::mem::replace(self, replay)
+	}
+
+	/// Puts back the entries [`Transcript::set_aside`] took, dropping what
+	/// replayed since. Entry ids keep counting, so none comes back reused.
+	pub fn put_back(&mut self, kept: Self) {
+		let next = self.next;
+		*self = kept;
+		self.next = next;
+	}
+
 	fn reset(&mut self, keep: usize) {
 		self.items.truncate(keep);
 		self.rewind_prefix = self.items.len();
@@ -631,15 +646,15 @@ impl Transcript {
 			})
 	}
 
-	/// The user sent `text` with `images` images: pushes their entry and a
-	/// live turn.
-	pub fn submit(&mut self, text: impl Into<String>, images: usize, now: u64) {
+	/// Pushes the user's entry and starts a live turn.
+	pub fn submit_user(&mut self, user: User) {
+		let now = user.at;
 		// A live agent-initiated turn is over once the user speaks.
 		self.end_agent_turn(now);
 		if self.live.is_some() {
 			self.end_turn(End::Interrupted, now);
 		}
-		self.submission = Some(self.push(Entry::User(User::new(text.into(), images, now))));
+		self.submission = Some(self.push(Entry::User(user)));
 		self.cost_at_start = self.session_cost();
 		let index = self.push(Entry::Turn(Box::new(Turn::new(TurnStatus::Live, now))));
 		self.live = Some(index);
@@ -683,14 +698,15 @@ impl Transcript {
 		}
 	}
 
-	/// Steered text with `images` images joined the live turn: a user card
+	/// A steer joined the live turn: a user card
 	/// at this point, later output after it. The live turn splits there: the
 	/// part before becomes a segment whose calls keep taking their updates,
 	/// the part after is the live turn (started when the turn did, so its
 	/// footer covers the whole turn). With no live turn it is only the user
 	/// card.
-	pub fn steer(&mut self, text: impl Into<String>, images: usize, now: u64) {
-		let user = Entry::User(User::new(text.into(), images, now));
+	pub fn steer_user(&mut self, user: User) {
+		let now = user.at;
+		let user = Entry::User(user);
 		let Some(index) = self.live else {
 			self.push(user);
 			return;
@@ -747,7 +763,7 @@ impl Transcript {
 	}
 
 	/// Takes back a prompt the agent refused before answering (it wants a
-	/// sign-in): everything from the user entry `submit` pushed to the live
+	/// sign-in): everything from the user entry `submit_user` pushed to the live
 	/// turn goes (steers and segments too), as if the prompt was never sent.
 	pub fn retract(&mut self) {
 		let Some(index) = self.live.take() else {

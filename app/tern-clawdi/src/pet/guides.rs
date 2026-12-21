@@ -8,13 +8,13 @@
 //! process.
 
 #[cfg(target_os = "macos")]
-use stencil_system::{DialogResult, Permission};
+use stencil_window::system::{DialogResult, Permission};
 
 use super::Pet;
 
 /// The Accessibility guide alert (Swift's text and buttons).
 #[cfg(target_os = "macos")]
-fn accessibility_guide() -> stencil_system::MessageBox {
+fn accessibility_guide() -> stencil_window::system::MessageBox {
 	use stencil_i18n::tr;
 	let buttons = [
 		tr!("permissions.open_accessibility"),
@@ -22,13 +22,13 @@ fn accessibility_guide() -> stencil_system::MessageBox {
 		tr!("permissions.later"),
 	];
 	let cancel = Some(buttons.len() - 1);
-	stencil_system::MessageBox {
+	stencil_window::system::MessageBox {
 		message: tr!("permissions.title").into_owned(),
 		detail: Some(tr!("permissions.detail").into_owned()),
 		buttons: buttons.map(std::borrow::Cow::into_owned).into(),
 		default: 0,
 		cancel,
-		..stencil_system::MessageBox::default()
+		..stencil_window::system::MessageBox::default()
 	}
 }
 

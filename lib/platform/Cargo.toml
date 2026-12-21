@@ -105,7 +105,7 @@ tempfile.workspace = true
 # Windows' `\\?\` prefix where the path fits.
 dunce.workspace = true
 flume.workspace = true
-stencil-sys.workspace = true
+stencil-os.workspace = true
 stencil-thread.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -183,7 +183,6 @@ xkbcommon-dl = { workspace = true, optional = true }
 aes-gcm = { workspace = true, optional = true }
 encoding_rs.workspace = true
 futures-core.workspace = true
-stencil-os.workspace = true
 getrandom = { workspace = true, optional = true }
 libc.workspace = true
 pollster.workspace = true

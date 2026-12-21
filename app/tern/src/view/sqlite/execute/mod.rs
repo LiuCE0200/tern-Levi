@@ -34,10 +34,10 @@ use stencil_code::{MenuContext, keys::Chord as CodeChord};
 use stencil_db::sqlite::run::Scope;
 use stencil_i18n::tr;
 use stencil_kit::{Axis, DialogHandle, Kbds, MenuChild, Split, SplitAction, SplitHandle};
-use stencil_system::DialogResult;
 use stencil_ui::{
 	Document, Event, EventKind, Key, NodeId, RetainedComponent, Tag, VarValue, css::Length, ui,
 };
+use stencil_window::system::DialogResult;
 use tern_icons::Icon;
 
 pub use self::{
@@ -1160,6 +1160,6 @@ fn answer(app: &mut Tern, id: u64, asked: Asked, result: DialogResult) {
 
 /// Asks the native `message` for block `id`'s area; its answer comes back
 /// through [`answer`] as `asked`.
-fn ask(app: &mut Tern, id: u64, message: stencil_system::MessageBox, asked: Asked) {
+fn ask(app: &mut Tern, id: u64, message: stencil_window::system::MessageBox, asked: Asked) {
 	super::message_box_then(app, message, move |app, result| answer(app, id, asked, result));
 }

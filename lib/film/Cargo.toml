@@ -1,0 +1,38 @@
+[package]
+name = "stencil-film"
+description = "Direct recorded Stencil scenes on a beat clock with Lua and render them through the native compositor."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
+bytemuck.workspace = true
+crc32fast.workspace = true
+flume.workspace = true
+httparse.workspace = true
+mlua.workspace = true
+png.workspace = true
+postcard.workspace = true
+rustfft.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+smallvec.workspace = true
+stencil-color.workspace = true
+stencil-encoding.workspace = true
+stencil-gfx.workspace = true
+stencil-hash.workspace = true
+stencil-image.workspace = true
+stencil-math.workspace = true
+stencil-media.workspace = true
+stencil-os.workspace = true
+stencil-thread.workspace = true
+stencil-trace.workspace = true
+stencil-ui = { workspace = true, features = ["inspect"] }
+tempfile.workspace = true
+zstd.workspace = true
+
+[lints]
+workspace = true

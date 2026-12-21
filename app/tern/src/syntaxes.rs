@@ -60,7 +60,7 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 /// › Syntaxes", beside Themes and Plugins).
 pub fn folder() -> Option<PathBuf> {
 	if cfg!(not(hosts)) {
-		return stencil_sys::user::home().map(|home| home.join("Documents").join("Syntaxes"));
+		return stencil_os::user::home().map(|home| home.join("Documents").join("Syntaxes"));
 	}
 	crate::settings::config_dir().map(|dir| dir.join("syntaxes"))
 }

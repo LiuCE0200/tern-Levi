@@ -185,6 +185,10 @@ impl<A: Harness> Session<A> {
 			{
 				next = next.min(due);
 			}
+			#[cfg(desktop)]
+			if let Some(take) = &self.profile.take {
+				next = next.min(take.due().max(self.clock.now));
+			}
 			if !self.clock.frozen || self.clock.holding {
 				self.clock.doc_now += next - self.clock.now;
 			}
@@ -239,6 +243,10 @@ impl<A: Harness> Session<A> {
 				};
 			}
 			self.film();
+			#[cfg(desktop)]
+			if self.profile.take.is_some() {
+				self.sample_take();
+			}
 			if self.clock.now >= target {
 				return more;
 			}

@@ -30,7 +30,7 @@ use stencil_login::env;
 #[cfg(desktop)]
 use stencil_os::bounded::{self, Bounded};
 #[cfg(desktop)]
-use stencil_sys::console;
+use stencil_os::console;
 #[cfg(desktop)]
 use stencil_thread::Wake;
 

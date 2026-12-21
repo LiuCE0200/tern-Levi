@@ -5,8 +5,8 @@
 //! ([`Settings::auto_secure_input`]) or always
 //! ([`Settings::secure_keyboard_entry`], also the app menu's checkbox):
 //! settings, never a command. The window asks for it
-//! ([`stencil_system::System::set_secure_input`]), which holds only while
-//! the window is focused; a lock chip with light running round its edge
+//! ([`stencil_window::system::System::set_secure_input`]), which holds only
+//! while the window is focused; a lock chip with light running round its edge
 //! sits in the focused pane's corner while it is on
 //! ([`Settings::secure_input_indication`]), and a click on it opens
 //! Settings › Keyboard. On every platform the cursor of a pane waiting for

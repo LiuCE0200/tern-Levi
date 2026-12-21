@@ -70,10 +70,12 @@ use stencil_kit::{
 	Chip, Kbds, MenuChild, MenuItem, Select, SelectAction, SelectOption, SubmitPolicy, TextArea,
 	TextAreaAction, TextAreaHandle, ToastLevel, Toolbar,
 };
-use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog};
 use stencil_textbuf::{Rope, Transaction};
 use stencil_ui::{Document, EventKind, FieldBehavior, Key, NodeId, Signal, Tag, css::Length, ui};
-use stencil_window::grammar::{Arg, Grammar, OnOff};
+use stencil_window::{
+	grammar::{Arg, Grammar, OnOff},
+	system::{DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog},
+};
 use tern_icons::Icon;
 
 use self::hex::HexEditor;

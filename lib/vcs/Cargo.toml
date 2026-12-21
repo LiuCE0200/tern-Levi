@@ -24,7 +24,6 @@ stencil-data.workspace = true
 stencil-hash.workspace = true
 stencil-os.workspace = true
 # `console::windowless`: git starts without a console window on Windows.
-stencil-sys.workspace = true
 stencil-thread.workspace = true
 tokio.workspace = true
 tracing.workspace = true

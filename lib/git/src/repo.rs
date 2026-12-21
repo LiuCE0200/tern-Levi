@@ -885,6 +885,14 @@ impl RepoSession {
 				self.set_snapshot(Rc::from(snap));
 				self.after_snapshot(changed);
 			},
+			Event::Worktree { path, changes } => {
+				let index = self.snap.worktrees.iter().position(|tree| {
+					tree.kind == crate::model::WorktreeKind::Linked
+						&& tree.path == path
+						&& tree.changes != changes
+				})?;
+				Rc::make_mut(&mut self.snap).worktrees[index].changes = changes;
+			},
 			Event::Status { working, operation } => {
 				if ticket < self.tickets.snapshot {
 					return None;
@@ -1396,6 +1404,14 @@ impl RepoSession {
 			}
 		}
 		summary
+	}
+
+	/// Explicit reload: re-read the graph and all worktrees even when refs
+	/// match.
+	pub fn reload(&mut self) {
+		self.tickets.snapshot = self
+			.worker
+			.submit(Job::Snapshot { limit: self.snap.limit.max(FIRST_PAGE) });
 	}
 
 	/// Doubles the history limit (graph paging), up to [`MAX_LIMIT`].
@@ -3003,6 +3019,86 @@ mod tests {
 			session.poll(notes, Quiet::default());
 			std::thread::sleep(Duration::from_millis(15));
 		}
+	}
+
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[test]
+	fn linked_edits_and_reverts_update_without_moving_history() {
+		let repo = TempRepo::new("linked", 1);
+		let (mut s, mut notes) = open(&repo);
+		// A detached checkout changes neither the branch list nor this HEAD.
+		repo.git(&["worktree", "add", "-q", "--detach", "linked"]);
+		s.refresh();
+		settle(&mut s, &mut notes, |s| s.snap.worktrees.len() == 1);
+		let history = s.history();
+		assert_eq!(s.snap.worktrees[0].changes, 0);
+
+		repo.write("linked/f0.txt", "edited\n");
+		settle(&mut s, &mut notes, |s| s.snap.worktrees[0].changes == 1);
+		repo.write("linked/extra", "new\n");
+		settle(&mut s, &mut notes, |s| s.snap.worktrees[0].changes == 2);
+		repo.write("linked/f0.txt", "0\n");
+		std::fs::remove_file(repo.path().join("linked/extra")).unwrap();
+		settle(&mut s, &mut notes, |s| s.snap.worktrees[0].changes == 0);
+		assert_eq!(s.history(), history);
+
+		repo.git(&["worktree", "remove", "linked"]);
+		s.refresh();
+		settle(&mut s, &mut notes, |s| s.snap.worktrees.is_empty());
+	}
+
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[test]
+	fn linked_worktrees_past_the_watched_ones_are_counted_but_update_on_reload() {
+		let repo = TempRepo::new("watched", 1);
+		let trees = crate::worker::WATCHED_WORKTREES + 1;
+		for i in 0..trees {
+			repo.git(&["worktree", "add", "-q", "--detach", &format!("wt{i}")]);
+			repo.write(&format!("wt{i}/f0.txt"), "edited\n");
+		}
+		// wt0 last saw git activity long ago: the one left unwatched.
+		let admin = repo.path().join(".git/worktrees/wt0");
+		for name in ["index", "HEAD"] {
+			let file = std::fs::File::options()
+				.write(true)
+				.open(admin.join(name))
+				.unwrap();
+			file
+				.set_modified(std::time::SystemTime::UNIX_EPOCH)
+				.unwrap();
+		}
+		let changes = |s: &RepoSession, name: &str| {
+			s.snap
+				.worktrees
+				.iter()
+				.find(|w| w.path.ends_with(name))
+				.map(|w| w.changes)
+		};
+		let (mut s, mut notes) = open(&repo);
+		settle(&mut s, &mut notes, |s| {
+			s.snap.worktrees.len() == trees && s.snap.worktrees.iter().all(|w| w.changes == 1)
+		});
+
+		repo.write("wt0/f0.txt", "0\n");
+		repo.write("wt1/f0.txt", "0\n");
+		settle(&mut s, &mut notes, |s| changes(s, "wt1") == Some(0));
+		assert_eq!(changes(&s, "wt0"), Some(1), "an unwatched worktree waits for a full read");
+		s.reload();
+		settle(&mut s, &mut notes, |s| changes(s, "wt0") == Some(0));
+	}
+
+	#[test]
+	fn manual_reload_recounts_index_only_changes_in_linked_worktrees() {
+		let repo = TempRepo::new("linked-index", 1);
+		repo.git(&["worktree", "add", "-q", "-b", "other", "linked"]);
+		repo.git(&["-C", "linked", "rm", "-q", "--cached", "f0.txt"]);
+		let (mut s, mut notes) = open(&repo);
+		settle(&mut s, &mut notes, |s| s.snap.worktrees[0].changes > 0);
+		let history = s.history();
+		repo.git(&["-C", "linked", "reset", "-q", "HEAD"]);
+		s.reload();
+		settle(&mut s, &mut notes, |s| s.history() > history && s.snap.worktrees[0].changes == 0);
+		assert_eq!(s.snap.worktrees[0].branch.as_deref(), Some("other"));
 	}
 
 	#[test]

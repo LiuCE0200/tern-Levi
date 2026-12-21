@@ -53,6 +53,7 @@ stencil-effects = { path = "lib/effects" }
 stencil-encoding = { path = "lib/encoding" }
 stencil-files = { path = "lib/files" }
 stencil-filetype = { path = "lib/filetype" }
+stencil-film = { path = "lib/film" }
 stencil-fonts-symbols = { path = "lib/fonts-symbols" }
 stencil-gfx = { path = "lib/gfx" }
 stencil-git = { path = "lib/git" }
@@ -93,8 +94,6 @@ tern-surface = { path = "app/tern-surface" }
 stencil-svg = { path = "lib/svg" }
 stencil-svg-gfx = { path = "lib/svg-gfx" }
 stencil-xml = { path = "lib/xml" }
-stencil-system = { path = "lib/system" }
-stencil-sys = { path = "lib/sys" }
 stencil-term = { path = "lib/term" }
 stencil-termview = { path = "lib/termview" }
 tern-icons = { path = "app/tern-icons" }
@@ -293,6 +292,8 @@ hmac = { version = "0.13.0", default-features = false }
 # stencil-net's relay: the WebSocket upgrade's request and headers (already in
 # the tree through tokio-websockets).
 http = { version = "1.5.0", default-features = false, features = ["std"] }
+# Loopback fixture requests for trusted film production scripts.
+httparse = "1.10.1"
 # stencil-image: WebP decoding.
 image-webp = "0.2.4"
 # One build: runtime enables `serde`; prost-build (petgraph) and
@@ -602,6 +603,8 @@ rusqlite = { version = "0.41.1", default-features = false, features = [
 	"trace",
 	"vtab",
 ] }
+# Film score convolution and spectrum analysis.
+rustfft = "6.4.1"
 # Tern remoting: TLS 1.3 for QUIC on ring.
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
 # stencil-platform (Android): hands the platform certificate verifier the

@@ -734,6 +734,14 @@ struct PaneView {
 }
 
 impl PaneView {
+	/// The live surface owns key dispatch and, while a sheet covers it,
+	/// the touch area at the top of the pane.
+	fn bind_grid(&self, ui: &mut Document, grid: &Grid, term: Option<&Terminal>) {
+		let live = term.and_then(|term| self.surfaces.live(term));
+		ui.toggle_class(self.root, "tn-surface-modal", live.is_some_and(tern_surface::View::covered));
+		tern_surface::View::bind_grid(ui, grid.root(), live);
+	}
+
 	fn sync_grid(
 		&mut self,
 		ui: &mut Document,
@@ -752,11 +760,7 @@ impl PaneView {
 			super::surface::sync(ui, grid, &mut self.surfaces, term, me, cx);
 		}
 		self.surfaces.sync_notes(ui, &pane.notes);
-		tern_surface::View::bind_grid(
-			ui,
-			grid.root(),
-			pane.term.as_ref().and_then(|term| self.surfaces.live(term)),
-		);
+		self.bind_grid(ui, grid, pane.term.as_ref());
 		super::tmux::sync(
 			ui,
 			&mut self.tmux,
@@ -4619,6 +4623,8 @@ pub fn fit(app: &mut Tern) {
 	let motion = stage.motion.as_ref();
 	let traveling = |id| motion.is_some_and(|m| m.travels.contains_key(&id));
 	let mut plans = Vec::new();
+	// Panes whose scrollback rewrap waits for the rearrangement to land.
+	let mut postponed = Vec::new();
 	for view in &mut stage.panes {
 		let Some(handle) = view
 			.body
@@ -4657,7 +4663,7 @@ pub fn fit(app: &mut Tern) {
 			Sizing::Live
 		};
 		let run_code = super::runs::here(session, view.id);
-		if let Some(planned) = view.surfaces.plan_visible(
+		if let Some(mut planned) = view.surfaces.plan_visible(
 			ui,
 			handle,
 			term,
@@ -4668,6 +4674,16 @@ pub fn fit(app: &mut Tern) {
 			places,
 			run_code,
 		) {
+			// Rewrapping a long scrollback takes a frame of its own: one in
+			// the middle of a glide shows as a stall, one after it lands
+			// does not. Any glide counts: the stall is the whole window's.
+			if motion.is_some()
+				&& let Some(resize) = planned.fit.resize
+				&& resize.settles()
+			{
+				planned.fit.resize = resize.without_settle();
+				postponed.push(view.id);
+			}
 			plans.push((view.id, planned, run_code));
 		}
 	}
@@ -4740,7 +4756,10 @@ pub fn fit(app: &mut Tern) {
 		});
 		let wrote = ui.generation() != gen_before;
 		// Even a capped pane must take the final grid size on landing.
-		let settled = laid_out && !(wrote && ui.needs_flush()) && !traveling(view.id);
+		let settled = laid_out
+			&& !(wrote && ui.needs_flush())
+			&& !traveling(view.id)
+			&& !postponed.contains(&view.id);
 		view.pace.after_fit(ui, view.root, settled);
 		view.pace.follow(ui, false);
 	}
@@ -4967,7 +4986,7 @@ pub fn tick(app: &mut Tern) -> bool {
 				}
 				if active && let Some(term) = pane.term.as_mut() {
 					more |= super::surface::tick(doc, grid, &mut view.surfaces, term, &me, &shown);
-					tern_surface::View::bind_grid(doc, grid.root(), view.surfaces.live(term));
+					view.bind_grid(doc, grid, Some(term));
 				}
 			}
 		});

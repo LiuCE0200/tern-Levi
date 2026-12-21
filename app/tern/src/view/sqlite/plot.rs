@@ -58,12 +58,14 @@ use stencil_kit::{
 	ToastLevel,
 };
 use stencil_math::{Rect, Size, Vec2};
-use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_ui::{
 	Document, EventKind, InlineStyle, NodeId, PointerButton, RetainedComponent, Tag,
 	css::Property as P, ui,
 };
-use stencil_window::grammar::{Arg, Grammar, OnOff};
+use stencil_window::{
+	grammar::{Arg, Grammar, OnOff},
+	system::{DialogResult, FileFilter, SaveDialog},
+};
 use tern_icons::Icon;
 
 use self::chart::{ColumnType, Data, Options, Scene, Series, YAxis, Zoom};

@@ -11,8 +11,8 @@ use stencil_net::{
 	policy::{self, Policy},
 	proof, tailscale, tls,
 };
+use stencil_os::user::Account;
 use stencil_sshkey::{AuthorizedKey, PublicKey};
-use stencil_sys::user::Account;
 
 use super::{
 	Authorized, KeyCheck, Mode, Refusal, Server, Verdict,

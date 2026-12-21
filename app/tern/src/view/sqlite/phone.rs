@@ -730,8 +730,8 @@ fn ask_revert(app: &mut Tern, id: u64) {
 		changes = stencil_i18n::Arg::display(&(changes)),
 		scope = stencil_i18n::Arg::display(&(scope))
 	);
-	let message = stencil_system::MessageBox {
-		kind:     stencil_system::MessageKind::Warning,
+	let message = stencil_window::system::MessageBox {
+		kind:     stencil_window::system::MessageKind::Warning,
 		title:    Some(question.clone()),
 		message:  question,
 		detail:   Some(tr!("sqlite.phone.nothing_was_written_yet_the_database_stays").into_owned()),
@@ -744,7 +744,7 @@ fn ask_revert(app: &mut Tern, id: u64) {
 		checkbox: None,
 	};
 	super::message_box_then(app, message, move |app, result| {
-		if matches!(result, stencil_system::DialogResult::Message { button: 0, .. }) {
+		if matches!(result, stencil_window::system::DialogResult::Message { button: 0, .. }) {
 			super::revert(app, id);
 		}
 	});

@@ -26,7 +26,7 @@ use stencil_db::sqlite::{
 	run::{self, Outcome, Scope, Statement, Step},
 };
 use stencil_i18n::tr;
-use stencil_system::{MessageBox, MessageKind};
+use stencil_window::system::{MessageBox, MessageKind};
 
 use super::{Asked, results};
 use crate::view::{

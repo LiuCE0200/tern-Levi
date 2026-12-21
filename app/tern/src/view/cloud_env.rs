@@ -663,7 +663,7 @@ fn apply(app: &mut Tern, reply: Reply) {
 /// directory on the machine as Send to cloud lands it, the preferred size,
 /// no scripts.
 fn fresh(cloud: &CloudSettings, root: &Path) -> Definition {
-	let home = stencil_sys::user::home();
+	let home = stencil_os::user::home();
 	Definition {
 		dir:         crate::cloud::destination(root, home.as_deref()),
 		size:        cloud.size,

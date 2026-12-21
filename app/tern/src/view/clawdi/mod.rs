@@ -270,7 +270,7 @@ fn bring_out(app: &Tern, host: &mut Host) -> Result<(), String> {
 	// The pet's window has no keymap: ⌥⌘I and F12 toggle its devtools.
 	let extensions = stencil_window::Extensions::default()
 		.with(stencil_kit::chrome::Chrome::default())
-		.with(stencil_system::Integration::default());
+		.with(stencil_window::system::Integration::default());
 	#[cfg(feature = "devtools")]
 	let extensions = extensions.with(stencil_devtools::Devtools::new());
 	let window = stencil_window::open(host, pet, extensions, &tern_clawdi::pet::options(), TARGET);

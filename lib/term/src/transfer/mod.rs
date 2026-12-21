@@ -43,7 +43,7 @@ use stencil_encoding::{
 	base64::{Engine as _, STANDARD},
 	hex,
 };
-use stencil_sys::fs::LinkTo;
+use stencil_os::fs::LinkTo;
 use web_time::Instant;
 
 mod rsync;
@@ -1169,7 +1169,7 @@ impl DestFile {
 		self.make_parent_dirs()?;
 		self.unlink_existing(true);
 		if self.ftype == FileType::Symlink {
-			stencil_sys::fs::symlink(&target, &self.name, LinkTo::File)?;
+			stencil_os::fs::symlink(&target, &self.name, LinkTo::File)?;
 		} else {
 			std::fs::hard_link(&target, &self.name)?;
 		}
@@ -1445,8 +1445,10 @@ impl ActiveReceive {
 struct PendingChunk {
 	/// The remote's id for the file this belongs to.
 	file_id: String,
-	/// Bytes not yet sent.
+	/// The chunk's bytes.
 	data:    Vec<u8>,
+	/// How many bytes of `data` were sent.
+	sent:    usize,
 	/// Whether an `end_data` command closes this chunk.
 	end:     bool,
 }
@@ -1564,7 +1566,7 @@ impl Transfers {
 	/// Relative paths sent by the remote are anchored at `$HOME`, read once
 	/// here; use [`Transfers::set_home_dir`] to point transfers elsewhere.
 	pub(crate) fn new() -> Self {
-		let home = stencil_sys::user::home().unwrap_or_else(|| PathBuf::from("/"));
+		let home = stencil_os::user::home().unwrap_or_else(|| PathBuf::from("/"));
 		Self { receives: HashMap::new(), sends: HashMap::new(), bypass_password: None, home }
 	}
 
@@ -2223,9 +2225,10 @@ impl Transfers {
 				return;
 			};
 			let file_id = pending.file_id.clone();
-			let take = pending.data.len().min(MAX_CHUNK);
-			let piece: Vec<u8> = pending.data.drain(..take).collect();
-			let last = pending.data.is_empty();
+			let take = (pending.data.len() - pending.sent).min(MAX_CHUNK);
+			let piece = pending.data[pending.sent..pending.sent + take].to_vec();
+			pending.sent += take;
+			let last = pending.sent == pending.data.len();
 			let end = last && pending.end;
 			let mut ftc = Ftc::new(if end { Act::EndData } else { Act::Data }, id);
 			ftc.file_id = file_id;
@@ -2349,7 +2352,7 @@ fn take_chunk(session: &mut ActiveSend) -> io::Result<bool> {
 		return Ok(false);
 	}
 	let file_id = file.file_id.clone();
-	session.pending = Some(PendingChunk { file_id, data: payload, end: is_last });
+	session.pending = Some(PendingChunk { file_id, data: payload, sent: 0, end: is_last });
 	if !is_last {
 		session.active = Some(file);
 	}
@@ -3000,7 +3003,7 @@ mod tests {
 		let outside = dir.join("outside");
 		std::fs::write(&outside, b"untouched").unwrap();
 		let dest = dir.join("dest");
-		stencil_sys::fs::symlink(&outside, &dest, LinkTo::File).unwrap();
+		stencil_os::fs::symlink(&outside, &dest, LinkTo::File).unwrap();
 		let mut t = machine(&dir);
 		step(&mut t, &[("ac", "send"), ("id", "s1")]);
 		answer(&mut t, "s1", true);
@@ -3121,9 +3124,9 @@ mod tests {
 		let hard = dir.join("hard");
 		std::fs::hard_link(&base, &hard).unwrap();
 		let link = dir.join("link");
-		stencil_sys::fs::symlink(&base, &link, LinkTo::File).unwrap();
+		stencil_os::fs::symlink(&base, &link, LinkTo::File).unwrap();
 		let dangling = dir.join("dangling");
-		stencil_sys::fs::symlink("/nowhere", &dangling, LinkTo::File).unwrap();
+		stencil_os::fs::symlink("/nowhere", &dangling, LinkTo::File).unwrap();
 
 		let mut t = machine(&dir);
 		let actions = step(&mut t, &[("ac", "receive"), ("id", "r1"), ("sz", "5")]);
@@ -3417,7 +3420,7 @@ mod tests {
 		std::fs::create_dir_all(&private).unwrap();
 		std::fs::write(private.join("secret"), b"secret").unwrap();
 		let link = shared.join("link");
-		stencil_sys::fs::symlink(&private, &link, LinkTo::Dir).unwrap();
+		stencil_os::fs::symlink(&private, &link, LinkTo::Dir).unwrap();
 		let shared_name = path_to_string(&shared);
 		let mut t = machine(&dir);
 
@@ -3613,6 +3616,40 @@ mod tests {
 		);
 		let actions = drain(&mut t, first);
 		assert_eq!(payloads(&actions), content, "and the rest must follow through poll()");
+	}
+
+	#[test]
+	fn a_file_longer_than_one_read_arrives_once_and_in_order() {
+		let dir = TempDir::new("in-order");
+		// Longer than two reads of the file, and its bytes differ by position:
+		// a piece sent twice or out of place changes the payload.
+		let content: Vec<u8> = (0..(2u32 << 20) + 12_345)
+			.map(|i| (i % 251) as u8)
+			.collect();
+		let reg = dir.join("big");
+		std::fs::write(&reg, &content).unwrap();
+		let mut t = machine(&dir);
+		step(&mut t, &[("ac", "receive"), ("id", "r1"), ("sz", "1")]);
+		step(&mut t, &[
+			("ac", "file"),
+			("id", "r1"),
+			("fid", "c1"),
+			("n", &b64(&path_to_string(&reg))),
+		]);
+		answer(&mut t, "r1", true);
+		let actions = step(&mut t, &[
+			("ac", "file"),
+			("id", "r1"),
+			("fid", "c1"),
+			("n", &b64(&path_to_string(&reg))),
+		]);
+		assert!(
+			chunks(&actions)
+				.iter()
+				.all(|(_, _, data)| data.len() <= MAX_CHUNK),
+			"data chunks are capped"
+		);
+		assert!(payloads(&actions) == content, "every byte arrives once, in order");
 	}
 
 	#[test]

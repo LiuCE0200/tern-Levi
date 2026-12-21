@@ -17,7 +17,7 @@
 
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
-use stencil_system::{DialogResult, MessageBox, MessageKind};
+use stencil_window::system::{DialogResult, MessageBox, MessageKind};
 
 use super::Tern;
 use crate::firstrun::{self, Relocation};

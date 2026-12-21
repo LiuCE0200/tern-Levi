@@ -373,7 +373,12 @@ pub(super) fn common_actions(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		else {
 			return;
 		};
-		if st.link_click(ui, ev).is_some() || click_selected(ui) {
+		// A link opens, and a claimed one (`md`'s `links`) is its own action on
+		// the same node.
+		if st.link_click(ui, ev).is_some()
+			|| click_selected(ui)
+			|| ui.closest(ev.target, "a[data-claimed]").is_some()
+		{
 			return;
 		}
 		ev.stop();
@@ -521,9 +526,9 @@ pub fn menu_entries(mut items: Vec<MenuItem>, copy: &str) -> Vec<MenuItem> {
 	}
 	if !has_copy(&items) {
 		// Rich menus (any icon, keys or separator) set Copy apart.
-		let rich = items
-			.iter()
-			.any(|i| i.row != MenuRow::Item || i.icon.is_some() || !i.keys.is_empty());
+		let rich = items.iter().any(|i| {
+			i.row != MenuRow::Item || i.icon.is_some() || !i.keys.is_empty() || !i.actions.is_empty()
+		});
 		if rich && items.last().is_some_and(|i| i.row != MenuRow::Separator) {
 			items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
 		}

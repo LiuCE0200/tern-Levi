@@ -41,7 +41,7 @@ use crate::{
 	layout::{Axis, Dir},
 	profile::FontStyle,
 	session::{Alert, Session, TabColor, display_path},
-	settings::{Layout, QuickStyle, Settings, ThemePref},
+	settings::{Layout, QuickStyle, Settings},
 };
 
 /// Settle time after a command (ms): animations, then the theme.
@@ -367,6 +367,9 @@ pub enum World {
 	/// Files (Explorer) blocks ([`super::explorer::world`]).
 	#[op(flatten)]
 	Explorer(super::explorer::world::Script),
+	/// GitHub blocks ([`super::github::world`]).
+	#[op(flatten)]
+	GitHub(super::github::world::Script),
 	/// File blocks ([`super::fileworld`]).
 	#[op(flatten)]
 	File(super::fileworld::File),
@@ -619,6 +622,11 @@ impl Drop for Loopback {
 
 impl scenario::World for World {
 	type App = Tern;
+
+	#[cfg(native)]
+	fn film_session(path: &std::path::Path) -> Result<Vec<String>, String> {
+		super::replay::film_session(path)
+	}
 
 	fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let _span = tracing::trace_span!("world_command").entered();
@@ -997,6 +1005,7 @@ impl scenario::World for World {
 			Self::Pip(script) => return script.run(app),
 			Self::Files(command) => return command.run(app),
 			Self::Explorer(command) => return super::explorer::world::run(app, command.clone()),
+			Self::GitHub(script) => return script.run(app),
 			Self::File(command) => return command.run(app),
 			Self::Crumbs(script) => return script.run(app),
 			Self::Procs(script) => {
@@ -1703,10 +1712,9 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	}
 	let launch = Launch::parse(args, Path::new(""))?;
 	let settings = if headless {
-		// Shots follow the `appearance` command; goldens are written against
-		// the default layout (tiles) and pick others with `layout`.
+		// Goldens are written against the default layout (tiles) and pick
+		// others with `layout`.
 		Settings {
-			theme: ThemePref::System,
 			// A scenario opts in explicitly when it needs a host's installed
 			// server.
 			lsp: crate::settings::lsp::LspSettings { enabled: false, ..Default::default() },
@@ -1927,6 +1935,23 @@ pub(super) fn open_file(
 /// launch's own window would have.
 const TYPED_FLAG: &str = "--typed";
 
+/// The window layer delivers open requests separately, leaving the same
+/// empty command line as a desktop shortcut. Only the latter asks for a
+/// shell window.
+const ACTIVATE_FLAG: &str = "--activate-only";
+
+#[cfg(any(windows, target_os = "linux", test))]
+fn forwarded(mut args: Vec<String>, typed: bool) -> Vec<String> {
+	if args.first().is_some_and(|a| a.starts_with("--open-"))
+		&& stencil_platform::split_launch(args.clone()).args.is_empty()
+	{
+		args.insert(0, ACTIVATE_FLAG.to_owned());
+	} else if typed {
+		args.insert(0, TYPED_FLAG.to_owned());
+	}
+	args
+}
+
 /// Hands this window launch to the Tern already running for this user's
 /// session daemon; whether one took it, its main thread opening or raising
 /// a window for it (this process then exits).
@@ -1947,14 +1972,11 @@ const TYPED_FLAG: &str = "--typed";
 /// their own, as do Terns with a daemon of their own (`TERN_DAEMON_SOCKET`).
 #[cfg(any(windows, target_os = "linux"))]
 pub fn hand_over() -> bool {
-	let mut args: Vec<String> = std::env::args().skip(1).collect();
+	let args: Vec<String> = std::env::args().skip(1).collect();
 	let Some(lock) = instance_lock(&args) else {
 		return false;
 	};
-	if typed() {
-		args.insert(0, TYPED_FLAG.to_owned());
-	}
-	!stencil_platform::single_instance(&lock, args)
+	!stencil_platform::single_instance(&lock, forwarded(args, typed()))
 }
 
 /// Has this restart's Tern take the launches that follow once the Tern it
@@ -2002,6 +2024,10 @@ fn instance_id(socket: &Path) -> String {
 /// them in a window of its own instead (`own_window`), as a launch of a
 /// desktop's terminal does.
 pub(super) fn second_launch(app: &mut Tern, args: &[String], cwd: &Path) {
+	if matches!(args, [flag] if flag == ACTIVATE_FLAG) {
+		app.system.activate_app();
+		return;
+	}
 	let (typed, args) = match args.split_first() {
 		Some((first, rest)) if first == TYPED_FLAG => (true, rest),
 		_ => (false, args),
@@ -2199,7 +2225,7 @@ pub const DEVICE_KEY_ENV: &str = "TERN_DEVICE_KEY";
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub fn fonts_folder() -> Option<std::path::PathBuf> {
 	#[cfg(target_os = "ios")]
-	let base = stencil_sys::user::home().map(|home| home.join("Documents"));
+	let base = stencil_os::user::home().map(|home| home.join("Documents"));
 	#[cfg(target_os = "android")]
 	let base = stencil_platform::android::activity().and_then(|activity| {
 		activity
@@ -2508,6 +2534,27 @@ mod tests {
 		// A typed `tern` without a directory asks for a tab where it ran.
 		assert_eq!(here_or_home(Some(project.clone()), true), (project, true));
 		assert_eq!(here_or_home(None, true), (crate::session::home_dir(), false));
+	}
+
+	#[test]
+	fn forwarded_opens_do_not_ask_for_a_shell_as_well() {
+		use stencil_platform::Event;
+		let cwd = PathBuf::from("work");
+		let events = |words: &[&str], typed| {
+			stencil_window::second_instance(forwarded(strings(words), typed), cwd.clone())
+		};
+		for typed in [false, true] {
+			let opens = events(&["--open-file", "one.md", "--open-file=two.md"], typed);
+			assert!(matches!(opens.as_slice(), [
+				Event::SecondInstance { args, .. }, Event::OpenFiles(paths)
+			] if args == &[ACTIVATE_FLAG] && paths == &[cwd.join("one.md"), cwd.join("two.md")]));
+		}
+		assert!(matches!(events(&[], false).as_slice(), [
+			Event::SecondInstance { args, .. }
+		] if args.is_empty()));
+		assert!(matches!(events(&["--open-file=x", "src"], true).as_slice(), [
+			Event::SecondInstance { args, .. }, Event::OpenFiles(_)
+		] if args == &[TYPED_FLAG, "src"]));
 	}
 
 	/// A launch handed to the running Tern on Linux opens a window of its

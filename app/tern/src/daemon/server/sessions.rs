@@ -578,7 +578,7 @@ pub(super) struct GitAvatars {
 impl GitAvatars {
 	/// Starts client `client`'s fetcher, nudging the loop through `notes`.
 	pub(super) fn new(client: u64, notes: Arc<Notes>) -> Self {
-		let cache = stencil_sys::user::Env::current()
+		let cache = stencil_os::user::Env::current()
 			.cache_dir("Tern")
 			.map(|dir| dir.join("git"));
 		let wake = stencil_thread::Wake::new(move || {
@@ -977,7 +977,7 @@ impl Daemon {
 				let wake = stencil_thread::Wake::new(move || {
 					notes.send(Note::Git { client: from, id });
 				});
-				let cache = stencil_sys::user::Env::current()
+				let cache = stencil_os::user::Env::current()
 					.cache_dir("Tern")
 					.map(|dir| dir.join("git"));
 				let repo = Repo { root: PathBuf::from(root), config };

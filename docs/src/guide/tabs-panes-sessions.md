@@ -106,6 +106,9 @@ A session is a set of tabs with a name, like a tmux session.
 **Rename session…** and **Close session** do what they say. **Lock session**
 keeps a session from being closed.
 
+With **New tabs start in** set to **Current directory**, an empty session
+remembers its last directory for new tabs until you close the window.
+
 The palette (⌘K) finds panes in the current session. **Find pane in all
 sessions…** ⌃⌥⌘K (Ctrl+Alt+Shift+Space), or the palette's Panes tab, finds
 them in every session: each pane is listed under its session's name, and ⏎

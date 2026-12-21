@@ -235,7 +235,7 @@ fn what(names: &[String]) -> String {
 /// `dir` (absolute) on host `host`; a cancel tells `reply` so.
 pub fn pick_upload(app: &mut Tern, host: HostId, dir: String, reply: Option<Replier>) {
 	let to = upload::host_name(app, host);
-	let dialog = stencil_system::OpenDialog {
+	let dialog = stencil_window::system::OpenDialog {
 		title: Some(tr!("stage.transfer.upload_to", to = AsRef::<str>::as_ref(&to))),
 		message: Some(tr!(
 			"stage.transfer.pick_files_and_folders_to_upload_into",
@@ -243,13 +243,13 @@ pub fn pick_upload(app: &mut Tern, host: HostId, dir: String, reply: Option<Repl
 			to = AsRef::<str>::as_ref(&to),
 		)),
 		button: Some(tr!("stage.transfer.upload").into_owned()),
-		pick: stencil_system::Pick::Both,
+		pick: stencil_window::system::Pick::Both,
 		multiple: true,
-		..stencil_system::OpenDialog::default()
+		..stencil_window::system::OpenDialog::default()
 	};
 	app.system
 		.open_dialog_then(dialog, move |app: &mut Tern, result| match result {
-			stencil_system::DialogResult::Open { files, .. } if !files.is_empty() => {
+			stencil_window::system::DialogResult::Open { files, .. } if !files.is_empty() => {
 				upload(app, host, files, dir, reply);
 			},
 			_ => refuse(reply, &tr!("stage.transfer.no_files_were_picked")),
@@ -468,7 +468,7 @@ fn copy_path(app: &Tern, host: HostId, path: &str) -> Option<PathBuf> {
 		.session
 		.host(host)
 		.map_or_else(|| format!("host-{host}"), |h| h.address().to_owned());
-	let cache = stencil_sys::user::Env::current().cache_dir("Tern")?;
+	let cache = stencil_os::user::Env::current().cache_dir("Tern")?;
 	Some(mirror(&cache.join("remote"), &address, path))
 }
 

@@ -65,7 +65,7 @@ fn register(name: &str) -> Result<(), HostError> {
 /// new build's icon replaces an old one.
 fn icon_file() -> Option<PathBuf> {
 	let png = app_identity().icon?.png_for(256);
-	let dir = stencil_sys::user::Env::current().state_dir(app_id())?;
+	let dir = stencil_os::user::Env::current().state_dir(app_id())?;
 	let path = dir.join("icon.png");
 	fs::create_dir_all(&dir)
 		.inspect_err(|e| tracing::warn!(error = %e, "cannot create the toast icon folder"))

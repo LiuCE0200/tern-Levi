@@ -36,13 +36,15 @@ use stencil_db::sqlite::{
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
-use stencil_system::{DialogResult, MessageBox, OpenDialog, SaveDialog};
 use stencil_ui::{
 	Document, EventKind, NodeId, RetainedComponent, Tag,
 	top_layer::{InputTrap, LayerTier},
 	ui,
 };
-use stencil_window::grammar::{self, Arg, Grammar};
+use stencil_window::{
+	grammar::{self, Arg, Grammar},
+	system::{DialogResult, MessageBox, OpenDialog, SaveDialog},
+};
 use tern_icons::Icon;
 
 use super::SqliteView;
@@ -725,7 +727,7 @@ pub fn mount(ui: &mut Document, root: NodeId, id: u64) -> DialogsView {
 pub fn dropped(app: &mut Tern, id: u64, files: Vec<PathBuf>) {
 	let n = files.len();
 	let message = MessageBox {
-		kind:     stencil_system::MessageKind::Question,
+		kind:     stencil_window::system::MessageKind::Question,
 		title:    Some(tr!("sqlite.dialogs.dropped_files").into_owned()),
 		message:  if n == 1 {
 			tr!("sqlite.dialogs.what_should_happen_with_the_dropped_file").into_owned()

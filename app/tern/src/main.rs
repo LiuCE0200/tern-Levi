@@ -77,7 +77,7 @@
 //! were given (pipes, or the console `tern.com` hands down: the launcher in
 //! `app/tern-console` that a typed `tern` runs, which waits for them);
 //! run as `tern.exe` from a console without any, they borrow that console
-//! (`stencil_sys::console::attach_parent`). A window opened through
+//! (`stencil_os::console::attach_parent`). A window opened through
 //! `tern.com` in a console is handed to a fresh `tern.exe` (`hand_off`), so
 //! the console gets its prompt back and closing it leaves the window open;
 //! typed anywhere else, `tern.com` waits for nothing and the `tern.exe` it
@@ -173,7 +173,7 @@ fn main() -> ExitCode {
 	#[cfg(target_os = "linux")]
 	{
 		let window = !command.as_deref().is_some_and(is_command_line);
-		let headless = matches!(command.as_deref(), Some("shot" | "serve"));
+		let headless = matches!(command.as_deref(), Some("shot" | "film" | "serve"));
 		// SAFETY: no other thread runs yet.
 		unsafe { tern::gpu::prepare_environment(window, headless) };
 	}
@@ -181,7 +181,7 @@ fn main() -> ExitCode {
 	#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 	if command
 		.as_deref()
-		.is_some_and(|cmd| cmd != "shot" && (cmd == "ssh" || is_command_line(cmd)))
+		.is_some_and(|cmd| !matches!(cmd, "shot" | "film") && (cmd == "ssh" || is_command_line(cmd)))
 	{
 		tern::i18n::init_locale(&tern::settings::Settings::saved_language());
 	}
@@ -221,7 +221,7 @@ fn main() -> ExitCode {
 		// alone, not the daemon, windows and shells it starts.
 		unsafe { std::env::remove_var(LAUNCHER_ENV) };
 		if command.as_deref().is_some_and(is_command_line) {
-			stencil_sys::console::attach_parent();
+			stencil_os::console::attach_parent();
 		} else if let Some(launcher) = launcher {
 			if launcher != DETACHED && hand_off() {
 				return ExitCode::SUCCESS;
@@ -339,7 +339,7 @@ fn main() -> ExitCode {
 			#[cfg(target_os = "macos")]
 			if command
 				.as_deref()
-				.is_none_or(|cmd| !is_command_line(cmd) || matches!(cmd, "shot" | "serve"))
+				.is_none_or(|cmd| !is_command_line(cmd) || matches!(cmd, "shot" | "film" | "serve"))
 				&& let Some(face) = stencil_theme_geist::GEIST
 					.fonts
 					.iter()
@@ -510,9 +510,9 @@ fn detach() -> bool {
 
 /// Whether `tern COMMAND …` runs on the command line rather than opening a
 /// window: `--version`, [`tern::daemon`]'s commands and the runtime's
-/// own (`stencil_harness::cli::run`: `shot`, `serve`, `ctl`, `register`,
-/// `unregister`, `bundle`, `help`). On Windows these borrow the console;
-/// they never go to a running Tern.
+/// own (`stencil_harness::cli::run`: `shot`, `film`, `serve`, `ctl`,
+/// `register`, `unregister`, `bundle`, `help`). On Windows these borrow the
+/// console; they never go to a running Tern.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn is_command_line(command: &str) -> bool {
 	matches!(
@@ -535,6 +535,7 @@ fn is_command_line(command: &str) -> bool {
 			| "plain"
 			| "tray"
 			| "shot"
+			| "film"
 			| "serve"
 			| "audit"
 			| "ctl"
@@ -570,6 +571,7 @@ mod tests {
 			&["--version"],
 			&["help"],
 			&["shot"],
+			&["film"],
 			&["ssh", "host"],
 			&["-e", "htop"],
 			&["~/src", "-e", "ls"],

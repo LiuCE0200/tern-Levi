@@ -29,10 +29,10 @@ use stencil_db::sqlite::{
 };
 use stencil_i18n::tr;
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem, Side, ToastLevel};
-use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, Tag, ui};
 #[cfg(native)]
 use stencil_window::grammar::Grammar;
+use stencil_window::system::{DialogResult, MessageBox, MessageKind};
 use tern_icons::Icon;
 
 #[cfg(native)]

@@ -26,13 +26,19 @@ stencil-i18n.workspace = true
 stencil-image.workspace = true
 stencil-math = { workspace = true, features = ["serde"] }
 stencil-platform.workspace = true
-stencil-sys.workspace = true
+stencil-os.workspace = true
 stencil-thread.workspace = true
 stencil-time.workspace = true
 stencil-trace.workspace = true
 stencil-ui = { workspace = true, features = ["inspect"] }
 stencil-window.workspace = true
 tracing.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
+stencil-color.workspace = true
+stencil-film.workspace = true
+stencil-hash.workspace = true
+stencil-media.workspace = true
 
 [build-dependencies]
 stencil-cfg.workspace = true

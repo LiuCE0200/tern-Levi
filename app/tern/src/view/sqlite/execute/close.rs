@@ -11,7 +11,7 @@
 use std::{collections::VecDeque, path::Path};
 
 use stencil_i18n::tr;
-use stencil_system::{MessageBox, MessageKind};
+use stencil_window::system::{MessageBox, MessageKind};
 
 use super::{Asked, run, tabs};
 use crate::{

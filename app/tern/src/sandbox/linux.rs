@@ -200,7 +200,7 @@ fn systemctl(args: &[&str]) -> Result<String, Error> {
 /// Points `command` at the user's runtime directory (where the user
 /// manager's bus is), also when this process's environment names none.
 fn with_runtime_dir(command: &mut Command) {
-	command.env("XDG_RUNTIME_DIR", stencil_sys::user::runtime_dir());
+	command.env("XDG_RUNTIME_DIR", stencil_os::user::runtime_dir());
 }
 
 /// The cgroup v2 directory of `cgroup` (a path below the hierarchy's root).

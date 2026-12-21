@@ -106,6 +106,7 @@ Terminal features:
 | `live-audio` | Listed only when your `hello` listed it: Tern routes the `live-*` queries to a Tern on another machine that hosts the call's media, and tells you which can (`audio-endpoints`; [Live Audio](live-audio.md)). |
 | `hold` | An `editor` or `input` hears of a key it lists in `hold` being held, and of that hold ending, as `hold` events, and the key never auto-repeats in it ([Holding a key](input.md#holding-a-key)). Tern leaves it out while a Tern too old to report holds shows the pane. |
 | `jobs` | A `col` with `role:"omp.hud.jobs"` in the `dock`, right under the activity line, is the tree of a program's running background jobs: `omp.hud.job` rows (an empty `omp.hud.job.hook` Tern draws the branch in, an empty `omp.hud.job.dot` or `omp.hud.job.dot.queued` it draws the state in, then `omp.hud.job.name`, `omp.hud.job.tail` and an `elapsed` `omp.hud.job.time`) and an `omp.hud.job.more` count. Without the feature, send none: a Tern without it draws them as plain rows. Tern leaves it out while a Tern too old to draw them shows the pane. |
+| `links` | An `md` takes `links`, the link schemes you handle yourself: its Markdown links of those schemes stay links, and a click on one sends you `action` `link` with the target as `value` instead of opening it ([Markdown](../elements/text.md#md)). Without the feature, don't rely on such links: an older Tern draws them as their text. Tern leaves it out while a Tern too old to route them shows the pane, and a `features` event tells you when that changes. |
 
 ## Other queries
 

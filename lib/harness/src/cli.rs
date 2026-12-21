@@ -5,6 +5,8 @@
 //! ```text
 //! <app> [--control EP] [--out DIR] [ARGS]      the window (with a control endpoint)
 //! <app> shot [SCENARIO…] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light|dark|both] [--flat] [--css DIR] [ARGS]
+//! <app> film PROJECT.lua [--out FILE] [--draft] [--still BEAT | --sheet BEATS] [ARGS]
+//! <app> film --run SCRIPT.lua [ARGS]           trusted production script with host access
 //! <app> audit [SCENARIO…] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light|dark|both] [--prelude FILE] [--jobs N] [ARGS]
 //!                                               the touch audit of every shot (crate::touch)
 //! <app> serve [--control EP] [--out DIR] [--css DIR] [ARGS]
@@ -654,13 +656,16 @@ pub fn run<A: Harness>() -> ExitCode {
 	// command's own).
 	let asks_help = |arg: &String| arg == "-h" || arg == "--help";
 	let wants_help = match first.as_deref() {
-		Some("shot" | "audit" | "serve") => rest.iter().any(asks_help),
+		Some("film") if rest.first().is_some_and(|arg| arg == "--run") => false,
+		Some("shot" | "audit" | "serve" | "film") => rest.iter().any(asks_help),
 		Some("ctl") => rest.first().is_some_and(asks_help),
 		_ => false,
 	};
 	let role = match first.as_deref() {
 		_ if wants_help => None,
-		Some(command @ ("shot" | "serve" | "audit")) => Some(format!("{}-{command}", A::NAME)),
+		Some(command @ ("shot" | "serve" | "audit" | "film")) => {
+			Some(format!("{}-{command}", A::NAME))
+		},
 		Some("ctl" | "register" | "unregister" | "bundle" | "help" | "-h" | "--help") => None,
 		_ => Some(A::NAME.to_owned()),
 	};
@@ -668,13 +673,18 @@ pub fn run<A: Harness>() -> ExitCode {
 	// Where a usage error points: the developer tooling's own page for its
 	// commands.
 	let topic = match first.as_deref() {
-		Some("shot" | "serve" | "audit" | "ctl" | "bundle") => "help dev",
+		Some("shot" | "serve" | "audit" | "film" | "ctl" | "bundle") => "help dev",
 		_ => "help",
 	};
 	let live = Live::<A> { control: None, out: None, app: PhantomData };
 	let result = match first.as_deref() {
 		_ if wants_help => help::<A>(&["dev".to_owned()]),
 		Some("shot") => shot::<A>(rest),
+		#[cfg(desktop)]
+		Some("film") => match session::film::run::<A>(rest) {
+			Ok(()) => Ok(ExitCode::SUCCESS),
+			Err(error) => Ok(fail::<A>(error)),
+		},
 		Some("audit") => audit::<A>(rest),
 		Some("serve") => serve::<A>(rest),
 		Some("ctl") => ctl::<A>(rest),

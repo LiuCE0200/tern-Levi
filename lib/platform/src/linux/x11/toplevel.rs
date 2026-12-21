@@ -255,7 +255,7 @@ impl Toplevel {
 			AtomEnum::CARDINAL,
 			&[std::process::id()],
 		);
-		if let Some(host) = stencil_sys::user::host_name() {
+		if let Some(host) = stencil_os::user::host_name() {
 			let _ = xcb.change_property8(
 				PropMode::REPLACE,
 				window,

@@ -193,10 +193,10 @@ pub fn fail<A: App>(err: impl std::fmt::Display) -> ExitCode {
 
 /// [`fail`] for a window launch: Explorer or the Start menu start the app
 /// with no standard error to print to, so the message also shows in a
-/// message box then ([`stencil_sys::console::alert`]).
+/// message box then ([`stencil_os::console::alert`]).
 fn fail_window<A: App>(err: impl std::fmt::Display) -> ExitCode {
 	let message = err.to_string();
-	stencil_sys::console::alert(A::DISPLAY_NAME, &message);
+	stencil_os::console::alert(A::DISPLAY_NAME, &message);
 	fail::<A>(message)
 }
 
@@ -263,7 +263,7 @@ pub fn window<A: App>(args: Vec<String>, mut launcher: impl Launcher) -> Result<
 	};
 	let booting = tracing::debug_span!("app_boot").entered();
 	let app = booted::<A>(&app_args).map_err(|message| {
-		stencil_sys::console::alert(A::DISPLAY_NAME, &message);
+		stencil_os::console::alert(A::DISPLAY_NAME, &message);
 		Usage(message)
 	})?;
 	drop(booting);

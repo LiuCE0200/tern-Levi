@@ -195,7 +195,7 @@ fn reaped(pid: libc::pid_t) -> Option<i32> {
 		0 => None,
 		-1 => match io::Error::last_os_error().raw_os_error() {
 			Some(libc::EINTR) => None,
-			Some(libc::ECHILD) if stencil_sys::process::alive(pid as u32) => None,
+			Some(libc::ECHILD) if stencil_os::process::alive(pid as u32) => None,
 			_ => Some(-1),
 		},
 		_ if libc::WIFEXITED(status) => Some(libc::WEXITSTATUS(status)),

@@ -1733,15 +1733,15 @@ pub fn collapse_all(app: &mut Tern) {
 
 /// Picks a local folder and pins it (Open folder…).
 pub fn open_folder(app: &mut Tern) {
-	let dialog = stencil_system::OpenDialog {
+	let dialog = stencil_window::system::OpenDialog {
 		title: Some(stencil_i18n::tr!("files_carly.files_mod.open_folder_2").into_owned()),
 		button: Some(stencil_i18n::tr!("files_carly.files_mod.open").into_owned()),
-		pick: stencil_system::Pick::Directories,
-		..stencil_system::OpenDialog::default()
+		pick: stencil_window::system::Pick::Directories,
+		..stencil_window::system::OpenDialog::default()
 	};
 	app.system
 		.open_dialog_then(dialog, |app: &mut Tern, result| {
-			if let stencil_system::DialogResult::Open { files, .. } = result
+			if let stencil_window::system::DialogResult::Open { files, .. } = result
 				&& let Some(path) = files.into_iter().next()
 			{
 				open_dir(app, &FileRef { host: hosts::LOCAL, path });

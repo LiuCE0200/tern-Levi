@@ -166,7 +166,7 @@ use stencil_kit::{Button, ButtonHandle, IconButton, Tabs, decorative_icon, lazy_
 use stencil_markdown::{
 	Align, Block, CalloutKind, Cell, Definitions, DiffFile, DiffLine, DiffLineKind,
 	Document as MarkdownDocument, ImageSize, Inline, LengthUnit, ListItem, Math, Options, Pane,
-	RunKind, SourceMap, StepsPart, Tile, TreeNode,
+	RunKind, Schemes, SourceMap, StepsPart, Tile, TreeNode,
 	markup::{self, Element},
 	plain,
 };
@@ -1283,6 +1283,14 @@ impl MarkdownView {
 		self
 	}
 
+	/// The link schemes kept as links beyond the usual ones
+	/// ([`Options::schemes`]), for the host to act on.
+	#[must_use]
+	pub const fn schemes(mut self, schemes: Schemes) -> Self {
+		self.opts.schemes = schemes;
+		self
+	}
+
 	/// Sets the Copy callback (receives the code block's text).
 	#[must_use]
 	pub fn on_copy(mut self, f: impl Fn(&mut Document, &str) + 'static) -> Self {
@@ -1703,6 +1711,13 @@ impl MarkdownHandle {
 	pub fn set_math(&mut self, math: Math) {
 		self.dirty |= self.opts.math != math;
 		self.opts.math = math;
+	}
+
+	/// Sets the link schemes kept (see [`MarkdownView::schemes`]) for the
+	/// next [`Self::set_source`].
+	pub fn set_schemes(&mut self, schemes: Schemes) {
+		self.dirty |= self.opts.schemes != schemes;
+		self.opts.schemes = schemes;
 	}
 
 	/// Sets whether code blocks' Copy is an icon (see

@@ -4,7 +4,7 @@ use std::sync::Once;
 
 stencil_i18n::catalog! {
 	domain: "stencil-window",
-	files: ["locales/messages.toml"],
+	files: ["locales/messages.toml", "locales/system.toml"],
 }
 
 /// Initializes system locale preferences and number separators once per

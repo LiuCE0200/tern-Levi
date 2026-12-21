@@ -308,7 +308,7 @@ fn running_pid(label: &str) -> Option<u32> {
 /// session; `None` when launchd has no such job, or `launchctl` does not
 /// run.
 fn describe(label: &str) -> Option<String> {
-	let uid = stencil_sys::user::uid();
+	let uid = stencil_os::user::uid();
 	let output = Command::new("/bin/launchctl")
 		.arg("print")
 		.arg(format!("gui/{uid}/{label}"))
@@ -392,7 +392,7 @@ fn spawn(description: &str) -> Spawn<'_> {
 /// log says why: a launch constraint the program fails, a program it
 /// cannot find).
 fn kickstart(label: &str, within: Duration) -> Result<(), AgentError> {
-	let uid = stencil_sys::user::uid();
+	let uid = stencil_os::user::uid();
 	let mut child = Command::new("/bin/launchctl")
 		.arg("kickstart")
 		.arg(format!("gui/{uid}/{label}"))

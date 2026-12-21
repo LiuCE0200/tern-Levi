@@ -354,7 +354,7 @@ impl Daemon {
 					continue;
 				},
 			};
-			if !stencil_sys::user::is_elevated()
+			if !stencil_os::user::is_elevated()
 				&& let Some(token) = pane
 					.resume_token
 					.and_then(stencil_term::resume::Token::parse)

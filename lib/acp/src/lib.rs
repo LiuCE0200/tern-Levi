@@ -60,7 +60,7 @@ impl Dirs {
 	/// `state_dir("Tern")/agents` and `cache_dir("Tern")/acp`; `None` without
 	/// a home directory.
 	pub fn current() -> Option<Self> {
-		let env = stencil_sys::user::Env::current();
+		let env = stencil_os::user::Env::current();
 		Some(Self {
 			agents: env.state_dir("Tern")?.join("agents"),
 			cache:  env.cache_dir("Tern")?.join("acp"),

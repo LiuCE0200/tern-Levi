@@ -29,8 +29,8 @@ use stencil_kit::{
 	ToastLevel,
 	prefs::{actions, section as prefs_section},
 };
-use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_ui::{Document, NodeId, RetainedComponent, ui};
+use stencil_window::system::{DialogResult, MessageBox, MessageKind};
 use tern_icons::Icon;
 
 use super::{Tern, git::pathpick::tilde, services::Capability};
@@ -307,7 +307,7 @@ fn occupant_words(tool: &'static Tool, occupant: &Occupant, managed: bool) -> St
 
 /// `path` for display, the home folder as `~`.
 fn shown(path: &Path) -> String {
-	tilde(path, stencil_sys::user::home().as_deref())
+	tilde(path, stencil_os::user::home().as_deref())
 }
 
 /// How the other install reads: `~/.bun/bin/omp (npm/bun global)`, or for

@@ -27,7 +27,6 @@ use stencil_canvas::{
 use stencil_harness::{CommandError, Settle, scenario::World as WorldCommand};
 use stencil_kit::Theme;
 use stencil_math::{DVec2, Vec2};
-use stencil_system::{DialogResult, FileFilter, HasSystem, OpenDialog, SaveDialog, System};
 use stencil_ui::{
 	Document, InputEvent, Modifiers, Pencil, PencilAction, PencilGesture, Pointer, PointerButton,
 	PointerType, Preferences, ScrollPhase,
@@ -35,6 +34,7 @@ use stencil_ui::{
 use stencil_window::{
 	Chrome, Clipboard, ClipboardData, Doc, Host, Mode, Size, WindowOptions,
 	grammar::{Arg, Grammar},
+	system::{DialogResult, FileFilter, HasSystem, OpenDialog, SaveDialog, System},
 };
 
 /// The scenario pen's pointer id.
@@ -182,7 +182,8 @@ impl App {
 }
 
 impl Doc for App {
-	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
+	const SERVICES: &'static [stencil_window::Service] =
+		&[stencil_window::system::service::<Self>()];
 
 	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
@@ -386,7 +387,7 @@ fn options() -> WindowOptions {
 	extensions = [
 		stencil_kit::chrome::Chrome,
 		stencil_devtools::Devtools,
-		stencil_system::Integration,
+		stencil_window::system::Integration,
 		stencil_spelling::Spelling
 	],
 	plugins = [stencil_effects::Effects],

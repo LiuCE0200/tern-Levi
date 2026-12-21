@@ -1,6 +1,6 @@
 //! Desktop integration (Electron's `shell`): `NSWorkspace` opens URLs and
 //! files and reveals them in Finder, `NSBeep` plays the alert sound (the
-//! Trash is [`stencil_sys::trash`]).
+//! Trash is [`stencil_os::trash`]).
 
 use std::path::Path;
 

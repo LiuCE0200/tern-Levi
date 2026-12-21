@@ -229,7 +229,7 @@ fn load(source: &Source) -> Result<Vec<PremulBitmap>, String> {
 fn fetch(url: &str) -> Result<Vec<PremulBitmap>, String> {
 	use sha2::{Digest, Sha256};
 	use stencil_encoding::hex;
-	use stencil_sys::user::Env;
+	use stencil_os::user::Env;
 
 	let cached = Env::current()
 		.cache_dir("Tern")

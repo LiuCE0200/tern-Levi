@@ -119,7 +119,7 @@ mod tests {
 		let home = tempfile::tempdir().unwrap();
 		let name = home.path().file_name().unwrap().to_str().unwrap();
 		let label = format!("so.stencil.test.boot{name}");
-		let job = format!("user/{}/{label}", stencil_sys::user::uid());
+		let job = format!("user/{}/{label}", stencil_os::user::uid());
 		let agents = home.path().join("Library/LaunchAgents");
 		fs::create_dir_all(&agents).unwrap();
 		let marker = home.path().join("started");

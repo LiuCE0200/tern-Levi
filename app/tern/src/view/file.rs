@@ -46,9 +46,9 @@ use stencil_editor::{
 };
 use stencil_hash::HashMap;
 use stencil_kit::MenuItem;
-use stencil_system::{DialogResult, MessageBox, MessageKind, SaveDialog};
 use stencil_textbuf::{ChangeSet, Rope, Transaction};
 use stencil_ui::{Document as UiDocument, Modifiers, NodeId, Sheet, sheet};
+use stencil_window::system::{DialogResult, MessageBox, MessageKind, SaveDialog};
 
 use super::{
 	Tern, guard,

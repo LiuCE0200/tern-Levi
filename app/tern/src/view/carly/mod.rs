@@ -925,7 +925,7 @@ fn agent(app: &Tern) -> Option<tern_carly::Agent> {
 	let workspace = workspace()?;
 	let key = app.session.window_key();
 	let window = if key.is_empty() { "main" } else { key };
-	let state = stencil_sys::user::Env::current()
+	let state = stencil_os::user::Env::current()
 		.cache_dir("Tern")?
 		.join("carly")
 		.join(window);
@@ -1725,12 +1725,12 @@ fn notify_task(app: &mut Tern, text: &str) {
 
 /// The notification for a scheduled task's `text`; `None` when it said
 /// nothing.
-fn task_notification(text: &str) -> Option<stencil_system::Notification> {
-	(!text.trim().is_empty()).then(|| stencil_system::Notification {
+fn task_notification(text: &str) -> Option<stencil_window::system::Notification> {
+	(!text.trim().is_empty()).then(|| stencil_window::system::Notification {
 		id: String::from(NOTIFICATION),
 		title: stencil_i18n::tr!("files_carly.carly_mod.carly").into_owned(),
 		body: clip(text, 240),
-		..stencil_system::Notification::default()
+		..stencil_window::system::Notification::default()
 	})
 }
 

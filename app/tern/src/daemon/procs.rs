@@ -23,8 +23,8 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 use stencil_hash::HashMap;
+use stencil_os::process::Signal;
 use stencil_procs::{Snapshot, Vitals};
-use stencil_sys::process::Signal;
 
 /// What a window asks a process session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

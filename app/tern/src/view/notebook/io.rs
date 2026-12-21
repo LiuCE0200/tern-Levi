@@ -20,7 +20,7 @@ use stencil_kit::ToastLevel;
 #[cfg(desktop)]
 use stencil_notebook::store;
 use stencil_notebook::{Notebook, store::Export};
-use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind};
+use stencil_window::system::{DialogResult, FileFilter, MessageBox, MessageKind};
 
 use super::{Phase, kernel, model::Model};
 #[cfg(desktop)]

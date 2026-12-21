@@ -30,9 +30,11 @@ use stencil_kit::{
 	CheckAction, CheckState, Checkbox, NumberAction, NumberField, NumberRange, Select, SelectAction,
 	SelectOption,
 };
-use stencil_system::{MessageBox, MessageKind};
 use stencil_ui::{Document, NodeId, RetainedComponent, Tag, ui};
-use stencil_window::grammar::Grammar;
+use stencil_window::{
+	grammar::Grammar,
+	system::{MessageBox, MessageKind},
+};
 use tern_icons::Icon;
 
 use super::{Inbox, Reload, SqliteView, tools};

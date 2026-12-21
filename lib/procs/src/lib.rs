@@ -79,7 +79,7 @@ pub use synthetic::{force_synthetic, is_synthetic, own_pid, synthetic};
 pub use vitals::VitalsMonitor;
 pub use vitals::{MemoryParts, Pressure, Tasks, Vitals};
 
-/// Sends `signal` to process `pid` ([`stencil_sys::process::signal`]).
+/// Sends `signal` to process `pid` ([`stencil_os::process::signal`]).
 ///
 /// While [`synthetic`], a process the table shows ([`is_synthetic`]) is not
 /// this machine's, so nothing is sent to it; any other pid is one the caller
@@ -89,14 +89,14 @@ pub use vitals::{MemoryParts, Pressure, Tasks, Vitals};
 /// The system's refusal; [`std::io::ErrorKind::Unsupported`] for a process
 /// of the synthetic table.
 #[cfg(desktop)]
-pub fn signal(pid: u32, signal: stencil_sys::process::Signal) -> std::io::Result<()> {
+pub fn signal(pid: u32, signal: stencil_os::process::Signal) -> std::io::Result<()> {
 	if synthetic() && is_synthetic(pid) {
 		return Err(std::io::Error::new(
 			std::io::ErrorKind::Unsupported,
 			stencil_i18n::tr!("signal.synthetic").into_owned(),
 		));
 	}
-	stencil_sys::process::signal(pid, signal)
+	stencil_os::process::signal(pid, signal)
 }
 
 /// A process as an action names it: its id and its birth ([`Proc::born`];
@@ -106,7 +106,7 @@ pub fn signal(pid: u32, signal: stencil_sys::process::Signal) -> std::io::Result
 pub struct Identity {
 	/// Process id.
 	pub pid:  u32,
-	/// Its birth ([`stencil_sys::process::birth`]); 0: not known, and
+	/// Its birth ([`stencil_os::process::birth`]); 0: not known, and
 	/// [`signal_exact`] refuses it.
 	pub born: u64,
 }
@@ -119,7 +119,7 @@ impl Identity {
 }
 
 /// Sends `signal` to `who` only while its id still names the process born
-/// when `who` says ([`stencil_sys::process::signal_born`], whose docs say how
+/// when `who` says ([`stencil_os::process::signal_born`], whose docs say how
 /// firmly each platform holds to it): a process confirmed a moment ago whose
 /// id the system has since reused is left alone, as one that is gone. A
 /// process of the synthetic table is answered as [`signal`] answers it (no
@@ -133,7 +133,7 @@ impl Identity {
 ///   process.
 /// - Else as [`signal`].
 #[cfg(desktop)]
-pub fn signal_exact(who: Identity, signal: stencil_sys::process::Signal) -> std::io::Result<()> {
+pub fn signal_exact(who: Identity, signal: stencil_os::process::Signal) -> std::io::Result<()> {
 	if synthetic() && is_synthetic(who.pid) {
 		return self::signal(who.pid, signal);
 	}
@@ -143,7 +143,7 @@ pub fn signal_exact(who: Identity, signal: stencil_sys::process::Signal) -> std:
 			stencil_i18n::tr!("signal.unconfirmed").into_owned(),
 		));
 	}
-	stencil_sys::process::signal_born(who.pid, who.born, signal)
+	stencil_os::process::signal_born(who.pid, who.born, signal)
 }
 
 /// Whether this target can sample processes ([`Sampler`] and [`Monitor`]
@@ -229,7 +229,7 @@ pub struct Proc {
 	pub started:    u64,
 	/// Birth: the system's token of its creation, fine enough that no two
 	/// processes that held the same id share it
-	/// ([`stencil_sys::process::birth`]); 0 when not known (the synthetic
+	/// ([`stencil_os::process::birth`]); 0 when not known (the synthetic
 	/// table, a platform that keeps none, a read that fell in another second
 	/// than the table's start, a sample from an older daemon). An action
 	/// names its target by it, and refuses one without
@@ -279,7 +279,7 @@ pub struct Snapshot {
 mod identity_tests {
 	use std::process::Command;
 
-	use stencil_sys::process::{Signal, birth};
+	use stencil_os::process::{Signal, birth};
 
 	use super::{Identity, Sampler, signal_exact};
 

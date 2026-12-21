@@ -34,7 +34,7 @@ use stencil_kit::{
 	font::{families, quoted_families},
 };
 use stencil_math::Vec2;
-use stencil_sys::user::Env;
+use stencil_os::user::Env;
 use stencil_term::{Config, Lenses, TermProgram, Theme};
 use stencil_termview::{Keyboard, Options, Pointer, Scrollbar};
 use stencil_ui::text::{Family, FontSystem, LineHeight, TextStyle};

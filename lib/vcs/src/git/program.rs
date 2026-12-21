@@ -277,7 +277,7 @@ fn probe_within(path: &Path, timeout: Duration) -> Result<(), ProbeError> {
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
-	stencil_sys::console::windowless(&mut command);
+	stencil_os::console::windowless(&mut command);
 	let mut child = command
 		.spawn()
 		.map_err(|e| ProbeError::Reported(e.to_string()))?;

@@ -103,7 +103,7 @@ pub fn base_command(config: &GitConfig) -> Result<Command, GitError> {
 	for inherited in stencil_vcs::git::AMBIENT_OVERRIDES {
 		command.env_remove(inherited);
 	}
-	stencil_sys::console::windowless(&mut command)
+	stencil_os::console::windowless(&mut command)
 		.env("LC_ALL", "C")
 		.env("GIT_TERMINAL_PROMPT", "0")
 		.env("GIT_OPTIONAL_LOCKS", "0")

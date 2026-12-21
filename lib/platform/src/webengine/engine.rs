@@ -714,7 +714,7 @@ pub fn proxied_name(store: WebStore<'_>, proxy: WebProxy<'_>) -> Option<String> 
 /// ([`store_dir`]): `WebKit/<dir>` under the app's state and cache
 /// directories.
 pub fn store_dirs(dir: &str) -> (Option<PathBuf>, Option<PathBuf>) {
-	let env = stencil_sys::user::Env::current();
+	let env = stencil_os::user::Env::current();
 	let app = &crate::app_identity().id;
 	let at = |base: Option<PathBuf>| base.map(|base| base.join("WebKit").join(dir));
 	(at(env.state_dir(app)), at(env.cache_dir(app)))

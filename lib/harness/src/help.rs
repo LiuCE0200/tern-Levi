@@ -126,6 +126,14 @@ pub fn dev<A: Harness>(color: bool) -> String {
 			"{name} audit [SCENARIO...] [--out DIR] [--size WxH[@S]] [--scale S] [--theme \
 			 light|dark|both] [--prelude FILE] [--jobs N] [ARGS]"
 		),
+		#[cfg(desktop)]
+		format!(
+			"{name} film PROJECT.lua [--out FILE] [--draft] [--still BEAT | --sheet BEATS] [--from \
+			 BEAT] [--to BEAT] [--mute] [--plan FILE] [--cache DIR] [--fresh | --recut] [--data \
+			 FILE] [ARGS]"
+		),
+		#[cfg(desktop)]
+		format!("{name} film --run SCRIPT.lua [ARGS]"),
 		format!("{name} serve [--control EP] [--out DIR] [--css DIR] [ARGS]"),
 		format!("{name} ctl [--control EP] COMMAND..."),
 		format!("{name} ctl [--control EP] --file SCENARIO"),
@@ -138,6 +146,10 @@ pub fn dev<A: Harness>(color: bool) -> String {
 		stencil_i18n::tr!("help.first_frame"),
 		shot.into(),
 		stencil_i18n::tr!("help.audit"),
+		#[cfg(desktop)]
+		stencil_i18n::tr!("help.film"),
+		#[cfg(desktop)]
+		stencil_i18n::tr!("help.film_run"),
 		stencil_i18n::tr!("help.serve"),
 		stencil_i18n::tr!("help.ctl"),
 		stencil_i18n::tr!("help.ctl_file"),

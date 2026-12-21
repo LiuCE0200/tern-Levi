@@ -3,7 +3,7 @@
 
 use std::{any::TypeId, io::IsTerminal, path::PathBuf, sync::OnceLock};
 
-use stencil_sys::user::Env;
+use stencil_os::user::Env;
 use tracing::{
 	Event, Metadata, Subscriber,
 	level_filters::LevelFilter,

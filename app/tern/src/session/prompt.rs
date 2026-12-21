@@ -139,7 +139,7 @@ impl Prompts {
 				made.insert(std::env::temp_dir().join(name)).clone()
 			},
 		};
-		stencil_sys::fs::private_dirs()
+		stencil_os::fs::private_dirs()
 			.recursive(true)
 			.create(&dir)?;
 		Ok(match &self.dir {

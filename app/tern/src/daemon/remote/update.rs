@@ -37,7 +37,7 @@ use std::time::Duration;
 use std::{path::Path, process::ExitCode};
 
 #[cfg(unix)]
-use stencil_sys::user::Account;
+use stencil_os::user::Account;
 
 #[cfg(windows)]
 use super::install;
@@ -154,7 +154,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let (user, exe) = {
 		let user =
 			Account::current().is_some_and(|account| user_service_path(&account.home).exists());
-		if !user && !stencil_sys::user::is_root() {
+		if !user && !stencil_os::user::is_root() {
 			return fail(
 				"run it as root, as the service runs: sudo tern remote update (or install your own \
 				 with tern remote install --user)",
@@ -255,7 +255,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 #[cfg(unix)]
 fn running(user: bool) -> Result<bool, String> {
 	if cfg!(target_os = "macos") {
-		return launchd_service(user.then(stencil_sys::user::uid))
+		return launchd_service(user.then(stencil_os::user::uid))
 			.map(|(_, out)| out.status.success())
 			.map_err(|e| format!("launchctl print: {e}"));
 	}
@@ -298,7 +298,7 @@ pub(super) fn restart(user: bool) -> Result<(), String> {
 #[cfg(unix)]
 pub(super) fn restart(user: bool) -> Result<(), String> {
 	let mut command = if cfg!(target_os = "macos") {
-		let (job, _) = launchd_service(user.then(stencil_sys::user::uid))
+		let (job, _) = launchd_service(user.then(stencil_os::user::uid))
 			.map_err(|e| format!("launchctl print: {e}"))?;
 		let mut command = Command::new("/bin/launchctl");
 		command.args(["kickstart", "-k", &job]);

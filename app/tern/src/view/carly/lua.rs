@@ -259,7 +259,7 @@ fn create(app: &Tern) -> Result<State, String> {
 	let workspace = super::workspace().ok_or("Carly needs a configuration directory")?;
 	let snippets = workspace.join("snippets");
 	std::fs::create_dir_all(&snippets).map_err(|e| format!("cannot create Carly snippets: {e}"))?;
-	let cache = stencil_sys::user::Env::current()
+	let cache = stencil_os::user::Env::current()
 		.cache_dir("Tern")
 		.ok_or("Carly needs a cache directory")?;
 	let key = app.session.window_key();
@@ -357,7 +357,7 @@ fn install_see(lua: &Lua, seen: &Rc<RefCell<Seen>>) -> mlua::Result<()> {
 		lua.create_function(move |_, path: String| {
 			let fail = |why: &str| mlua::Error::runtime(format!("see: {path}: {why}"));
 			let full = if let Some(rest) = path.strip_prefix("~/") {
-				stencil_sys::user::home()
+				stencil_os::user::home()
 					.ok_or_else(|| fail("no home directory"))?
 					.join(rest)
 			} else if std::path::Path::new(&path).is_absolute() {

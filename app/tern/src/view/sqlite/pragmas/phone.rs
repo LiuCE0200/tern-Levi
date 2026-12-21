@@ -319,8 +319,8 @@ fn ask_reset(app: &mut Tern, id: u64) {
 		.registered::<crate::view::sqlite::SqliteView>(id)
 		.map_or(0, |v| v.pragmas.edits.len());
 	let what = tr!("sqlite.pragmas_phone.reset_n_pragmas", count = n);
-	let message = stencil_system::MessageBox {
-		kind:     stencil_system::MessageKind::Warning,
+	let message = stencil_window::system::MessageBox {
+		kind:     stencil_window::system::MessageKind::Warning,
 		title:    Some(format!("{what}?")),
 		message:  tr!("sqlite.pragmas_phone.the_values_go_back_to_what_the").into_owned(),
 		detail:   None,

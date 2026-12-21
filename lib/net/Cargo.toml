@@ -36,7 +36,6 @@ stencil-cache.workspace = true
 stencil-encoding.workspace = true
 stencil-i18n.workspace = true
 stencil-os.workspace = true
-stencil-sys.workspace = true
 stencil-sshkey.workspace = true
 stencil-thread.workspace = true
 strum.workspace = true

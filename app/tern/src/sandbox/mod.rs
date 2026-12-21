@@ -252,7 +252,7 @@ fn governor(mut words: impl Iterator<Item = OsString>) -> Option<String> {
 /// panes' notes and governor's lock) in: `<cache>/sandbox/<name>`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn state_dir(name: &str) -> Option<std::path::PathBuf> {
-	stencil_sys::user::Env::current()
+	stencil_os::user::Env::current()
 		.cache_dir("Tern")
 		.map(|cache| cache.join("sandbox").join(name))
 }

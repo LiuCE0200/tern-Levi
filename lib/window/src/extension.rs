@@ -22,7 +22,7 @@
 //! the driver's other calls meanwhile. Without such an extension, none of
 //! this costs anything.
 //!
-//! A service extension (`stencil-system`'s `Integration`) reaches the parts of
+//! A service extension (`system`'s `Integration`) reaches the parts of
 //! the document the app implements for it through the document's
 //! [`Doc::SERVICES`](crate::Doc::SERVICES): each driver lends it the
 //! document as a [`Lent`] with the host after every event, wake and frame
@@ -68,7 +68,7 @@ pub enum Route {
 ///
 /// It is listed in [`Doc::SERVICES`](crate::Doc::SERVICES): a value of the
 /// extension crate's own type (a caster to its `Has…` trait,
-/// `stencil_system::service`) that the extension finds by type
+/// `system::service`) that the extension finds by type
 /// ([`Lent::service`]).
 pub type Service = &'static (dyn Any + Sync);
 

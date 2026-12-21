@@ -32,10 +32,10 @@ use std::{
 
 use stencil_i18n::tr;
 use stencil_kit::{CheckAction, Checkbox, Dialog, DialogHandle, Side};
-use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_term::ClipboardTarget;
 use stencil_ui::{Document, NodeId, ui};
 use stencil_webview::{WebDocument as _, WebProfile};
+use stencil_window::system::{DialogResult, MessageBox, MessageKind};
 use tern_icons::Icon;
 
 use super::{
@@ -960,8 +960,8 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		},
 		Ask::Quit { host, targets, force } => {
 			let signal = match (force, button) {
-				(false, 0) => stencil_sys::process::Signal::Terminate,
-				(false, 1) | (true, 0) => stencil_sys::process::Signal::Kill,
+				(false, 0) => stencil_os::process::Signal::Terminate,
+				(false, 1) | (true, 0) => stencil_os::process::Signal::Kill,
 				_ => return,
 			};
 			super::procs::confirmed(app, host, targets, signal);
@@ -1108,7 +1108,7 @@ mod tests {
 			let [id] = app.system.dialogs().collect::<Vec<_>>()[..] else {
 				panic!("one link question is open");
 			};
-			stencil_system::answer_dialog(app, id, DialogResult::Unshown);
+			stencil_window::system::answer_dialog(app, id, DialogResult::Unshown);
 			app.render();
 		};
 		let drawn = |app: &Tern| {
@@ -1156,7 +1156,7 @@ mod tests {
 				panic!("one quit question is open");
 			};
 			let result = DialogResult::Message { button, checked: false };
-			stencil_system::answer_dialog(&mut app, id, result);
+			stencil_window::system::answer_dialog(&mut app, id, result);
 			assert_eq!(app.quit, quits, "button {button}");
 			assert_eq!(app.system.dialogs().count(), 0);
 		}

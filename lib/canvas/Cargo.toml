@@ -42,12 +42,11 @@ stencil-effects.workspace = true
 stencil-fonts-symbols.workspace = true
 stencil-harness.workspace = true
 stencil-spelling.workspace = true
-stencil-system.workspace = true
 stencil-theme-geist.workspace = true
 # Test threads (`testing::within`, `tests/robustness.rs`).
 stencil-thread.workspace = true
 stencil-time.workspace = true
-stencil-window.workspace = true
+stencil-window = { workspace = true, features = ["system"] }
 
 [lints]
 workspace = true

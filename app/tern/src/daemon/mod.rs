@@ -793,8 +793,8 @@ pub use state::omp_note;
 pub use state::{handoff_token, own_acp, read_state, state_dir, window_journals};
 #[cfg(native)]
 use state::{held_marker, is_held};
+use stencil_os::user::Env;
 use stencil_platform::Agent;
-use stencil_sys::user::Env;
 #[cfg(native)]
 pub use whoami::main as whoami;
 

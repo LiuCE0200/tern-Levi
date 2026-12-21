@@ -102,18 +102,18 @@ impl Home {
 		let id = std::process::id();
 		let random = RandomState::new().hash_one(id);
 		let dir = std::env::temp_dir().join(format!("stencil-home-{id}-{random:016x}"));
-		stencil_sys::fs::private_dirs().create(&dir)?;
+		stencil_os::fs::private_dirs().create(&dir)?;
 		// Removed again should a step below fail.
 		let mut home = Self { dir };
 		// The temporary directory is reached through a symlink on macOS
 		// (`/var`): what keys files by their resolved path (file blocks) must
 		// find them under the prefix `HOME` has, to show them as `~/…`.
 		home.dir = home.dir.canonicalize()?;
-		stencil_sys::fs::private_dirs().create(home.tmp())?;
+		stencil_os::fs::private_dirs().create(home.tmp())?;
 		for (relative, text) in FILES {
 			let path = home.dir.join(relative);
 			if let Some(parent) = path.parent() {
-				stencil_sys::fs::private_dirs()
+				stencil_os::fs::private_dirs()
 					.recursive(true)
 					.create(parent)?;
 			}

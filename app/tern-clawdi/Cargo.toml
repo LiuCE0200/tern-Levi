@@ -24,11 +24,10 @@ stencil-math.workspace = true
 stencil-path.workspace = true
 stencil-platform.workspace = true
 stencil-spelling.workspace = true
-stencil-system.workspace = true
 tern-icons.workspace = true
 stencil-theme-geist.workspace = true
 stencil-ui.workspace = true
-stencil-window.workspace = true
+stencil-window = { workspace = true, features = ["system"] }
 thiserror.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true

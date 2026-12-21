@@ -1,6 +1,6 @@
 //! Whether the daemon runs elevated, which decides its pipe's name, and at
 //! high integrity, which decides its pipe's integrity label. Whose a
-//! process or a file is: `stencil_sys::sid`.
+//! process or a file is: `stencil_os::sid`.
 
 use std::{
 	io,

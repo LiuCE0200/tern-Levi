@@ -25,7 +25,6 @@ stencil-filetype.workspace = true
 stencil-i18n.workspace = true
 stencil-image.workspace = true
 stencil-os.workspace = true
-stencil-sys.workspace = true
 tern-icons.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true

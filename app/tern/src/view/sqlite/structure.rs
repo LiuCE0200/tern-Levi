@@ -53,12 +53,14 @@ use stencil_kit::{
 	TreeNodes, TreeSelectMode,
 };
 use stencil_math::Vec2;
-use stencil_system::{MessageBox, MessageKind};
 use stencil_ui::{
 	Document, DragData, DragOps, DropOp, Event, Key, NodeId, PointerButton, RetainedComponent, Tag,
 	css::Length, ui,
 };
-use stencil_window::grammar::Grammar;
+use stencil_window::{
+	grammar::Grammar,
+	system::{MessageBox, MessageKind},
+};
 use tern_icons::Icon;
 
 use super::{Inbox, Reload, SqliteView, browse, dialogs, execute, tools};

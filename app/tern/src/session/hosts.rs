@@ -163,7 +163,7 @@ pub const fn runs_git_here(host: HostId) -> bool {
 /// compared case-insensitively, with either side's short name (before the
 /// first `.`) accepted too. A browser tab has no machine of its own.
 pub fn names_this_machine(host: &str) -> bool {
-	[stencil_sys::user::host_name(), stencil_sys::user::dns_host_name()]
+	[stencil_os::user::host_name(), stencil_os::user::dns_host_name()]
 		.into_iter()
 		.flatten()
 		.any(|me| same_host(host, &me))
@@ -436,6 +436,8 @@ pub struct HostPlugins {
 	/// what each shows now, as its daemon (or, for this machine without one,
 	/// the window's own host runtime) last told.
 	pub widgets:       Vec<HostWidget>,
+	/// Its plugins' own icons, drawable while it has them.
+	icons:             tern_surface::icons::PackageIcons,
 }
 
 impl HostLink {
@@ -621,6 +623,7 @@ impl HostPlugins {
 			catalog: Catalog::default(),
 			version: 0,
 			widgets: Vec::new(),
+			icons: tern_surface::icons::PackageIcons::default(),
 		}
 	}
 
@@ -631,6 +634,7 @@ impl HostPlugins {
 			return false;
 		}
 		self.rules.set(catalog.clone());
+		self.icons.set(catalog.icons());
 		self.catalog = catalog;
 		self.version += 1;
 		true

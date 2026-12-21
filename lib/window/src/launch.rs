@@ -2,7 +2,7 @@
 //! app handles ([`set_associations`], [`associations`]) and the URLs and
 //! files a launch, or a forwarded second launch, asks it to open, as the
 //! host events the app's extensions receive ([`opens`],
-//! [`second_instance`]; `stencil-system` hands them to the document).
+//! [`second_instance`]; `system` hands them to the document).
 
 use std::{
 	path::{Path, PathBuf},
@@ -17,7 +17,7 @@ static ASSOCIATIONS: OnceLock<Associations> = OnceLock::new();
 /// Sets the URL schemes and file types the app handles.
 ///
 /// They are what the `register` / `unregister` commands and
-/// `stencil-system`'s registration register; the command line sets
+/// `system`'s registration register; the command line sets
 /// `App::BUNDLE`'s before the app boots (a web build, which has no bundle,
 /// handles none). Later calls are ignored (returns `false`).
 pub fn set_associations(associations: Associations) -> bool {

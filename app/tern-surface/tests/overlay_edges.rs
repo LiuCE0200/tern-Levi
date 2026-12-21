@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 use stencil_math::Insets;
-use stencil_ui::{NodeId, gfx};
+use stencil_ui::{NodeId, Tag, gfx};
 
 use crate::support::Pane;
 
@@ -26,6 +26,48 @@ fn overlay(props: Value) -> Pane {
 fn settle(pane: &mut Pane) {
 	pane.now += 1000.0;
 	pane.app.ui.update(pane.now);
+}
+
+/// A Markdown table's pinned first column (sticky, `z-index: 1`) stacks
+/// within its table: a card in the layer over it stays on top of it.
+#[test]
+fn a_card_covers_the_pinned_column_of_a_markdown_table_under_it() {
+	let rows: Vec<String> = (1..=12).map(|i| format!("| Metric {i} | {i} |")).collect();
+	let md = format!("| Metric | Value |\n|---|---|\n{}\n", rows.join("\n"));
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "m", "k": "md", "p": {"text": md}})]);
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+	["add", "ov", "layer", null, {"id": "ov", "k": "overlay", "p": {"side": "left", "modal": false}, "c": [
+		{"id": "msg", "k": "text", "p": {"text": "Details"}},
+	]}]]));
+	pane.sync();
+	settle(&mut pane);
+	let card = pane.child(ov(&pane), "sf-ov-card");
+	let ui = &mut pane.app.ui;
+	let pinned: Vec<NodeId> = ui
+		.nodes
+		.iter()
+		.filter_map(|(td, node)| {
+			(ui.is_attached(td)
+				&& node.tag() == Some(Tag::Td)
+				&& ui.parent(td).is_some_and(|tr| {
+					!ui.has_class(tr, "md-det") && ui.children(tr).first() == Some(&td)
+				}))
+			.then_some(td)
+		})
+		.collect();
+	let c = ui.rect(card).raw();
+	let at = pinned
+		.into_iter()
+		.map(|td| ui.rect(td).raw())
+		.find(|r| r.w > 0.0 && c.contains(r.center()))
+		.expect("a pinned cell under the card")
+		.center();
+	let hit = ui.hit_test(at.x, at.y).expect("the point hits something");
+	assert!(
+		hit == card || ui.ancestors(hit).any(|a| a == card),
+		"the card is on top, not the table's first column"
+	);
 }
 
 /// The overlay's element.

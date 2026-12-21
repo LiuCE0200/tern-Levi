@@ -515,7 +515,7 @@ impl Host {
 	}
 
 	/// Moves `path` to the trash (the freedesktop.org trash specification,
-	/// the free [`trash`](stencil_sys::trash::trash)).
+	/// the free [`trash`](stencil_os::trash::trash)).
 	pub fn trash_path(&mut self, path: &Path) -> Result<(), HostError> {
 		crate::host_trash::trash_path(path)
 	}

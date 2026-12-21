@@ -509,7 +509,7 @@ pub fn quiet_dirs() -> Vec<PathBuf> {
 	let mut dirs: Vec<PathBuf> = [
 		stencil_trace::log_dir().map(Path::to_path_buf),
 		crate::daemon::state_dir(),
-		stencil_sys::user::Env::current().cache_dir("Tern"),
+		stencil_os::user::Env::current().cache_dir("Tern"),
 	]
 	.into_iter()
 	.flatten()

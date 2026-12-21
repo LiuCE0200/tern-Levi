@@ -874,7 +874,7 @@ impl Terminal {
 		// Never allow callers or inherited environments to supply the token;
 		// generate a fresh random one only when armed and non-elevated.
 		env.remove(&[crate::resume::TOKEN_ENV]);
-		let resume_token = (resume && !stencil_sys::user::is_elevated())
+		let resume_token = (resume && !stencil_os::user::is_elevated())
 			.then(crate::resume::Token::generate)
 			.flatten();
 		if let Some(token) = &resume_token {
@@ -892,6 +892,8 @@ impl Terminal {
 		let spawn = Spawn { program, args: &args, cwd, env: env.entries(), cols, rows };
 		let local = Local::spawn(&spawn, wake)?;
 		let mut screen = Screen::with_config(cols, rows, config);
+		#[cfg(windows)]
+		screen.set_behind_conpty();
 		if let Some(token) = resume_token {
 			screen.set_resume_token(token);
 		}
@@ -2151,7 +2153,7 @@ fn child_env(
 		// The password database's shell (else `/bin/sh`) when nothing names
 		// one.
 		if env.get("SHELL").is_none() {
-			let shell = stencil_sys::user::Account::current()
+			let shell = stencil_os::user::Account::current()
 				.and_then(|account| account.shell)
 				.unwrap_or_else(|| "/bin/sh".into());
 			env.set("SHELL", shell);
@@ -2187,10 +2189,10 @@ fn next_window_id() -> u64 {
 }
 
 /// The terminal core's per-user cache directory
-/// ([`Env::cache_dir`](stencil_sys::user::Env::cache_dir)).
+/// ([`Env::cache_dir`](stencil_os::user::Env::cache_dir)).
 #[cfg(native)]
 fn cache_dir() -> Option<PathBuf> {
-	stencil_sys::user::Env::current().cache_dir("stencil-term")
+	stencil_os::user::Env::current().cache_dir("stencil-term")
 }
 
 /// Files the terminal keeps in its cache directory for the programs it starts.

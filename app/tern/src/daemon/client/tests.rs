@@ -1765,12 +1765,12 @@ fn panes_sync_in_the_windows_order_two_at_a_time() {
 	assert!(!client.in_sync(3));
 	client.shared.apply(synced(3, 0, 0));
 	assert!(client.in_sync(3));
-	assert_eq!(drain(&sent), [sync(2, 7, None)], "the rest in the daemon's order");
-	// The user turns to pane 4: it is next, ahead of the daemon's order.
-	client.prioritize(&[4, 3, 1], 1);
-	assert_eq!(drain(&sent), [Request::Shown { panes: vec![4] }]);
+	assert_eq!(drain(&sent), none(), "unplaced panes have no consumer");
+	// The window adopts two more panes, with pane 4 on screen.
+	client.prioritize(&[4, 3, 1, 2], 1);
+	assert_eq!(drain(&sent), [Request::Shown { panes: vec![4] }, sync(4, 7, None)]);
 	client.shared.apply(synced(1, 0, 0));
-	assert_eq!(drain(&sent), [sync(4, 7, None)]);
+	assert_eq!(drain(&sent), [sync(2, 7, None)]);
 	client.shared.apply(Reply::Synced {
 		pane:       2,
 		seq:        0,

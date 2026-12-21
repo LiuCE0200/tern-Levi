@@ -22,11 +22,11 @@ use std::{
 use bytes::Bytes;
 use json_script::JsonScript;
 use serde_json::json;
+use stencil_os::process::{Signal, signal};
 use stencil_screen::{
 	Button, Buttons, FailureKind, Mods as ScreenMods,
 	proto::{Event as ScreenEvent, Open, Request as ScreenRequest},
 };
-use stencil_sys::process::{Signal, signal};
 use stencil_term::{CaptureFormat, Config, ProgressState, SurfaceEnv, Terminal};
 use tern::{
 	daemon::{
@@ -493,7 +493,7 @@ fn a_daemon_handing_itself_on_to_a_new_process_keeps_its_programs_running() {
 			descriptors_above_stdio(old).is_empty().then_some(())
 		});
 		assert!(d.child.try_wait().expect("the old daemon").is_none(), "it reaps");
-		let parent = stencil_sys::process::bsd_info(program).map(|info| info.pbi_ppid);
+		let parent = stencil_os::process::bsd_info(program).map(|info| info.pbi_ppid);
 		assert_eq!(parent, Some(old), "the program it started is still its child");
 	}
 
@@ -508,7 +508,7 @@ fn a_daemon_handing_itself_on_to_a_new_process_keeps_its_programs_running() {
 	assert!(text.contains(&format!("pid {program}\n")), "the same program's screen:\n{text}");
 	let now = last_tick(&text);
 	wait_for(&mut term, "the counter going on", |t| last_tick(t) > now + 10);
-	assert!(stencil_sys::process::alive(program), "the program was not restarted");
+	assert!(stencil_os::process::alive(program), "the program was not restarted");
 
 	#[cfg(target_os = "macos")]
 	{
@@ -524,7 +524,7 @@ fn a_daemon_handing_itself_on_to_a_new_process_keeps_its_programs_running() {
 		});
 		let old = eventually("the old daemon's end", || d.child.try_wait().expect("the old daemon"));
 		assert!(old.success(), "the old daemon exits once its program ended: {old:?}");
-		assert!(!stencil_sys::process::alive(program), "the old daemon reaped it: no zombie");
+		assert!(!stencil_os::process::alive(program), "the old daemon reaped it: no zombie");
 	}
 }
 
@@ -587,7 +587,7 @@ fn a_reaper_spawns_a_replacement_daemon_on_sigusr1() {
 
 	// Simulate the successor crashing while the old reaper is still reaping.
 	signal(successor, Signal::Kill).expect("kill successor");
-	eventually("successor gone", || (!stencil_sys::process::alive(successor)).then_some(()));
+	eventually("successor gone", || (!stencil_os::process::alive(successor)).then_some(()));
 	assert!(d.child.try_wait().expect("reaper").is_none(), "reaper stays alive");
 
 	// SAFETY: `old` is our live reaper process with a `SIGUSR1` handler.

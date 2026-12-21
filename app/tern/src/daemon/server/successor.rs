@@ -224,7 +224,7 @@ impl Reaper {
 			.iter()
 			.map(|pane| pane.pid)
 			.chain(handoff.children.iter().map(|child| child.pid))
-			.filter(|&pid| stencil_sys::process::bsd_info(pid).is_some_and(|info| info.pbi_ppid == me))
+			.filter(|&pid| stencil_os::process::bsd_info(pid).is_some_and(|info| info.pbi_ppid == me))
 			.filter_map(|pid| libc::pid_t::try_from(pid).ok())
 			.collect();
 		if programs.is_empty() {
@@ -588,7 +588,7 @@ pub(in crate::daemon) fn end_reapers(socket: &Path) {
 		if reaping(socket, pid) {
 			tracing::info!(pid, "ending the old daemon reaping its programs");
 			if let Err(error) =
-				stencil_sys::process::signal(pid, stencil_sys::process::Signal::Terminate)
+				stencil_os::process::signal(pid, stencil_os::process::Signal::Terminate)
 			{
 				tracing::warn!(pid, %error, "cannot end the old daemon reaping its programs");
 			}
@@ -707,7 +707,7 @@ fn arrive(waiting: &UnixListener, path: &Path, exe: &Path) -> Result<UnixStream,
 /// Whether `stream` comes from this user's process running `exe`: the only
 /// one the programs go to.
 fn admits(stream: &UnixStream, exe: &Path) -> bool {
-	if !stencil_sys::user::peer_uid(stream).is_ok_and(|peer| peer == stencil_sys::user::uid()) {
+	if !stencil_os::user::peer_uid(stream).is_ok_and(|peer| peer == stencil_os::user::uid()) {
 		return false;
 	}
 	#[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -794,7 +794,7 @@ pub(super) fn receive(socket: &Path) -> Option<Handoff> {
 /// naming a descriptor this process owns from then on. The descriptors
 /// close again when anything fails first.
 fn take(stream: &UnixStream) -> io::Result<Handoff> {
-	if !stencil_sys::user::peer_uid(stream).is_ok_and(|peer| peer == stencil_sys::user::uid()) {
+	if !stencil_os::user::peer_uid(stream).is_ok_and(|peer| peer == stencil_os::user::uid()) {
 		return Err(io::Error::new(
 			io::ErrorKind::PermissionDenied,
 			stencil_i18n::tr!("daemon.server_successor.another_user_s",).into_owned(),

@@ -21,7 +21,6 @@ prost.workspace = true
 # `Trashed` in undo records and `path`'s raw name bytes (plain data on every
 # target).
 stencil-os.workspace = true
-stencil-sys.workspace = true
 # Status summaries in events (plain data on every target; repositories on
 # native only).
 stencil-vcs.workspace = true

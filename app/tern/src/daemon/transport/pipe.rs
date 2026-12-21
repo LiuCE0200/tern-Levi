@@ -22,7 +22,7 @@ use std::{
 };
 
 use parking_lot::{Mutex, RwLock};
-use stencil_sys::sid::User;
+use stencil_os::sid::User;
 use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer, ServerOptions};
 use windows_sys::{
 	Win32::{

@@ -3,7 +3,7 @@
 //!
 //! macOS and Linux: a symlink made at a temporary name beside it, renamed
 //! over the old one, so a reader finds the old engine or the new one. On
-//! Windows a directory junction ([`stencil_sys::fs::junction`], which needs
+//! Windows a directory junction ([`stencil_os::fs::junction`], which needs
 //! no privilege): junctions can't be renamed over one another, so the old
 //! one is removed and the new one renamed in, and a reader may miss the path
 //! for that instant, never finding a partial engine.
@@ -210,7 +210,7 @@ pub(super) fn switch(
 #[cfg(unix)]
 fn place(link: &Path, target: &Path) -> io::Result<()> {
 	let staged = link.with_file_name(format!(".{}-{}-link", name(link), nonce()));
-	stencil_sys::fs::symlink(target, &staged, stencil_sys::fs::LinkTo::Dir)?;
+	stencil_os::fs::symlink(target, &staged, stencil_os::fs::LinkTo::Dir)?;
 	fs::rename(&staged, link).inspect_err(|_| {
 		let _ = fs::remove_file(&staged);
 	})
@@ -221,7 +221,7 @@ fn place(link: &Path, target: &Path) -> io::Result<()> {
 #[cfg(windows)]
 fn place(link: &Path, target: &Path) -> io::Result<()> {
 	let staged = link.with_file_name(format!(".{}-{}-link", name(link), nonce()));
-	stencil_sys::fs::junction(target, &staged)?;
+	stencil_os::fs::junction(target, &staged)?;
 	let old = self::target(link);
 	match fs::remove_dir(link) {
 		Err(error) if error.kind() != io::ErrorKind::NotFound => {
@@ -233,7 +233,7 @@ fn place(link: &Path, target: &Path) -> io::Result<()> {
 	fs::rename(&staged, link).inspect_err(|_| {
 		let _ = fs::remove_dir(&staged);
 		if let Some(old) = &old {
-			let _ = stencil_sys::fs::junction(old, link);
+			let _ = stencil_os::fs::junction(old, link);
 		}
 	})
 }

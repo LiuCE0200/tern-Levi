@@ -12,7 +12,7 @@ use std::{
 };
 
 #[cfg(native)]
-use stencil_sys::console::windowless;
+use stencil_os::console::windowless;
 use stencil_thread::{Builder, Qos};
 
 /// Bytes kept of each stream: a version or a status line is far shorter.
@@ -137,7 +137,7 @@ pub(crate) fn run(
 fn kill(child: &mut Child) {
 	// The child leads its group (`process_group(0)`).
 	#[cfg(unix)]
-	let _ = stencil_sys::process::signal_group(child.id(), stencil_sys::process::Signal::Kill);
+	let _ = stencil_os::process::signal_group(child.id(), stencil_os::process::Signal::Kill);
 	let _ = child.kill();
 	let _ = child.wait();
 }

@@ -375,7 +375,7 @@ fn warm(gpu: &Gpu) {
 /// launches find them compiled.
 #[cfg(target_os = "linux")]
 fn keep_shaders(app: &str) {
-	if let Some(dir) = stencil_sys::user::Env::current().cache_dir(app) {
+	if let Some(dir) = stencil_os::user::Env::current().cache_dir(app) {
 		stencil_ui::gfx::set_shader_cache(dir.join("shaders"));
 	}
 }
@@ -649,7 +649,7 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 		tracing::error!(app = self.name, error = %err, "no GPU");
 		let message = stencil_i18n::tr!("gpu.unavailable", error = err,);
 		if let Some(display) = self.display {
-			stencil_sys::console::alert(display, &message);
+			stencil_os::console::alert(display, &message);
 		} else {
 			stencil_trace::errln!("{}: {message}", self.name);
 		}

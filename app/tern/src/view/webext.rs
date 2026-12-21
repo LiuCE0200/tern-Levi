@@ -30,12 +30,12 @@ use stencil_kit::{
 };
 use stencil_os::watch::TreeWatch;
 use stencil_platform::webext::{self, Availability, WebExtension, WebExtensionPhase};
-use stencil_system::{DialogResult, MessageBox, MessageKind, OpenDialog, Pick};
 use stencil_ui::{
 	Document, EventKind, NodeId, Sheet, Tag,
 	css::{Image, Property, Value},
 	sheet, ui,
 };
+use stencil_window::system::{DialogResult, MessageBox, MessageKind, OpenDialog, Pick};
 use tern_icons::Icon;
 
 use super::{Tern, services::Capability};

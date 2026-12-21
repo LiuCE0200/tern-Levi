@@ -33,4 +33,23 @@ mod tests {
 		assert!(pseudo.starts_with('[') && !pseudo.contains("descriptors"), "{pseudo}");
 		assert!(pseudo.contains("MAX_FDS"), "{pseudo}");
 	}
+
+	#[cfg(unix)]
+	#[test]
+	fn signal_error_uses_active_locale() {
+		use std::io;
+
+		use stencil_i18n::{Locale, with_locale};
+
+		use crate::process::{Signal, signal};
+
+		let invalid = || {
+			let error = signal(0, Signal::Terminate).unwrap_err();
+			assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+			error.to_string()
+		};
+		assert_eq!(with_locale(Locale::EN, invalid), "pid out of range");
+		let pseudo = with_locale(Locale::EN_XA, invalid);
+		assert!(pseudo.starts_with('[') && !pseudo.contains("out of range"), "{pseudo}");
+	}
 }

@@ -341,6 +341,20 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		|s| s.link_target,
 		|s, v| s.link_target = v,
 	);
+	#[cfg(desktop)]
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.open_github_pages_in_tern"),
+		&stencil_i18n::tr!(
+			"prefs.pages.github_pages_hint",
+			modifier = stencil_i18n::Arg::display(&(modifier(|m| &mut m.alt)))
+		),
+		|s| s.github_links,
+		|s, v| s.github_links = v,
+	);
 	browser(doc, prefs, model);
 	#[cfg(target_os = "macos")]
 	crate::view::webext::section(doc, prefs);
@@ -1237,7 +1251,7 @@ fn omp_folder(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec
 	use crate::view::git::pathpick;
 
 	let value = model.settings.omp_dir.clone();
-	let home = stencil_sys::user::home();
+	let home = stencil_os::user::home();
 	let automatic = crate::themes::Source::automatic();
 	let placeholder = automatic
 		.as_ref()

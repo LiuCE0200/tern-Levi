@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 
 use stencil_i18n::tr;
-use stencil_system::{DialogResult, FileFilter, OpenDialog, SaveDialog};
+use stencil_window::system::{DialogResult, FileFilter, OpenDialog, SaveDialog};
 
 use super::Tern;
 use crate::session::{

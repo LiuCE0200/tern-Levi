@@ -76,7 +76,7 @@ fn run(tx: &flume::Sender<Turn>, stopped: &flume::Receiver<()>, wake: &Wake) {
 			return;
 		},
 	};
-	let home = stencil_sys::user::home();
+	let home = stencil_os::user::home();
 	let mut at = Instant::now();
 	let mut secs = None;
 	loop {

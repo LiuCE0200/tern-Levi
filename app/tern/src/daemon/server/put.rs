@@ -141,7 +141,7 @@ fn write(target: &Path, chunk: &Chunk) -> io::Result<()> {
 /// narrows them, as for any new file), else the user's alone.
 fn created(mode: Option<u32>) -> OpenOptions {
 	let Some(mode) = mode else {
-		return stencil_sys::fs::private_files();
+		return stencil_os::fs::private_files();
 	};
 	#[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
 	let mut options = OpenOptions::new();
@@ -160,7 +160,7 @@ fn attachments(target: &Path) {
 	if target.parent().and_then(Path::parent) != Some(dir.as_path()) {
 		return;
 	}
-	match stencil_sys::fs::private_dirs().recursive(true).create(&dir) {
+	match stencil_os::fs::private_dirs().recursive(true).create(&dir) {
 		Ok(()) => super::paste::prune(&dir),
 		Err(error) => tracing::warn!(%error, "cannot make the attachments folder"),
 	}

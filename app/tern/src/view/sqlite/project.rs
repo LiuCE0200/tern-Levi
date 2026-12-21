@@ -23,8 +23,8 @@ use stencil_db::sqlite::{
 use stencil_editor::Load;
 use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
-use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind};
 use stencil_ui::Document;
+use stencil_window::system::{DialogResult, FileFilter, MessageBox, MessageKind};
 use tern_icons::Icon;
 
 use super::{Reload, SqliteView, execute, structure, tools};

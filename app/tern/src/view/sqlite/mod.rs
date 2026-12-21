@@ -89,10 +89,10 @@ use stencil_kit::{
 	Chip, Kbds, MenuChild, MenuItem, Segmented, SegmentedAction, ToastLevel, Toolbar,
 };
 use stencil_math::Vec2;
-use stencil_system::{
+use stencil_ui::{Document, Key, NodeId, PointerButton, RetainedComponent, Tag, css::Length, ui};
+use stencil_window::system::{
 	Contents, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
 };
-use stencil_ui::{Document, Key, NodeId, PointerButton, RetainedComponent, Tag, css::Length, ui};
 use tern_icons::Icon;
 
 use super::{

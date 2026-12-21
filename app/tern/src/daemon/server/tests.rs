@@ -221,6 +221,81 @@ fn live_credit_travels_with_output_only_to_windows_that_parse_it() {
 	assert!(*credit > 0);
 }
 
+#[cfg(desktop)]
+#[test]
+fn unplaced_panes_do_not_stall_a_windows_chat_surface() {
+	let (_, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	for pane in 1..=4 {
+		fed_pane(&mut daemon, pane, "");
+	}
+	let rx = hello_at(&mut daemon, 1, wire::VERSION);
+	let (window, requests) = crate::daemon::client::recording(wire::VERSION, None);
+	let exchange = |daemon: &mut Daemon| {
+		loop {
+			for reply in received(&rx) {
+				window.hear(reply);
+			}
+			let batch = std::mem::take(&mut *requests.lock());
+			if batch.is_empty() {
+				break;
+			}
+			for request in batch {
+				daemon.request(1, request);
+			}
+		}
+	};
+	window.surfaces(stencil_term::SurfaceEnv { enabled: true, ..Default::default() });
+	window.prioritize(&[1], 1);
+	exchange(&mut daemon);
+	let mut chat = window.take_terminal(1, surface_config()).unwrap();
+	written(&mut daemon, 1, &chat_surface(1));
+	exchange(&mut daemon);
+	chat.pump();
+	exchange(&mut daemon);
+	assert!(
+		chat
+			.screen()
+			.surfaces()
+			.live()
+			.unwrap()
+			.doc()
+			.get("p0")
+			.is_some()
+	);
+
+	// The daemon also listed programs outside this window's layout. No
+	// terminal in the session can parse their output or repay its credit.
+	let mut burst = Vec::from(b"\x1b]6;".as_slice());
+	burst.resize(48 << 10, b'x');
+	burst.push(b'\x07');
+	for _ in 0..64 {
+		for pane in 2..=4 {
+			written(&mut daemon, pane, &burst);
+		}
+		exchange(&mut daemon);
+	}
+	let answer = "x".repeat(52 << 10);
+	let frame = serde_json::json!({"sf":"s1", "s":2,"ops":[
+		["add", "reply", "main", null, {"id":"reply", "k":"text", "p":{"text":answer}}]
+	]});
+	written(&mut daemon, 1, format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+	exchange(&mut daemon);
+	chat.pump();
+	let has_reply = |term: &Terminal| {
+		term
+			.screen()
+			.surfaces()
+			.live()
+			.unwrap()
+			.doc()
+			.get("reply")
+			.is_some()
+	};
+	assert!(has_reply(&daemon.panes[&1].term));
+	assert!(has_reply(&chat), "the same window should receive the new reply");
+}
+
 #[test]
 fn metered_mirror_recovers_on_the_same_connection_after_replay_and_eviction() {
 	let (_, notes) = channel().unwrap();
@@ -848,7 +923,7 @@ fn a_profile_session_records_on_the_daemons_machine_under_its_key() {
 	let Some((3, ProfileReply::Started { path })) = replies.first() else {
 		panic!("not started: {replies:?}");
 	};
-	let cache = stencil_sys::user::Env::current()
+	let cache = stencil_os::user::Env::current()
 		.cache_dir("Tern")
 		.expect("a cache folder");
 	assert!(Path::new(path).starts_with(cache.join("profiles")), "{path}");
@@ -5759,7 +5834,7 @@ mod hibernation {
 
 	#[test]
 	fn lazy_wake_verifies_the_selected_record_not_the_first_record() {
-		if stencil_sys::user::is_elevated() {
+		if stencil_os::user::is_elevated() {
 			return; // OSC resume is disabled for an elevated daemon.
 		}
 		let dir = tempfile::tempdir().unwrap();
@@ -5779,7 +5854,7 @@ mod hibernation {
 			process_cwd: None,
 			first_process: pid == 2,
 			ancestors: if pid == 2 { Vec::new() } else { vec![2] },
-			user: stencil_sys::user::current_id().unwrap(),
+			user: stencil_os::user::current_id().unwrap(),
 			started: Some(1),
 			exited_at_ms: None,
 		};
@@ -5796,6 +5871,43 @@ mod hibernation {
 				.as_deref(),
 			Some("cat")
 		);
+	}
+
+	#[test]
+	fn the_quick_terminal_never_sleeps_idle_asked_or_restored() {
+		if stencil_os::user::is_elevated() {
+			return; // OSC resume is disabled for an elevated daemon.
+		}
+		let dir = tempfile::tempdir().unwrap();
+		let (_wakeup, notes) = channel().unwrap();
+		let store = Store::new(Some(dir.path().join("daemon.state")));
+		let mut daemon = hibernating(&dir.path().join("daemon.sock"), store, notes);
+		fed_pane(&mut daemon, 7, QUICK_WINDOW);
+		for manual in [false, true] {
+			assert_eq!(
+				daemon.sleep_blocker(7, manual),
+				Some("it is in the quick terminal"),
+				"manual: {manual}"
+			);
+		}
+		let mut saved = Daemon::snapshot_pane(7, &daemon.panes[&7], 0);
+		daemon.drop_pane(7);
+		saved.program = "/bin/sh".into();
+		saved.args = vec!["-c".into(), "cat".into()];
+		saved.cwd = dir.path().to_string_lossy().into_owned();
+		saved.resume = vec![ResumeRecord {
+			pid:           2,
+			argv:          vec!["/bin/cat".into()],
+			cwd:           None,
+			process_cwd:   None,
+			first_process: true,
+			ancestors:     Vec::new(),
+			user:          stencil_os::user::current_id().unwrap(),
+			started:       Some(1),
+			exited_at_ms:  None,
+		}];
+		assert!(!daemon.restore_lazily(&saved, QUICK_WINDOW), "its hidden tabs start awake");
+		assert!(daemon.restore_lazily(&saved, ""), "another window's hidden tab restores asleep");
 	}
 
 	#[test]
@@ -5944,7 +6056,7 @@ mod hibernation {
 			process_cwd: owner.cwd,
 			first_process: owner.first_process,
 			ancestors: owner.ancestors,
-			user: stencil_sys::user::current_id().unwrap(),
+			user: stencil_os::user::current_id().unwrap(),
 			started: owner.started,
 			exited_at_ms: None,
 		});

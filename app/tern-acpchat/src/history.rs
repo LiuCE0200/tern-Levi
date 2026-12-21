@@ -20,7 +20,7 @@ pub struct History {
 impl History {
 	/// `state_dir("Tern")/acp/history`; `None` without a home directory.
 	pub fn path() -> Option<PathBuf> {
-		let state = stencil_sys::user::Env::current().state_dir("Tern")?;
+		let state = stencil_os::user::Env::current().state_dir("Tern")?;
 		Some(state.join("acp").join("history"))
 	}
 

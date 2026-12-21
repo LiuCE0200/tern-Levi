@@ -150,6 +150,9 @@
 	--tk-tag: var(--omp-syntaxKeyword, var(--accent-ink));
 	--tk-heading: var(--omp-mdHeading, var(--accent-ink));
 	--tk-link: var(--omp-mdLink, var(--accent-ink));
+	/* a link a program claims acts in place: the theme's mdExtensionLink, else 45% of the link ink in
+	   the text's, as omp derives it */
+	--tk-link-claimed: var(--omp-mdExtensionLink, color-mix(in srgb, var(--tk-link) 45%, var(--t1)));
 	--tk-operator: var(--omp-syntaxOperator, var(--t2));
 	--tk-punct: var(--omp-syntaxPunctuation, var(--t2));
 	--tk-inserted: var(--omp-toolDiffAdded, var(--ok-ink));

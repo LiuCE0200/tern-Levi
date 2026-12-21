@@ -1600,12 +1600,14 @@
 		animation-delay: -60s !important;
 	}
 	/* under a sheet (view.rs): every animation holds its frame until the sheet goes, so nothing
-	   under the dim and blur asks for frames; a block arriving meanwhile mounts `.sf-back`
-	   (blocks.rs), its arrival over instead of held at its invisible first frame */
+	   under the dim and blur asks for frames. Starting over, the held frame is the end, not the
+	   invisible first one: whatever arrives or joins a work run meanwhile (a streaming reply)
+	   shows as arrived */
 	.sf-covered *,
 	.sf-covered ::before,
 	.sf-covered ::after {
 		animation-play-state: paused !important;
+		animation-delay: -60s !important;
 	}
 	.sf-covered .sf-spindle {
 		--sf-spindle: still;
@@ -1683,6 +1685,10 @@
 	}
 	.sf-region .md a:hover {
 		text-decoration-color: var(--sf-link);
+	}
+	/* a link the program claims acts in place rather than leaving */
+	.sf-region .md a[data-claimed] {
+		--sf-link: var(--tk-link-claimed, var(--omp-mdLink, var(--accent-ink)));
 	}
 	.sf-region .md :not(pre) > code {
 		color: var(--omp-mdCode, var(--t1));

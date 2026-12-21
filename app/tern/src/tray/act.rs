@@ -466,7 +466,7 @@ fn bundle(exe: &std::path::Path) -> Option<std::path::PathBuf> {
 			std::env::var_os(key)
 		}
 	};
-	let default = socket_path_in(stencil_sys::user::Env::new(&unset));
+	let default = socket_path_in(stencil_os::user::Env::new(&unset));
 	crate::firstrun::bundle_of(exe).filter(|_| default.is_some() && default == socket_path())
 }
 

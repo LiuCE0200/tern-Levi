@@ -260,7 +260,7 @@ Book: [`docs/src/concepts/`](docs/src/concepts/architecture.md), [`docs/src/guid
 | --- | --- | --- |
 | Rust | crate `tern-sdk` | [`sdk/rust`](sdk/rust) |
 | Python | `tern-sdk` on PyPI | [`sdk/python`](sdk/python) |
-| Go | `github.com/stencil-hq/tern-sdk/go/tern` | [`sdk/go/tern`](sdk/go/tern) |
+| Go | `github.com/stencil-hq/tern/sdk/go/tern` | [`sdk/go/tern`](sdk/go/tern) |
 | TypeScript | `@stencil-hq/tern`, with TSX | [`sdk/typescript`](sdk/typescript) |
 
 ### The `tern` command line
@@ -384,7 +384,7 @@ Values print back to CSS that parses to an equal value. Not implemented: `@suppo
 | Platform | Font access and rasterization |
 | --- | --- |
 | macOS | CoreText, with Skia's `SkScalerContext_Mac` setup per `-webkit-font-smoothing` |
-| Windows | DirectWrite, with Skia's `SkScalerContext_DW` setup and Chrome's mask gamma (the ClearType Text Tuner's when set) |
+| Windows | DirectWrite, with light vertical hinting for small TrueType text that lacks hints, and Chrome's mask gamma (the ClearType Text Tuner's when set) |
 | Linux, Android, web | Pure Rust: fontconfig and XDG font directories, skrifa outlines filled by tiny-skia |
 
 ### GPU renderer
@@ -436,7 +436,7 @@ The accessibility tree is built the way a browser maps HTML and WAI-ARIA, update
 
 ### The app runtime and system integration
 
-[`lib/window`](lib/window/src/lib.rs), [`lib/platform`](lib/platform/src/lib.rs), [`lib/system`](lib/system/src/lib.rs)
+[`lib/window`](lib/window/src/lib.rs) (system integration: [`system`](lib/window/src/system.rs)), [`lib/platform`](lib/platform/src/lib.rs)
 
 - An app is a document plus an `App` impl; `#[app]` on its boot function emits `main`, and on wasm32 an exported `mount` for a `<canvas>`.
 - Native menus (menu bar, context, Dock, tray), dialogs, notifications, clipboard flavors, Dock and taskbar badges and progress, recent documents, global shortcuts, power assertions, accent color, share sheets, URL-scheme and file-type registration, privacy permissions and sounds, through one API modeled on Electron's `dialog`, `shell`, `Notification`, `globalShortcut` and `powerSaveBlocker`.

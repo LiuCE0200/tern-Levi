@@ -27,8 +27,8 @@ use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 #[cfg(native)]
 use stencil_kit::{Menu, MenuItem};
-use stencil_system::{DialogResult, FileFilter, OpenDialog, PickSource};
 use stencil_ui::{Blob, NodeId};
+use stencil_window::system::{DialogResult, FileFilter, OpenDialog, PickSource};
 #[cfg(native)]
 use tern_icons::Icon;
 

@@ -36,7 +36,7 @@ use stencil_kit::{
 use stencil_math::Vec2;
 use stencil_os::user::Env;
 use stencil_term::{Config, Lenses, TermProgram, Theme};
-use stencil_termview::{Keyboard, Options, Pointer, Scrollbar};
+use stencil_termview::{Keyboard, Options, Pointer, RightClick, Scrollbar};
 use stencil_ui::text::{Family, FontSystem, LineHeight, TextStyle};
 use stencil_window::grammar::Grammar;
 
@@ -360,6 +360,8 @@ pub const GRID: Options = Options {
 	autocorrect:    true,
 	pointer:        Pointer::Text,
 	scrollbar:      Scrollbar::Auto,
+	right_click:    RightClick::Paste,
+	command_blocks: false,
 };
 
 /// Scrollback kept per pane by default, the `scrollback_lines` setting's

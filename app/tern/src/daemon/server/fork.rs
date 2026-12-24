@@ -204,10 +204,12 @@ impl Daemon {
 /// The login shell a fork of a block running `program` is typed into: that
 /// shell, or this host's (empty) when `program` is no shell but the chat
 /// itself, as a restore runs the command the chat reported
-/// (`omp --restore FILE`), so there is no shell of its own to reuse.
+/// (`omp --restore FILE`), so there is no shell of its own to reuse, or is
+/// cmd.exe, which can't be handed a session.
 fn typed_into(program: &str) -> &str {
+	let name = profile::shell_name(program);
 	if state::Flavor::of(program).is_none()
-		&& Program::named(&profile::shell_name(program)) != Program::Shell
+		&& (name == "cmd" || Program::named(&name) != Program::Shell)
 	{
 		""
 	} else {
@@ -223,6 +225,7 @@ mod tests {
 	fn a_chat_restored_without_its_shell_forks_into_the_hosts() {
 		assert_eq!(typed_into(r"C:\Users\me\.bun\bin\omp.exe"), "");
 		assert_eq!(typed_into("/usr/local/bin/omp"), "");
+		assert_eq!(typed_into(r"C:\Windows\System32\cmd.exe"), "");
 		// A shell, known or not, stays: one Tern can't type into refuses.
 		let pwsh = r"C:\Program Files\PowerShell\7\pwsh.exe";
 		assert_eq!(typed_into(pwsh), pwsh);

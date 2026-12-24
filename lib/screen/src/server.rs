@@ -196,6 +196,12 @@ impl Shared {
 		}
 	}
 
+	/// Shares no session looks at, for tests of a backend alone.
+	#[cfg(test)]
+	pub fn detached() -> Self {
+		Self::new(flume::unbounded().0)
+	}
+
 	/// Copies what changed in `frame` ([`Sink::frame`]).
 	pub fn frame(&self, frame: &Frame<'_>) {
 		let (w, h) = (frame.width, frame.height);

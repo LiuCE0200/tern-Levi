@@ -2139,6 +2139,7 @@ mod tests {
 			hibernated: false,
 			keep_awake: false,
 			can_sleep: false,
+			settled: false,
 		}
 	}
 

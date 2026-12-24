@@ -828,6 +828,76 @@ struct Chain {
 /// `font-weight` animation resolves one per weight it passes).
 const MAX_CHAINS: usize = 1024;
 
+/// A `font-size` animation visits many distinct fractional sizes. Limit
+/// derived metrics and backend advances, not the ids retained glyphs use.
+pub const MAX_SIZES: usize = 1024;
+
+/// Derived data keyed by (font instance, size bits). The current generation
+/// rotates at half the budget; hits in the previous generation move forward.
+pub struct SizeCache<T> {
+	generations: [HashMap<(u32, u32), T>; 2],
+	current:     usize,
+}
+
+impl<T> Default for SizeCache<T> {
+	fn default() -> Self {
+		Self { generations: Default::default(), current: 0 }
+	}
+}
+
+impl<T> SizeCache<T> {
+	/// Find or promote a value, creating it only on a miss. An unavailable
+	/// value is not admitted and does not rotate the generations.
+	pub(super) fn get_or_insert_with(
+		&mut self,
+		key: (u32, u32),
+		create: impl FnOnce() -> Option<T>,
+	) -> Option<&mut T> {
+		let [first, second] = &mut self.generations;
+		let (current, previous) = if self.current == 0 {
+			(first, second)
+		} else {
+			(second, first)
+		};
+		let full = current.len() >= MAX_SIZES / 2;
+		match current.entry(key) {
+			Entry::Occupied(entry) => Some(entry.into_mut()),
+			Entry::Vacant(entry) => {
+				let value = previous.remove(&key).or_else(create)?;
+				if full {
+					// Switch maps instead of moving them, so a current hit
+					// needs only one lookup even at the rotation boundary.
+					previous.clear();
+					self.current ^= 1;
+					Some(previous.entry(key).or_insert(value))
+				} else {
+					Some(entry.insert(value))
+				}
+			},
+		}
+	}
+
+	fn clear(&mut self) {
+		for generation in &mut self.generations {
+			generation.clear();
+		}
+		self.current = 0;
+	}
+
+	#[cfg(test)]
+	pub(super) fn len(&self) -> usize {
+		self.generations.iter().map(HashMap::len).sum()
+	}
+
+	#[cfg(test)]
+	pub(super) fn contains_key(&self, key: (u32, u32)) -> bool {
+		self
+			.generations
+			.iter()
+			.any(|generation| generation.contains_key(&key))
+	}
+}
+
 /// What a face name (`JetBrains Mono Light Italic`) reads as: the family its
 /// leading words name and the weight and slant its trailing style words
 /// name.
@@ -863,15 +933,117 @@ pub fn family_key(name: &str) -> String {
 pub struct FamilyInfo {
 	/// The family's name as the platform lists it (or as it was registered):
 	/// what a family list names it by.
-	pub name:       String,
+	pub name:         String,
+	/// Localized display name for the active locale when it differs from
+	/// [`Self::name`].
+	pub display_name: Option<String>,
 	/// Whether its faces are fixed-pitch, fit for a terminal grid and code.
-	pub mono:       bool,
+	pub mono:         bool,
 	/// Whether it draws pictures, not letters (Webdings, Zapf Dingbats,
 	/// emoji): its name drawn in it reads as nothing.
-	pub symbol:     bool,
+	pub symbol:       bool,
 	/// Whether the app registered it ([`FontSystem::add_face_data`]) rather
 	/// than the system having it installed.
-	pub registered: bool,
+	pub registered:   bool,
+}
+
+impl FamilyInfo {
+	/// The name shown to users: the localized display name when present, else
+	/// the canonical [`Self::name`].
+	pub fn display_name(&self) -> &str {
+		self.display_name.as_deref().unwrap_or(&self.name)
+	}
+}
+
+/// Normalizes a BCP 47 / POSIX locale tag for ASCII case-insensitive matching.
+#[cfg(any(not(coretext), test))]
+fn normalize_locale_tag(tag: &str) -> String {
+	tag.trim().replace('_', "-").to_ascii_lowercase()
+}
+
+/// Chooses the best localized family name from `(locale_tag, name)` entries for
+/// `locale`, returning `None` for English, when no suitable translation exists,
+/// or when it matches `canonical` after [`family_key`] normalization.
+///
+/// Simplified and Traditional Chinese candidates are kept strictly disjoint so
+/// a `zh-Hans` UI never picks a `zh-TW` font name and vice versa. Serbian,
+/// Cyrillic unless its tag says Latin, takes a name in the other script last.
+#[cfg(any(not(coretext), test))]
+pub fn pick_localized_name<'a>(
+	entries: impl IntoIterator<Item = (&'a str, &'a str)>,
+	canonical: &str,
+	locale: &stencil_i18n::Locale,
+) -> Option<String> {
+	if locale.language() == "en" {
+		return None;
+	}
+	let exact = normalize_locale_tag(locale.tag());
+	let canonical_key = family_key(canonical);
+	let mut best: Option<(usize, &str)> = None;
+
+	if locale.language() == "zh" {
+		let is_hant = matches!(locale.script(), Some("Hant"))
+			|| (locale.script().is_none() && matches!(locale.region(), Some("TW" | "HK" | "MO")));
+		let defaults: &[&str] = if is_hant && matches!(locale.region(), Some("HK" | "MO")) {
+			&["zh-hk", "zh-mo", "zh-hant-hk", "zh-hant-mo", "zh-hant", "zh-tw", "zh-hant-tw"]
+		} else if is_hant {
+			&["zh-tw", "zh-hant-tw", "zh-hant", "zh-hk", "zh-hant-hk", "zh-mo", "zh-hant-mo"]
+		} else if locale.region() == Some("SG") {
+			&["zh-sg", "zh-hans-sg", "zh-hans", "zh-cn", "zh-hans-cn"]
+		} else {
+			&["zh-cn", "zh-hans-cn", "zh-hans", "zh-sg", "zh-hans-sg"]
+		};
+		let mut candidates = Vec::with_capacity(defaults.len() + 1);
+		candidates.push(exact.as_str());
+		for &tag in defaults {
+			if !candidates.contains(&tag) {
+				candidates.push(tag);
+			}
+		}
+		for (tag, name) in entries {
+			if name.trim().is_empty() {
+				continue;
+			}
+			let norm = normalize_locale_tag(tag);
+			let Some(rank) = candidates.iter().position(|&c| c == norm) else {
+				continue;
+			};
+			if best.is_none_or(|(prev, _)| rank < prev) {
+				best = Some((rank, name));
+			}
+		}
+	} else {
+		let primary = locale.language().to_ascii_lowercase();
+		let mut parents = Vec::with_capacity(2);
+		if let (Some(script), Some(_)) = (locale.script(), locale.region()) {
+			parents.push(normalize_locale_tag(&format!("{primary}-{script}")));
+		}
+		if primary != exact {
+			parents.push(primary.clone());
+		}
+		let latin = locale.script() == Some("Latn");
+		for (tag, name) in entries {
+			if name.trim().is_empty() {
+				continue;
+			}
+			let norm = normalize_locale_tag(tag);
+			let rank = if norm == exact {
+				0
+			} else if let Some(pos) = parents.iter().position(|p| p == &norm) {
+				1 + pos
+			} else if norm.split('-').next() == Some(primary.as_str()) {
+				100 + usize::from(norm.split('-').any(|part| part == "latn") != latin)
+			} else {
+				continue;
+			};
+			if best.is_none_or(|(prev, _)| rank < prev) {
+				best = Some((rank, name));
+			}
+		}
+	}
+
+	let (_, matched) = best?;
+	(family_key(matched) != canonical_key).then(|| matched.to_owned())
 }
 
 /// Whether `font` is fixed-pitch: its `post` table says so, or `i`, `M` and
@@ -958,6 +1130,8 @@ pub struct FontSystem {
 	registered_fallbacks:     HashMap<(char, FaceId, Presentation), Option<FaceId>>,
 	/// Cascade fallback: (codepoint, primary face, presentation) → face.
 	fallbacks:                HashMap<(u32, FaceId, Presentation), Option<FaceId>>,
+	/// Active locale revision when `fallbacks` was last populated.
+	fallback_locale_rev:      u64,
 	/// Registrations that changed what the cascade answers, and device
 	/// scale changes ([`FontSystem::cascade_generation`]).
 	cascade:                  u64,
@@ -988,7 +1162,7 @@ pub struct FontSystem {
 	/// (instance, px bits) → sized id.
 	sized_ids:                HashMap<(u32, u32), u32>,
 	/// (instance, size bits) → metrics.
-	metrics:                  HashMap<(u32, u32), FontMetrics>,
+	metrics:                  SizeCache<FontMetrics>,
 	/// Unrounded metrics in ems, keyed by instance.
 	raw_metrics:              HashMap<u32, FontMetrics>,
 	/// Font-relative ratios, keyed by instance.
@@ -1001,6 +1175,8 @@ pub struct FontSystem {
 	pub(crate) ink_rows:      HashMap<(u32, u16), crate::raster::InkRows>,
 	/// Shaping results and reusable buffers.
 	pub(crate) shaping:       ShapeCache,
+	/// Buffer a paragraph's glyphs are placed in before it takes its copy.
+	pub(crate) placed:        Vec<crate::layout::PlacedGlyph>,
 	/// The registration calls that succeeded, in order
 	/// ([`FontSystem::registrations`]).
 	pub(crate) registrations: Vec<Registration>,
@@ -1034,6 +1210,7 @@ impl FontSystem {
 			registered_faces: Vec::new(),
 			registered_fallbacks: HashMap::default(),
 			fallbacks: HashMap::default(),
+			fallback_locale_rev: stencil_i18n::revision(),
 			cascade: 0,
 			device_scale: 1.0,
 			symbols: Symbols::Unregistered,
@@ -1048,13 +1225,14 @@ impl FontSystem {
 			font_ids: HashMap::default(),
 			sized: Vec::new(),
 			sized_ids: HashMap::default(),
-			metrics: HashMap::default(),
+			metrics: SizeCache::default(),
 			raw_metrics: HashMap::default(),
 			length_metrics: HashMap::default(),
 			upright_zero: HashMap::default(),
 			inks: HashMap::default(),
 			ink_rows: HashMap::default(),
 			shaping: ShapeCache::default(),
+			placed: Vec::new(),
 			registrations: Vec::new(),
 			derived: HashMap::default(),
 			#[cfg(coretext)]
@@ -1287,9 +1465,11 @@ impl FontSystem {
 	/// named face or alias can change the primary font even without a
 	/// missing glyph, so both shaping and CSS font lengths depend on this.
 	/// A new [`Self::set_device_scale`] counts too: the metrics and line
-	/// struts of text laid out before differ.
-	pub const fn cascade_generation(&self) -> u64 {
-		self.cascade
+	/// struts of text laid out before differ. So does a new language, which
+	/// Han fallback may follow. Both counters only grow, so their sum moves
+	/// whenever either does.
+	pub fn cascade_generation(&self) -> u64 {
+		self.cascade + stencil_i18n::revision()
 	}
 
 	/// Lays text out for a display of `scale` device px per CSS px (1 by
@@ -1387,6 +1567,7 @@ impl FontSystem {
 			at.insert(key, families.len());
 			families.push(FamilyInfo {
 				name: family.clone(),
+				display_name: None,
 				mono,
 				symbol: font.as_ref().is_some_and(symbolic),
 				registered: true,
@@ -1398,7 +1579,7 @@ impl FontSystem {
 				families.push(family.clone());
 			}
 		}
-		families.sort_by_cached_key(|family| family.name.to_lowercase());
+		families.sort_by_cached_key(|family| family.display_name().to_lowercase());
 		families
 	}
 
@@ -1550,7 +1731,7 @@ impl FontSystem {
 	/// line metrics to device pixels while keeping the raw extent.
 	pub(crate) fn font_metrics(&mut self, font: u32, size: f32) -> FontMetrics {
 		let key = (font, size.to_bits());
-		if let Some(metrics) = self.metrics.get(&key) {
+		if let Some(metrics) = self.metrics.get_or_insert_with(key, || None) {
 			return *metrics;
 		}
 		let mut metrics = self.unrounded_metrics(font, size);
@@ -1559,8 +1740,10 @@ impl FontSystem {
 		metrics.ascent = device_px(metrics.ascent);
 		metrics.descent = device_px(metrics.descent);
 		metrics.line_gap = device_px(metrics.line_gap);
-		self.metrics.insert(key, metrics);
-		metrics
+		*self
+			.metrics
+			.get_or_insert_with(key, || Some(metrics))
+			.unwrap()
 	}
 
 	/// Unrounded metrics of the style's primary font.
@@ -2039,6 +2222,11 @@ impl FontSystem {
 	/// private-use fallback for a private-use character it maps, else the
 	/// backend's cascade.
 	fn fallback(&mut self, primary: FaceId, ch: char, presentation: Presentation) -> Option<FaceId> {
+		let rev = stencil_i18n::revision();
+		if self.fallback_locale_rev != rev {
+			self.fallbacks.clear();
+			self.fallback_locale_rev = rev;
+		}
 		let key = (ch as u32, primary, presentation);
 		if let Some(found) = self.fallbacks.get(&key) {
 			return *found;
@@ -2702,12 +2890,87 @@ mod tests {
 	use harfrust::Tag;
 	use skrifa::{FontRef, MetadataProvider, instance::Size, raw::TableProvider};
 
-	use super::{Family, FontSystem, OPSZ, SLNT, TextStyle, WGHT, face_name_readings, family_key};
+	use super::{
+		Family, FontSystem, MAX_SIZES, OPSZ, SLNT, SizeCache, TextStyle, WGHT, face_name_readings,
+		family_key,
+	};
 	use crate::{InlineItem, ParagraphStyle};
 
 	/// The repository's test fonts.
 	fn font_dir() -> &'static std::path::Path {
 		std::path::Path::new("tests/fixtures")
+	}
+
+	#[test]
+	fn size_cache_promotes_mutable_values_and_keeps_them_on_failed_insertion() {
+		let mut cache = SizeCache::default();
+		for i in 0..MAX_SIZES {
+			*cache.get_or_insert_with((0, i as u32), || Some(0)).unwrap() = i + 1;
+		}
+		let before = cache.len();
+		assert!(cache.get_or_insert_with((1, 0), || None).is_none());
+		assert_eq!(cache.len(), before);
+		// Promotion from the previous generation while the current one is
+		// full must preserve the mutated value through the rotation.
+		let hot = cache
+			.get_or_insert_with((0, 0), || panic!("lost cached size"))
+			.unwrap();
+		assert_eq!(*hot, 1);
+		*hot = 42;
+		assert_eq!(
+			cache
+				.get_or_insert_with((0, 0), || panic!("lost promoted size"))
+				.copied(),
+			Some(42)
+		);
+		assert!(cache.len() <= MAX_SIZES);
+	}
+
+	fn metrics_font() -> (FontSystem, u32) {
+		let mut fonts = FontSystem::new();
+		fonts
+			.add_face("Metrics test", &font_dir().join("GeistVariable.ttf"), (100.0, 900.0), false)
+			.unwrap();
+		let style = TextStyle {
+			families: vec![Family::Named("Metrics test".to_owned())],
+			..TextStyle::default()
+		};
+		let font = fonts.primary_font(&style);
+		(fonts, font)
+	}
+
+	#[test]
+	fn hot_metrics_survive_font_size_animation() {
+		let (mut fonts, font) = metrics_font();
+		let hot = 15.125_f32;
+		let cold = 17.5_f32;
+		let expected = fonts.font_metrics(font, hot);
+		fonts.font_metrics(font, cold);
+		for i in 0..MAX_SIZES * 3 {
+			fonts.font_metrics(font, 20.0 + i as f32 / 32.0);
+			assert!(fonts.metrics.len() <= MAX_SIZES);
+			if i % 32 == 0 {
+				assert!(fonts.metrics.contains_key((font, hot.to_bits())));
+				assert_eq!(fonts.font_metrics(font, hot), expected);
+			}
+		}
+		assert!(!fonts.metrics.contains_key((font, cold.to_bits())));
+	}
+
+	#[test]
+	fn device_scale_invalidates_both_metric_generations() {
+		let (mut fonts, font) = metrics_font();
+		let ascent = fonts.unrounded_metrics(font, 1.0).ascent;
+		let old_size = 10.375 / ascent;
+		let new_size = 11.375 / ascent;
+		assert_eq!(fonts.font_metrics(font, old_size).ascent, 10.0);
+		for i in 0..MAX_SIZES / 2 {
+			fonts.font_metrics(font, 40.0 + i as f32 / 32.0);
+		}
+		assert_eq!(fonts.font_metrics(font, new_size).ascent, 11.0);
+		fonts.set_device_scale(2.0);
+		assert_eq!(fonts.font_metrics(font, old_size).ascent, 10.5);
+		assert_eq!(fonts.font_metrics(font, new_size).ascent, 11.5);
 	}
 
 	#[test]
@@ -3179,5 +3442,91 @@ mod tests {
 		let para = crate::layout(&mut fonts, &[item], None, &ParagraphStyle::default());
 		assert_eq!(para.lines.len(), 1);
 		assert!(para.height >= 20.0 - 1e-3, "{}", para.height);
+	}
+
+	#[test]
+	fn a_language_switch_shapes_laid_out_text_again() {
+		let fonts = super::FontSystem::new();
+		let before = fonts.cascade_generation();
+		stencil_i18n::set_locale(stencil_i18n::Locale::parse("ja").unwrap());
+		let after = fonts.cascade_generation();
+		stencil_i18n::set_locale(stencil_i18n::Locale::EN);
+		assert_ne!(after, before);
+	}
+
+	#[test]
+	fn pick_localized_name_respects_locale_and_keeps_zh_scripts_separate() {
+		use stencil_i18n::Locale;
+
+		let yahei = [("zh-CN", "微软雅黑"), ("zh-TW", "微軟雅黑"), ("en-US", "Microsoft YaHei")];
+		assert_eq!(
+			super::pick_localized_name(yahei, "Microsoft YaHei", &Locale::EN),
+			None,
+			"English keeps canonical name"
+		);
+		assert_eq!(
+			super::pick_localized_name(yahei, "Microsoft YaHei", &Locale::parse("zh-Hans").unwrap())
+				.as_deref(),
+			Some("微软雅黑")
+		);
+		assert_eq!(
+			super::pick_localized_name(yahei, "Microsoft YaHei", &Locale::parse("zh-Hant").unwrap())
+				.as_deref(),
+			Some("微軟雅黑")
+		);
+		let hk = [("zh-TW", "繁中TW"), ("zh-HK", "繁中HK"), ("zh-CN", "简中CN")];
+		assert_eq!(
+			super::pick_localized_name(hk, "Test", &Locale::parse("zh-HK").unwrap()).as_deref(),
+			Some("繁中HK")
+		);
+		// Simplified and Traditional must never cross-match.
+		assert_eq!(
+			super::pick_localized_name(
+				[("zh-TW", "微軟雅黑")],
+				"Microsoft YaHei",
+				&Locale::parse("zh-Hans").unwrap()
+			),
+			None
+		);
+		assert_eq!(
+			super::pick_localized_name(
+				[("zh-CN", "微软雅黑")],
+				"Microsoft YaHei",
+				&Locale::parse("zh-Hant").unwrap()
+			),
+			None
+		);
+		assert_eq!(
+			super::pick_localized_name(
+				[("ja-JP", "メイリオ")],
+				"Meiryo",
+				&Locale::parse("ja").unwrap()
+			)
+			.as_deref(),
+			Some("メイリオ")
+		);
+		assert_eq!(
+			super::pick_localized_name(
+				[("ko-KR", "맑은 고딕")],
+				"Malgun Gothic",
+				&Locale::parse("ko").unwrap()
+			)
+			.as_deref(),
+			Some("맑은 고딕")
+		);
+		let serbian = [("sr-Latn-CS", "Slova"), ("sr-Cyrl-CS", "Слова")];
+		assert_eq!(
+			super::pick_localized_name(serbian, "Letters", &Locale::parse("sr").unwrap()).as_deref(),
+			Some("Слова")
+		);
+		// Deduplicate when localized name equals canonical name.
+		assert_eq!(
+			super::pick_localized_name(
+				[("zh-CN", "Geist")],
+				"Geist",
+				&Locale::parse("zh-Hans").unwrap()
+			),
+			None
+		);
 	}
 }

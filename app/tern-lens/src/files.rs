@@ -101,6 +101,48 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 	}
 }
 
+/// eza's arguments with each short option that takes a value written long
+/// (`-ls=age` → `-l --sort=age`), so the value's letters are not read as flags.
+fn spell_out_eza(args: &[String]) -> Vec<String> {
+	let mut out = Vec::with_capacity(args.len());
+	let mut words = args.iter();
+	while let Some(word) = words.next() {
+		if word == "--" {
+			out.push(word.clone());
+			out.extend(words.by_ref().cloned());
+			break;
+		}
+		let Some(short) = word.strip_prefix('-').filter(|s| !s.starts_with('-')) else {
+			out.push(word.clone());
+			continue;
+		};
+		// `=` starts the value of an option that may take one (`-F=never`).
+		let Some((at, c)) = short.char_indices().find(|(_, c)| "LwIst=".contains(*c)) else {
+			out.push(word.clone());
+			continue;
+		};
+		if at > 0 {
+			out.push(format!("-{}", &short[..at]));
+		}
+		let long = match c {
+			'L' => "level",
+			'w' => "width",
+			'I' => "ignore-glob",
+			's' => "sort",
+			't' => "time",
+			_ => continue,
+		};
+		let rest = &short[at + 1..];
+		let value = if rest.is_empty() {
+			words.next().map_or("", String::as_str)
+		} else {
+			rest.strip_prefix('=').unwrap_or(rest)
+		};
+		out.push(format!("--{long}={value}"));
+	}
+	out
+}
+
 /// Opens a `files.tree` lens: incremental for standard trees, collected for
 /// long-column trees (`eza -lT`, `lsd -l --tree`).
 fn tree_lens(ctx: Ctx) -> Box<dyn Lens> {
@@ -121,8 +163,11 @@ const FIND_ACTIONS: &[&str] = &[
 /// --tree`, else a listing. `None` when the output isn't a listing (eza
 /// `--code`'s summary, `ls --zero`'s NULs) or lsd's blocks don't end with the
 /// name.
-fn ls_open(cmd: &Command<'_>, ctx: Ctx) -> Option<Box<dyn Lens>> {
-	let a = cmd.args.as_slice();
+fn ls_open(cmd: &Command<'_>, mut ctx: Ctx) -> Option<Box<dyn Lens>> {
+	if matches!(cmd.program.as_str(), "eza" | "exa") {
+		ctx.args = spell_out_eza(&ctx.args);
+	}
+	let a = ctx.args.as_slice();
 	let (tree, listing) = match cmd.program.as_str() {
 		"eza" | "exa" => (has(a, "T", &["tree"]), !has(a, "", &["code"])),
 		"lsd" => (has(a, "", &["tree"]), !has(a, "l", &["long"]) || long::Layout::of(&ctx).is_some()),
@@ -3077,6 +3122,26 @@ mod tests {
 		assert!(names[0].ends_with("docs") && names[1].ends_with("src"));
 		assert!(names.iter().any(|n| n.ends_with("my notes.txt")));
 		assert!(column(&node, "owner")[0].starts_with("can"));
+	}
+
+	#[test]
+	fn eza_short_option_values_are_not_read_as_flags() {
+		let output =
+			".rw-r--r--  940 sam 22 Dec 19:41 notes.md\ndrwxr-xr-x    - sam 19 Dec 15:33 docs\n";
+		for line in [
+			"eza -l -s=age",
+			"eza -l -s=size",
+			"eza -l -ssize",
+			"eza -ls size",
+			"eza -l -s age",
+			"eza -l -I=skip",
+		] {
+			let node = run(line, output).unwrap_or_else(|| panic!("{line}: printed raw"));
+			assert_eq!(column(&node, "owner"), ["sam", "sam"], "{line}");
+			let names = column(&node, "name");
+			let sorted = !line.contains("-I");
+			assert_eq!(names[0].ends_with("notes.md"), sorted, "{line}: {names:?}");
+		}
 	}
 
 	#[test]

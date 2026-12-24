@@ -34,6 +34,7 @@ use stencil_ui::{
 	anim::Fill,
 	css::{Keyword, Length, Property, TimingFunction, Transform},
 	gfx::Rect,
+	top_layer::{InputTrap, KeyScope, LayerTier},
 	ui,
 };
 use tern_icons::Icon;
@@ -160,6 +161,10 @@ pub fn edit(app: &mut Tern) {
 		doc.attach_component_sheets(root, "tn-widgets", &[super::WIDGETS]);
 	}
 	attach(doc, gallery);
+	doc.show_top_layer(gallery, LayerTier::Popover, InputTrap::None);
+	doc.set_layer_key_scope(gallery, KeyScope::Local);
+	doc.set_layer_accessory(gallery, Some(app.widgets.bar));
+	doc.on_layer_dismiss(gallery, dismiss);
 	let looks_props = Segmented::<()>::default()
 		.options(
 			Look::ALL
@@ -221,6 +226,7 @@ pub fn done(app: &mut Tern) {
 	};
 	let offset = if super::at_top(app) { -10.0 } else { 10.0 };
 	let ui = &mut app.ui;
+	ui.retire_top_layer(ed.gallery);
 	ui.remove_class(app.widgets.bar, "editing");
 	for i in 0..ui.children(app.widgets.row).len() {
 		let root = ui.children(app.widgets.row)[i];
@@ -280,11 +286,15 @@ pub fn attach(doc: &mut Document, host: NodeId) {
 		{
 			ev.prevent();
 			ev.stop();
-			crate::view::defer(doc, |app| {
-				if editing(app) && !cancel(app) {
-					done(app);
-				}
-			});
+			dismiss(doc);
+		}
+	});
+}
+
+fn dismiss(doc: &mut Document) {
+	crate::view::defer(doc, |app| {
+		if editing(app) && !cancel(app) {
+			done(app);
 		}
 	});
 }
@@ -303,24 +313,28 @@ fn catalog(app: &Tern, decls: &[crate::plugins::WidgetDecl]) -> Vec<Entry> {
 			about:  builtin_about(b).into_owned(),
 		})
 		.collect();
-	if let Some(report) = &app.widgets.feeds.usage {
-		out.extend(report.providers.iter().map(|p| {
-			let windows: Vec<String> = p
-				.headline()
-				.iter()
-				.map(|w| p.window_name(w, false))
-				.collect();
-			Entry {
-				group:  Group::Usage,
-				placed: Placed::new(usage_id(&p.id)),
-				name:   p.name.clone(),
-				about:  tr!(
-					"widgets.edit.limits",
-					value = stencil_i18n::Arg::display(&(windows.join(" and "))),
+	out.extend(app.widgets.feeds.providers().map(|p| {
+		let windows: Vec<String> = p
+			.headline()
+			.iter()
+			.map(|w| p.window_name(w, false))
+			.collect();
+		Entry {
+			group:  Group::Usage,
+			placed: Placed::new(usage_id(&p.id)),
+			name:   p.name.clone(),
+			about:  tr!(
+				"widgets.edit.limits",
+				value = stencil_i18n::Arg::display(
+					&(stencil_i18n::format_list(
+						&stencil_i18n::active_locale(),
+						&windows,
+						stencil_i18n::ListStyle::And
+					))
 				),
-			}
-		}));
-	}
+			),
+		}
+	}));
 	out.extend(decls.iter().map(|d| Entry {
 		group:  Group::Plugins,
 		placed: Placed::new(plugin_id(&d.plugin, &d.id)),
@@ -406,18 +420,17 @@ pub(super) fn sync(app: &mut Tern, seen: &Seen<'_>) {
 /// it gave nothing.
 fn note(app: &Tern) -> Option<String> {
 	let feeds = &app.widgets.feeds;
-	let empty = feeds.usage.as_ref().is_none_or(|r| r.providers.is_empty());
-	if !empty {
+	if feeds.providers().next().is_some() {
 		return None;
 	}
-	Some(match (&feeds.failed, &feeds.usage) {
+	Some(match (feeds.failure(None), feeds.reported()) {
 		(Some(why), _) => {
 			tr!("widgets.edit.no_usage_from_omp", why = stencil_i18n::Arg::display(&why))
 		},
-		(None, Some(_)) => {
+		(None, true) => {
 			tr!("widgets.edit.omp_reports_no_usage_limits_for_your_accounts").into_owned()
 		},
-		(None, None) => tr!("widgets.edit.reading_usage_from_omp").into_owned(),
+		(None, false) => tr!("widgets.edit.reading_usage_from_omp").into_owned(),
 	})
 }
 
@@ -724,6 +737,8 @@ fn lift(app: &mut Tern) {
 		<div class="wg-ghost" aria-hidden="true"><Face ref={&mut view} props={(&placed, face)}/></div>
 	);
 	doc.attach_component_sheets(ghost, "tn-widgets", &[super::WIDGETS]);
+	// Float above the gallery without taking Escape from it.
+	doc.show_top_layer(ghost, LayerTier::Tooltip, InputTrap::None);
 	doc.add_class(bar, "dragging");
 	let gap = match held {
 		Held::Slot(_) => {
@@ -1049,6 +1064,80 @@ mod tests {
 		app.render();
 		app.ui.update(1000.0);
 		app
+	}
+
+	fn with_terminal(test: impl FnOnce(&mut Tern, NodeId)) {
+		let mut session = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		let pane = session.focus_id().unwrap();
+		let (_inbox, written) = crate::session::tests::heard_pane(&mut session, pane);
+		let mut app = Tern::new(session);
+		app.ui.set_viewport(1100.0, 640.0, 1.0);
+		crate::view::keys::apply(&mut app);
+		app.render();
+		app.ui.update(1000.0);
+		let input = app.stage.grid(&app.ui, pane).unwrap().input();
+		app.ui.focus(input);
+		assert_eq!(app.ui.focused(), Some(input));
+		written.lock().clear();
+		test(&mut app, input);
+		assert_eq!(app.ui.focused(), Some(input));
+		assert!(written.lock().is_empty());
+	}
+
+	fn escape(app: &mut Tern) {
+		crate::view::extrakeys::press_key(app, Key::Escape);
+		app.drain_deferred();
+	}
+
+	#[test]
+	fn escape_closes_the_editor_even_if_the_terminal_regains_focus() {
+		with_terminal(|app, input| {
+			edit(app);
+			app.render();
+			app.ui.focus(input);
+			assert_eq!(app.ui.focused(), Some(input));
+			escape(app);
+			assert!(!editing(app));
+		});
+	}
+
+	#[test]
+	fn escape_cancels_a_drag_before_closing_the_editor() {
+		with_terminal(|app, _| {
+			edit(app);
+			app.render();
+			app.ui.update(1100.0);
+			let gallery = app.widgets.editor.as_ref().unwrap().gallery;
+			let tile = app.ui.focused().unwrap();
+			assert!(app.ui.ancestors(tile).any(|n| n == gallery));
+			let at = app.ui.rect(tile).raw().center();
+			press(app, Held::Tile(tile), PointerButton::Primary, Modifiers::default(), at);
+			follow(app, at + Vec2::new(10.0, 10.0));
+			assert!(app.ui.has_class(app.widgets.bar, "dragging"));
+			escape(app);
+			assert!(editing(app));
+			assert!(!app.ui.has_class(app.widgets.bar, "dragging"));
+			escape(app);
+			assert!(!editing(app));
+		});
+	}
+
+	#[test]
+	fn escape_closes_the_widget_menu_before_the_editor() {
+		with_terminal(|app, _| {
+			app.session.set_widgets(vec![Placed::new("cpu")]);
+			edit(app);
+			app.ui.update(1100.0);
+			let slot = slot_at(app, 0).unwrap();
+			app.ui.focus(slot);
+			open_menu(app, slot);
+			assert!(menus::is_open(app));
+			escape(app);
+			assert!(!menus::is_open(app));
+			assert!(editing(app));
+			escape(app);
+			assert!(!editing(app));
+		});
 	}
 
 	/// The editor opens an empty bar, offers every builtin by section, and

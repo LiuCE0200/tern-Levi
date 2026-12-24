@@ -865,6 +865,7 @@ impl Daemon {
 			// As a window's input does: it answers what the pane waited
 			// with, and reaches the program through its terminal.
 			p.attention.answered();
+			p.attention.acted(Instant::now());
 			for event in events {
 				p.term.respond(|screen| screen.surface_event(&event));
 			}

@@ -25,6 +25,7 @@ use tern_icons::Icon;
 
 use crate::{
 	icons,
+	kinds::chips,
 	props::Props,
 	view::{Cx, Mounted, Pass, State},
 };
@@ -108,8 +109,7 @@ pub fn tooltip(look: &Look<'_>, title: Option<&str>, reason: Option<&str>) -> Op
 	if look.keys.is_empty() {
 		return None;
 	}
-	let caps: Vec<String> = look.keys.iter().map(|k| stencil_kit::keycap(k)).collect();
-	Some(format!("{}  {}", look.text, caps.join("+")))
+	Some(format!("{}  {}", look.text, stencil_kit::named_chord(&look.keys)))
 }
 
 /// The tooltip of `button` node `node` ([`tooltip`]).
@@ -193,9 +193,6 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 /// `el`'s title and handlers are the caller's). Shared with table button
 /// cells, which build the element fresh.
 pub fn draw(ui: &mut Document, el: NodeId, look: &Look<'_>) {
-	// A node's button gets `sf-button` from the walk; one drawn into a kind's
-	// own element (a table cell, a bar) is named here, as the sheets expect.
-	ui.add_class(el, "sf-button");
 	// Drawn again (a kept bar button whose action changed): patch, with the
 	// slots it drew last time.
 	let first = ui.component_state::<Button>(el).is_none();
@@ -204,7 +201,10 @@ pub fn draw(ui: &mut Document, el: NodeId, look: &Look<'_>) {
 	ui.set_state(el, b);
 }
 
-/// Mounts or patches the kit button and the surface-owned slots.
+/// Mounts or patches the kit button and the surface-owned slots. Mounting
+/// names `el` `sf-button`, as the sheets expect: a node's button has it from
+/// the walk already, but one drawn into a kind's own element (a table cell, a
+/// bar, a menu's trigger) has only this.
 pub(super) fn sync(
 	ui: &mut Document,
 	el: NodeId,
@@ -215,6 +215,7 @@ pub(super) fn sync(
 ) {
 	let button = props(look, title);
 	if first {
+		ui.add_class(el, "sf-button");
 		button.mount_into(ui, el);
 	} else {
 		ui.patch_component::<Button>(el, button);
@@ -233,7 +234,7 @@ pub(super) fn sync(
 	let named = |name: &str| parts.iter().position(|p| p.as_deref() == Some(name));
 	for (i, &child) in children.iter().enumerate() {
 		if parts[i].as_deref() == Some("icon") {
-			ui.add_class(child, "ico");
+			chips::fit_icon(ui, child);
 		}
 	}
 	let label = named("label").map(|i| children[i]);

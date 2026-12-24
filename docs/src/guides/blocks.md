@@ -40,8 +40,8 @@ The service entry implements it with `tern.block.define(id, def)`:
 | Field | Required | Called |
 | --- | --- | --- |
 | `init(cx, args, saved) -> state` | yes | When the block starts, and when it restarts after a reload or a daemon restart |
-| `view(state, cx) -> {main?, dock?, layer?}` | without `ui` | After a handler or `cx:render()` updates the view |
-| `model(state, cx) -> any` | with `ui` | Instead of `view`; returns the bundle's serializable data |
+| `view(state, cx) -> {main?, dock?, layer?}` | without a UI entry | After a handler or `cx:render()` updates the view |
+| `model(state, cx) -> any` | with a UI entry (its `ui`, or `[ui.main]`) | Instead of `view`; returns the bundle's serializable data |
 | `title(state) -> string?` | no | After rendering |
 | `unmount(state, cx)` | no | When the block closes, exits, or moves to a reloaded package |
 | `key(state, key, cx) -> boolean?` | no | For each key press and paste while the pane has focus; return exactly `false` for a key that changed nothing |
@@ -66,7 +66,8 @@ plugin. Every service call has the host's 2 s budget.
 
 Set `service = "host.luau"` and add a `[ui.main]` table with
 `entry = "ui.luau"` to the manifest (a block type with `ui = "<name>"` mounts
-another entry). The service keeps `init`, `event` and `save`, and returns
+another entry; without a `[ui.main]`, a block type that names none keeps
+drawing with `view`). The service keeps `init`, `event` and `save`, and returns
 serializable data from `model` instead of constructing a surface from `view`.
 The entry's `styles` supplies optional CSS confined to its mounts.
 
@@ -216,8 +217,9 @@ service and UI bundle.
 
 A plugin with a `window` entry can show any of its `[ui.<name>]` entries
 without a pane (`tern.ui.mount(id, { ui = "<name>", slot = … })`, `main` by
-default): in the sidebar, the widget bar, a popover, a modal, a context menu
-or one of its own command lens blocks. The window entry supplies the model
+default): in the sidebar, the widget bar, a popover, a modal, a persistent
+floating panel (`overlay.panel`), a context menu or one of its own command lens
+blocks. The window entry supplies the model
 and hears the bundle's events. Switching tabs never hides a window mount. A
 mount leases its entry's approved capabilities like a pane's instance, and
 its model's `nativeLeaves` show the host's own picker for a terminal or page
@@ -245,6 +247,25 @@ press outside a popover or menu), `"detached"` (the lens block closed) or
 `"failed"` with the error; `tern.ui.unmount(id)` removes a mount without
 calling it. Reloading the plugin removes its mounts. Terminal and web leaves
 are granted only to panes, so window mounts cannot embed them.
+
+What each slot does for a mount:
+
+| Slot | Where it shows | Input | Dismissed by |
+| --- | --- | --- | --- |
+| `sidebar.panel` | In the sidebar | Like the sidebar's | Never |
+| `statusbar.widget` | A row of the widget bar | Like the widget bar's | Never |
+| `overlay.modal` | Above the window, as a dialog | Presses, keys and focus stay in the mount | Escape |
+| `statusbar.popover` | Above dialogs | Window shortcuts stand down | Escape, a press outside |
+| `context.menu` | Above popovers | Window shortcuts stand down | Escape, a press outside |
+| `overlay.panel` | Over the stage, under dialogs, popovers and menus; top-right by default | Like the stage's | Never |
+| `inline.lens` | In the lens block | Like the block's | Never |
+
+The popover, modal and menu slots give the mount a layer and nothing else: no
+anchor, size, surface, scrim or focus. The `.plugin-mount` lays out full
+width at the top of the window; an `overlay.panel` starts in the window's
+top-right corner instead. Place and dress it with the entry's
+`styles`, which can tell the slots apart (`:scope[data-slot="overlay.modal"]`).
+Focus stays where it was until the mount focuses one of its own nodes.
 
 To display a native code, diff or Markdown leaf, put its text in
 `model.nativeLeaves[token]` with `kind = "code"`, `"diff"` or `"markdown"`,
@@ -420,8 +441,8 @@ Set `window.at` to the first index you supply and keep `window.size` at the
 total count. Use stable item ids across windows.
 
 Handle Home and End in `key`: move `selected` and supply the rows around it
-together. Don't rely on a second `range` for the [last requested span](../elements/lists.md#picker):
-if you drop those rows, scrolling straight back can leave placeholders.
+together. Once you've filled a `range`, you can drop those rows when you
+jump away. Scrolling back asks for them again.
 
 A `range` asks for data, not a change of selection. It can arrive on the
 first layout or a resize, and scrolling within the supplied rows sends

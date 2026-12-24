@@ -32,7 +32,7 @@ Raises:
 
 - `tern.block.define: block "<id>" is not declared in plugin.toml`;
 - ``tern.block.define: <id>: `init` must be a function`` (and the same for
-  `view`);
+  `view`, or `model` when a UI entry draws the block);
 - `tern.block.define: <id>: unknown feature "<name>" (edit, undo, send)`;
 - `tern.block.define: <id>: unknown mode "<x>" (screen, inline)`;
 - ``tern.block.define: <id>: `chat` must be a boolean, not <type>``;
@@ -72,8 +72,8 @@ type BlockView = {
 | Field | Required | Called | Hook name |
 | --- | --- | --- | --- |
 | `init(cx, args, saved)` | yes | When the block starts, after a reload, and after a daemon restart | `<id>.init` |
-| `view(state, cx)` | without `ui` | After a handler or `cx:render()` updates the view | `<id>.view` |
-| `model(state, cx)` | with `ui` | Returns serializable data for the UI bundle, instead of `view` | `<id>.model` |
+| `view(state, cx)` | without a UI entry | After a handler or `cx:render()` updates the view | `<id>.view` |
+| `model(state, cx)` | with a UI entry: the block's [`ui`](manifest.md#blocks), or `[ui.main]` | Returns serializable data for the UI bundle, instead of `view` | `<id>.model` |
 | `unmount(state, cx)` | no | On close, exit or package reload | `<id>.unmount` |
 | `title(state)` | no | After rendering | `<id>.title` |
 | `key(state, key, cx)` | no | On each key press and paste; returns exactly `false` for a key that changed nothing | `<id>.key` |
@@ -244,7 +244,7 @@ changes) does not:
 
 | `ev` | Sent when | Fields |
 | --- | --- | --- |
-| `action` | A pointer action with a custom name runs (`p.actions = { click = "inc" }`), a `button` is clicked, a table's button cell or row menu entry is picked, or a drag ends: a child of a `drag` container lands at a new index, or on a `drop` node ([Dragging children](../guides/views.md#dragging-children)) | `id`, `act`, `value`, `item` (the table row; the child dragged), `mods` |
+| `action` | A pointer action with a custom name runs (`p.actions = { click = "inc" }`), a `button` is clicked, a table's button cell or row menu entry is picked, or a drag ends: a child of a `drag` container lands at a new index, or on a `drop` node ([Dragging children](../guides/views.md#dragging-children)), or a `diff` line is clicked under `actions.line` ([`diff`](../elements/text.md#diff)) | `id`, `act`, `value`, `item` (the table row; the child dragged), `mods`; a `diff` line adds `side`, `old`, `new` |
 | `select` | A node's `select` action runs | `id`, `item` |
 | `activate` | A node's `activate` action runs (double-click, Enter) | `id`, `item` |
 | `toggle` | A collapsible node is opened or closed (Tern flips it locally) | `id`, `key`, `collapsed` |

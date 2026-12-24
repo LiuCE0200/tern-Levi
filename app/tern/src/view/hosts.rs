@@ -31,17 +31,17 @@
 //!   yet are listed too: one of them, or a host a plain connect could not reach
 //!   or log in to, is set up over SSH in place (`setup`: Tern installed, its
 //!   service started, the key pinned).
-//! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H; a remote
-//!   host's row there also has a Disconnect button, `palette::host_buttons`),
-//!   New session on host, Disconnect from host, Forget saved host (those saved
-//!   but not connected; it asks first, `forget_saved`), Update remote host
+//! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H; choosing a
+//!   disconnected saved host connects it, while hosts in the window offer
+//!   Disconnect), New session on host, Disconnect from host, Forget saved host
+//!   (asks before forgetting a disconnected host), and Update remote host
 //!   (those running an older Tern: `update`).
 //!
 //! Connection states read calmly: a steady `--accent` dot while connected,
 //! a slow shimmer while reconnecting, a `--bad` dot with Retry once it gave
 //! up.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, mem};
 
 #[cfg(native)]
 use flume::Receiver;
@@ -79,7 +79,7 @@ const EDGE: f32 = 8.0;
 /// What choosing a host in the palette's Hosts scope does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pick {
-	/// Show its sessions (Switch host).
+	/// Show its sessions, connecting first if needed (Switch host).
 	#[default]
 	Switch,
 	/// Open a new session there.
@@ -222,8 +222,7 @@ pub struct Hosts {
 	dialog:    Dialog,
 	/// What the palette's Hosts scope does.
 	pub pick:  Pick,
-	/// The saved hosts the Hosts scope's [`Pick::Forget`] lists: those not
-	/// in the window when it opened.
+	/// The disconnected saved hosts offered when switching or forgetting.
 	pub saved: Vec<crate::daemon::remote::SavedHost>,
 	/// Updates of remote hosts under way.
 	#[cfg(desktop)]
@@ -1006,11 +1005,9 @@ pub fn disconnect(app: &mut Tern, id: HostId) {
 pub fn open_pick(app: &mut Tern, pick: Pick) {
 	palette::open(app);
 	app.hosts.pick = pick;
-	app.hosts.saved = if pick == Pick::Forget {
-		unconnected(app)
-	} else {
-		Vec::new()
-	};
+	if matches!(pick, Pick::Switch | Pick::Forget) && !app.session.is_ephemeral() {
+		app.hosts.saved = unconnected(app);
+	}
 	palette::set_scope(app, palette::Scope::Hosts);
 }
 
@@ -1053,27 +1050,41 @@ pub fn pick(app: &mut Tern, id: HostId) {
 	app.render();
 }
 
-/// Runs the palette's [`Pick::Forget`] on saved host `n` of
-/// [`Hosts::saved`].
+/// Connects to or asks to forget saved host `n` from the palette.
 pub fn pick_saved(app: &mut Tern, n: usize) {
-	let saved = app.hosts.saved.get(n).cloned();
-	app.hosts.pick = Pick::Switch;
+	let pick = mem::take(&mut app.hosts.pick);
 	#[cfg(native)]
-	if let Some(crate::daemon::remote::SavedHost { spec, name }) = saved {
-		let name = name.unwrap_or_else(|| spec.name());
-		forget_saved(app, &spec, &name);
+	if let Some(saved) = app.hosts.saved.get(n) {
+		match pick {
+			Pick::Switch => connect_saved(app, &saved.spec.to_string()),
+			Pick::Forget => {
+				let spec = saved.spec.clone();
+				let name = saved.name.clone().unwrap_or_else(|| spec.name());
+				forget_saved(app, &spec, &name);
+			},
+			_ => {},
+		}
 	}
 	#[cfg(wasm)]
-	let _ = saved;
+	let _ = (pick, n);
+}
+
+/// Connects to a saved address from the palette or the Hosts settings.
+#[cfg(native)]
+pub(super) fn connect_saved(app: &mut Tern, address: &str) {
+	if let Err(error) = app.session.add_host(address) {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Error,
+			&tr!("prefs.hosts.could_not_connect"),
+			&error,
+		);
+	}
 	app.render();
 }
 
-/// The saved hosts not in the window now (none in a session that saves no
-/// hosts).
+/// The saved hosts not in the window now.
 fn unconnected(app: &Tern) -> Vec<crate::daemon::remote::SavedHost> {
-	if app.session.is_ephemeral() {
-		return Vec::new();
-	}
 	let mut saved = crate::daemon::remote::hosts();
 	saved.retain(|h| {
 		let address = h.spec.to_string();
@@ -2466,6 +2477,7 @@ mod tests {
 			},
 			kind,
 			since: 0,
+			controls: false,
 		};
 		let peers = [
 			client(18, "100.64.0.2", ClientKind::Remote),

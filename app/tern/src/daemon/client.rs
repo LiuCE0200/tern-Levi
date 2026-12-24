@@ -490,9 +490,13 @@ pub enum Update {
 	/// A pane's scrollback arrived ([`Screen::restore_history`]).
 	History {
 		/// The pane.
-		pane:  u64,
+		pane:     u64,
 		/// The scrollback snapshot.
-		bytes: Bytes,
+		bytes:    Bytes,
+		/// The lifecycle instance of the pane's latest screen when the page
+		/// arrived ([`wire::Reply::Snapshot::instance`], 0 before
+		/// [`wire::HIBERNATE_LEVEL`]).
+		instance: u64,
 	},
 	/// Another client changed the structure.
 	Layout {
@@ -1483,6 +1487,15 @@ impl Client {
 		Ok(())
 	}
 
+	/// The local daemon's last confirmation of this pane's live PTY child.
+	#[cfg(native)]
+	pub(crate) fn local_child_pid(&self, pane: u64) -> Option<u32> {
+		if self.quit_requested() {
+			return None;
+		}
+		self.shared.panes.lock().map.get(&pane)?.child_pid
+	}
+
 	/// Pane `pane`'s recording as the daemon last said; `None` while it is
 	/// not recorded.
 	pub fn recording(&self, pane: u64) -> Option<Recording> {
@@ -1565,8 +1578,11 @@ impl Client {
 			let inbox = self.shared.pane_inbox(&mut panes, pane);
 			let state = panes.map.entry(pane).or_default();
 			state.pending = None;
+			state.child_pid = None;
 			state.inbox = Some(inbox.clone());
 			state.cold_inbox = None;
+			state.told = Some((spawn.cols, spawn.rows));
+			state.strayed = false;
 			panes.pull.spawned(pane);
 			inbox
 		};
@@ -1790,10 +1806,33 @@ impl Client {
 	}
 
 	/// Closes this window for good, not as the app quits: unless another
-	/// window shows its key, the daemon ends that key's programs and forgets
-	/// its structure, so no launch reopens it.
+	/// window holds its key ([`Client::viewers`]), the daemon ends that
+	/// key's programs and forgets its structure, so no launch reopens it.
 	pub fn close_window(&self) {
 		self.shared.send(&Request::CloseWindow);
+	}
+
+	/// Has the daemon tell this window who else views its sessions
+	/// ([`Client::viewers`]).
+	pub fn follow_viewers(&self) {
+		self.shared.offer(Offer::Viewers);
+	}
+
+	/// Who else views the window's sessions, as the daemon last said
+	/// ([`Client::follow_viewers`]); nobody from a daemon older than
+	/// [`wire::VIEWERS_LEVEL`].
+	pub fn viewers(&self) -> wire::Viewers {
+		self.shared.session.lock().viewers.clone()
+	}
+
+	/// The window's user asked for the sessions it shows here, or has them
+	/// on screen ([`Request::Viewed`]): from now on another window of the
+	/// key closing for good ends none of them.
+	pub fn viewed(&self) {
+		let bit = Offer::Viewed as u8;
+		if self.shared.meta.offers.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+			self.shared.send(&Request::Viewed);
+		}
 	}
 
 	/// Ends pane `pane`'s program.
@@ -2305,14 +2344,30 @@ impl Client {
 		self.shared.offer(Offer::Browsers);
 	}
 
-	/// Runs the control-protocol command line `line` in the window showing
-	/// this client's window key (see the [module docs](super#control-relay)),
-	/// as long as it takes; the window's reply line. `tern ctl` calls it.
+	/// Requires a daemon new enough for the requested control relay feature.
 	///
 	/// # Errors
-	/// When the daemon refuses it or the connection drops.
-	pub fn control(&self, line: &str) -> io::Result<String> {
-		match self.ask(|id| Request::Control { id, line: line.to_owned() }, None)? {
+	/// When the daemon predates `level` and needs to restart.
+	pub(super) fn require_control_level(&self, level: u32) -> io::Result<()> {
+		if self.level() >= level {
+			return Ok(());
+		}
+		Err(io::Error::new(
+			io::ErrorKind::Unsupported,
+			stencil_i18n::tr!("daemon.cli.session_predates_control_relay").into_owned(),
+		))
+	}
+
+	/// Runs the control-protocol command line `line` in the window showing
+	/// this client's window key (see the [module docs](super#control-relay)),
+	/// waiting at most `timeout` (`None`: as long as it takes); the reply line.
+	///
+	/// # Errors
+	/// When the daemon predates control lines, refuses this one, does not
+	/// answer in time, or the connection drops.
+	pub fn control(&self, line: &str, timeout: Option<Duration>) -> io::Result<String> {
+		self.require_control_level(wire::CONTROL_LEVEL)?;
+		match self.ask(|id| Request::Control { id, line: line.to_owned() }, timeout)? {
 			Reply::Control { reply, .. } => Ok(reply),
 			_ => Err(unexpected()),
 		}
@@ -2672,7 +2727,8 @@ impl Client {
 	}
 
 	/// Subscribes to `events` (replacing an earlier subscription); they
-	/// arrive on the feed, which ends the subscription when dropped.
+	/// arrive on the feed ([`Request::Subscribe`]), which ends the
+	/// subscription when dropped.
 	pub fn subscribe(&self, events: Events) -> EventFeed {
 		let (tx, rx) = flume::unbounded();
 		self.shared.session.lock().feed = Some((events, tx));
@@ -2890,6 +2946,7 @@ impl Client {
 			complete,
 			fold_lines,
 			no_tray,
+			keep_commands,
 		} = env;
 		self.shared.send(&Request::Surfaces {
 			enabled,
@@ -2900,6 +2957,7 @@ impl Client {
 			hour12,
 			fold_lines,
 			no_tray,
+			keep_commands,
 		});
 	}
 
@@ -3153,6 +3211,12 @@ impl Client {
 	/// gateway posts ([`Client::omp_session`]).
 	pub fn runs_omp(&self) -> bool {
 		self.shared.level() >= wire::OMP_LEVEL
+	}
+
+	/// Whether the daemon (as its last welcome said) runs `omp usage --json`
+	/// for a window ([`Client::usage_session`]).
+	pub fn runs_omp_usage(&self) -> bool {
+		self.shared.level() >= wire::OMP_USAGE_LEVEL
 	}
 
 	/// Whether the daemon (as its last welcome said) hosts Carly for a

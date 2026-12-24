@@ -42,7 +42,8 @@ pub(super) enum Seg {
 }
 
 /// Appends draw `range` to `draws`, extending the last draw when compatible;
-/// `bounds` (its instances' extent) widens the draw's.
+/// `bounds` (its instances' extent) widens the draw's. Unknown bounds
+/// ([`measured`]) stay so: a union would drop their NaNs.
 pub(super) fn append_draw(
 	draws: &mut Vec<Draw>,
 	pipe: Pipe,
@@ -53,10 +54,20 @@ pub(super) fn append_draw(
 	if let Some(last) = draws.last_mut()
 		&& last.pipe == pipe
 		&& last.range.end == range.start
+		&& cfg_select! {
+			windows => pipe != Pipe::TextLcd || !last.bounds.intersects(&bounds),
+			_ => true,
+		}
 		&& (last.tex == tex || tex == Tex::Dummy || last.tex == Tex::Dummy)
 	{
 		last.range.end = range.end;
-		last.bounds = last.bounds.union(&bounds);
+		if measured(&last.bounds) {
+			last.bounds = if measured(&bounds) {
+				last.bounds.union(&bounds)
+			} else {
+				bounds
+			};
+		}
 		if last.tex == Tex::Dummy {
 			last.tex = tex;
 		}
@@ -79,6 +90,8 @@ pub(super) fn view_key(view: &View) -> u64 {
 		for v in w.at.into_iter().chain(w.cap) {
 			h.write_u32(v);
 		}
+		#[cfg(windows)]
+		h.write_u8(u8::from(w.lcd));
 	}
 	h.write_u8(u8::from(view.window.is_some()) | (u8::from(view.drawable.is_some()) << 1));
 	h.finish()
@@ -346,15 +359,18 @@ impl Leaves {
 #[derive(Debug)]
 pub(super) struct Deferred {
 	/// Its command.
-	pub(super) at:     usize,
+	pub(super) at:         usize,
 	/// Its key.
-	pub(super) key:    u64,
+	pub(super) key:        u64,
 	/// Its item's bounds.
-	pub(super) bounds: Rect,
+	pub(super) bounds:     Rect,
 	/// The root surface's draw segment its draws join, in order.
-	pub(super) seg:    usize,
+	pub(super) seg:        usize,
 	/// Its clip stack, in [`Leaves::clips`].
-	pub(super) clips:  usize,
+	pub(super) clips:      usize,
+	/// Opaque coverage before this leaf in paint order.
+	#[cfg(windows)]
+	pub(super) lcd_opaque: Option<Rect>,
 }
 
 /// Runs in planning order. A changed command, position or atlas epoch is
@@ -373,6 +389,9 @@ pub struct GlyphRuns {
 pub(super) struct GlyphRunKey {
 	pub(super) content:   u64,
 	pub(super) placement: [u32; 7],
+	/// The opaque backing within which its glyphs took subpixel variants.
+	#[cfg(windows)]
+	pub(super) subpixel:  Option<[u32; 4]>,
 }
 
 #[derive(Debug)]
@@ -404,6 +423,9 @@ pub(super) struct GlyphRun {
 	/// Unclipped span of all valid glyphs in the run, retained when culled
 	/// offscreen so subsequent offscreen frames stay O(1).
 	pub(super) full:    Option<Span>,
+	/// Whether it holds subpixel (`ClearType`) glyphs, which component-alpha
+	/// text draws (`Canvas::draw_glyphs`).
+	pub(super) lcd:     bool,
 }
 
 /// The extent of some quads as a clip's interior test reads it: their least
@@ -454,7 +476,10 @@ pub(super) struct BackdropJob {
 	pub(super) tex_origin:   Vec2,
 	/// The punch and the composite sampling the result (`Canvas::comps`),
 	/// pointed at its atlas slot once packed.
-	pub(super) comps:        [usize; 2],
+	pub(super) comps:        Range<usize>,
+	/// Glass seeding its raster with the result: the raster's draw of it,
+	/// pointed at the slot like `comps`.
+	pub(super) seed:         Option<(usize, SeedSpace)>,
 	/// In a see-through parent, the draws composing what lies under the
 	/// region (parent logical px); `None` reads the parent's target.
 	pub(super) draws:        Option<Vec<Draw>>,
@@ -462,6 +487,9 @@ pub(super) struct BackdropJob {
 	pub(super) space:        DispSpace,
 	/// The region's geometry when its filters hold glass.
 	pub(super) glass:        Option<GlassShape>,
+	/// How far past `region` (texels per axis) the result is sampled;
+	/// `None`: anywhere in its slot.
+	pub(super) reach:        Option<[u32; 2]>,
 	/// The layer's backdrop sense request, reduced where the batch runs.
 	pub(super) sense:        Option<Ticket>,
 	/// Unfiltered sense request in parent texels `[x0, y0, x1, y1]`.
@@ -471,6 +499,46 @@ pub(super) struct BackdropJob {
 	/// (`v2`, `v3`) is filled in once the batch is packed; the pass runs
 	/// right after the batch's.
 	pub(super) vibrant:      Option<(usize, Op)>,
+}
+
+/// Where seeded glass's local px lie in its parent: local px `p` lands at
+/// parent device px `p·scale + shift`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SeedSpace {
+	pub(super) scale: Vec2,
+	pub(super) shift: Vec2,
+}
+
+impl SeedSpace {
+	/// `rect` (parent device px) in the glass's local px.
+	pub(super) fn local(self, rect: Rect) -> Rect {
+		let origin = (rect.origin() - self.shift) / self.scale;
+		Rect::new(origin.x, origin.y, rect.w / self.scale.x, rect.h / self.scale.y)
+	}
+}
+
+impl BackdropJob {
+	/// The texels of its filtered extent that are sampled, `[x, y, w, h]`:
+	/// the region and `reach` around it. All of it where the extent was cut
+	/// to fit a texture and holds none of those.
+	pub(super) fn sampled(&self) -> [u32; 4] {
+		let whole = [0, 0, self.ext[0], self.ext[1]];
+		let Some(reach) = self.reach else {
+			return whole;
+		};
+		let [(x, w), (y, h)] = [0, 1].map(|i| {
+			let lo = self.margin.saturating_sub(reach[i]).min(self.ext[i]);
+			let hi = (self.margin + self.region[i + 2])
+				.saturating_add(reach[i])
+				.min(self.ext[i]);
+			(lo, hi - lo)
+		});
+		if w == 0 || h == 0 {
+			whole
+		} else {
+			[x, y, w, h]
+		}
+	}
 }
 
 /// Backdrop jobs sharing one filter chain, filtered together in one atlas.
@@ -640,6 +708,12 @@ pub(super) struct Surf {
 	pub(super) bounds:        Rect,
 	pub(super) globals:       u32,
 	pub(super) clear:         PremulRgba,
+	/// Whether this surface reaches the display without resampling.
+	#[cfg(windows)]
+	pub(super) lcd:           bool,
+	/// One region already known to be opaque, for component-alpha text.
+	#[cfg(windows)]
+	pub(super) lcd_opaque:    Option<Rect>,
 	/// Clip stack; each entry is the intersection of the whole chain.
 	pub(super) clips:         Vec<ClipEntry>,
 	pub(super) segs:          Vec<Seg>,
@@ -663,6 +737,9 @@ pub(super) struct Surf {
 	/// A destination-reading blend has written this surface. A backdrop
 	/// filter must read its pixels, not just replay its instanced draws.
 	pub(super) blended:       bool,
+	/// Cleared to an opaque color, and nothing drawn since can have lowered a
+	/// pixel's alpha.
+	pub(super) opaque_pixels: bool,
 	/// Backdrop recomputation waiting to be flushed.
 	pub(super) batch:         Option<BackdropBatch>,
 	/// The current command left glyphs out for want of atlas room.
@@ -679,6 +756,16 @@ impl Surf {
 		let lo = (rect.origin() - self.origin) * self.scale;
 		let hi = (rect.max() - self.origin) * self.scale;
 		lo.fract() == Vec2::ZERO && hi.fract() == Vec2::ZERO
+	}
+
+	/// [`Self::pixel_aligned`] within 2e-3 device px: `n / scale * scale`
+	/// misses `n` by a rounding at scales like 3. Bilinear reads that far off
+	/// their texel centers change by less than half of an 8-bit step.
+	pub(super) fn near_pixel_aligned(&self, rect: Rect) -> bool {
+		let lo = (rect.origin() - self.origin) * self.scale;
+		let hi = (rect.max() - self.origin) * self.scale;
+		(lo - lo.round()).abs().cmple(Vec2::splat(2e-3)).all()
+			&& (hi - hi.round()).abs().cmple(Vec2::splat(2e-3)).all()
 	}
 
 	/// An identity-filter raster can disappear only if its resolved pixels land

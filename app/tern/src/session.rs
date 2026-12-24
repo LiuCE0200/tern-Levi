@@ -552,6 +552,9 @@ pub struct PluginState {
 	pub events:          Vec<crate::plugins::Event>,
 	/// The focused pane the last [`crate::plugins::Event::Focus`] named.
 	focus:               Option<u64>,
+	/// The tabs zoomed as the last [`crate::plugins::Event::ZoomChanged`]s
+	/// told.
+	zoomed:              Vec<u64>,
 	/// Bumped whenever a host's plugin catalog changes (the palette's block
 	/// rows and the plugins' style sheets follow).
 	pub version:         u64,
@@ -642,6 +645,7 @@ impl Session {
 		let command_lenses = settings.command_lenses;
 		let native_completion = settings.native_completion;
 		let no_tray = !settings.agents_tray;
+		let keep_commands = settings.command_blocks;
 		let fold_lines = NonZeroU32::new(settings.fold_output_lines);
 		let scrollback = settings.scrollback_lines;
 		let native_prompt = settings.native_prompt;
@@ -754,6 +758,7 @@ impl Session {
 					complete: native_completion,
 					fold_lines,
 					no_tray,
+					keep_commands,
 				},
 			},
 			lenses: lenses.clone(),
@@ -807,6 +812,7 @@ impl Session {
 				message_answers:       Vec::new(),
 				events:                Vec::new(),
 				focus:                 None,
+				zoomed:                Vec::new(),
 				version:               0,
 				icons:                 Vec::new(),
 				pending_views:         Vec::new(),
@@ -1099,6 +1105,34 @@ impl Session {
 					.events
 					.push(crate::plugins::Event::Focus { pane, tab });
 			}
+		}
+		self.note_zoom();
+	}
+
+	/// Tells the plugins of every tab whose zoom turned on or off since they
+	/// last heard; a tab that closed zoomed sends nothing (`tab_closed` does).
+	fn note_zoom(&mut self) {
+		let Self { tabs, plugin, wakes, .. } = self;
+		let PluginState { zoomed, events, .. } = plugin;
+		let heard = events.len();
+		zoomed.retain(|&id| {
+			let Some(tab) = tabs.iter().find(|t| t.id == id) else {
+				return false;
+			};
+			if !tab.zoomed {
+				events.push(crate::plugins::Event::ZoomChanged { tab: id, zoomed: false });
+			}
+			tab.zoomed
+		});
+		for tab in tabs.iter().filter(|t| t.zoomed) {
+			if !zoomed.contains(&tab.id) {
+				zoomed.push(tab.id);
+				events.push(crate::plugins::Event::ZoomChanged { tab: tab.id, zoomed: true });
+			}
+		}
+		// The plugins hear it in the delivery the session's wake runs.
+		if events.len() > heard {
+			wakes.wake.wake();
 		}
 	}
 
@@ -1796,6 +1830,7 @@ impl Session {
 		env.push(profile::blob_dir_var());
 		env.extend(crate::settings::pane_vars(
 			self.settings.command_lenses,
+			&self.settings.lenses_disabled,
 			self.settings.native_completion,
 		));
 		env.push(crate::settings::acp_var(&self.settings.agents));
@@ -2938,13 +2973,16 @@ impl Session {
 		self.tab().is_some_and(|t| t.root.share(t.focus).is_some())
 	}
 
-	/// Sets split `split`'s ratio in the active tab, every pane keeping
-	/// `floor`.
-	pub fn set_ratio(&mut self, split: u64, ratio: f32, floor: Floor) {
-		if let Some(tab) = self.tab_mut() {
-			tab.root.set_ratio(split, ratio, floor);
+	/// Sets split `split`'s ratio in tab `id`, every pane keeping `floor`
+	/// as when the divider is dragged; false when the tab has no such split.
+	pub fn set_tab_ratio(&mut self, id: u64, split: u64, ratio: f32, floor: Floor) -> bool {
+		let set = self
+			.tab_by_id_mut(id)
+			.is_some_and(|tab| tab.root.set_ratio(split, ratio, floor));
+		if set {
+			self.touch();
 		}
-		self.touch();
+		set
 	}
 
 	/// Gives tab `id`'s panes equal shares, as far as `floor` lets them.
@@ -2953,6 +2991,50 @@ impl Session {
 			tab.root.equalize(floor);
 		}
 		self.touch();
+	}
+
+	/// Tab `id`'s splits and their ratios, taken before the user moves its
+	/// dividers ([`Self::tell_resized`]).
+	pub fn split_ratios(&self, id: u64) -> Vec<(u64, f32)> {
+		self
+			.tab_by_id(id)
+			.map_or_else(Vec::new, |tab| tab.root.ratios())
+	}
+
+	/// Tells the plugins of every split of tab `id` the user's own gesture
+	/// moved off its ratio in `before` (`split_resized`), one event each;
+	/// false when none moved.
+	pub fn tell_resized(&mut self, id: u64, before: &[(u64, f32)]) -> bool {
+		let mut moved = false;
+		for (split, ratio) in self.split_ratios(id) {
+			if before
+				.iter()
+				.any(|&(was, old)| was == split && old != ratio)
+			{
+				moved = true;
+				self
+					.plugin
+					.events
+					.push(crate::plugins::Event::SplitResized { tab: id, split, ratio });
+			}
+		}
+		if moved {
+			self.wakes.wake.wake();
+		}
+		moved
+	}
+
+	/// Runs `gesture`, the user moving the active tab's dividers (a resize
+	/// chord, Even, a divider double-click), and tells the plugins each
+	/// split it moved; false when none moved.
+	pub fn by_hand(&mut self, gesture: impl FnOnce(&mut Self)) -> bool {
+		let Some(id) = self.tab().map(|t| t.id) else {
+			gesture(self);
+			return false;
+		};
+		let before = self.split_ratios(id);
+		gesture(self);
+		self.tell_resized(id, &before)
 	}
 
 	/// Zooms the focused pane to fill its tab, or back (a focused `PiP`
@@ -3090,12 +3172,18 @@ impl Session {
 	}
 
 	/// The index of the tab `step` places along from the active one across
-	/// every space's tabs, the spaces in switcher order: past a space's last
-	/// tab comes the next space's first, wrapping after the last space.
+	/// every space's tabs: in vertical tab mode, in the vertical list's
+	/// host-grouped order ([`Self::listed_spaces`]); otherwise in switcher
+	/// order. Past a space's last tab comes the next space's first, wrapping
+	/// after the last space.
 	pub fn cycled_tab_across(&self, step: isize) -> Option<usize> {
-		let tabs: Vec<usize> = self
-			.spaces
-			.iter()
+		let spaces = if self.settings.tabs == TabOrientation::Vertical {
+			self.listed_spaces()
+		} else {
+			self.spaces.iter().collect()
+		};
+		let tabs: Vec<usize> = spaces
+			.into_iter()
 			.flat_map(|space| self.space_tabs(space.id))
 			.collect();
 		let n = isize::try_from(tabs.len()).ok().filter(|&n| n > 0)?;
@@ -3162,7 +3250,8 @@ impl Session {
 
 	/// Moves the whole tab to the end of `space`, keeping the current
 	/// session and other active tab. Moving its active tab selects a
-	/// neighbor in the source session, or leaves it empty.
+	/// neighbor in the source session, or leaves it empty. A tab moved into
+	/// the current session while that is empty becomes its active one.
 	///
 	/// Returns false for a missing tab or space, the same space, or
 	/// another host (programs cannot move machines).
@@ -3181,7 +3270,10 @@ impl Session {
 				.or_else(|| self.tabs[..at].iter().rfind(|t| t.space == from))
 				.map(|t| t.id)
 		} else {
-			self.tab().map(|t| t.id)
+			self
+				.tab()
+				.map(|t| t.id)
+				.or_else(|| (space == self.space).then_some(id))
 		};
 		let mut tab = self.tabs.remove(at);
 		tab.space = space;
@@ -3491,10 +3583,10 @@ impl Session {
 	}
 
 	/// Holds tab `id` to `limits` (none: lifts them): its programs restart,
-	/// each in the tab's sandbox with the new ceilings, or outside any. Asks
-	/// nothing; `view::guard::limit` confirms first. On a Mac, a tab of this
-	/// machine given limits registers Tern's limits helper
-	/// ([`crate::limits::register_helper`]).
+	/// each in the tab's sandbox with the new ceilings, or outside any, and
+	/// go on with the chats they ran. Asks nothing; `view::guard::limit`
+	/// confirms first. On a Mac, a tab of this machine given limits registers
+	/// Tern's limits helper ([`crate::limits::register_helper`]).
 	pub fn limit_tab(&mut self, id: u64, limits: Limits) {
 		let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
 			return;
@@ -3508,8 +3600,15 @@ impl Session {
 		}
 		tab.limits = limits;
 		let blocks = tab.blocks();
-		for pane in blocks {
-			self.restart(pane);
+		for id in blocks {
+			if let Some(pane) = self.pane_mut(id) {
+				pane.reopens = Some(hosts::native(id));
+			}
+			self.restart(id);
+			// One that reached no daemon leaves its next restart a fresh start.
+			if let Some(pane) = self.pane_mut(id) {
+				pane.reopens = None;
+			}
 		}
 		self.touch();
 	}
@@ -3847,10 +3946,11 @@ impl Session {
 
 	/// Moves pane `pane` (with its `PiPs`; or a parked pane) into a new last
 	/// tab of space `space` without revealing it; a pane alone in its tab
-	/// takes the tab along (its name and color). False, nothing changed, for
-	/// unknown panes or spaces, a tab's only pane into its own space, or a
-	/// space on another host (which toasts why: its program cannot move
-	/// machines).
+	/// takes the tab along (its name and color), as a parked pane gets back
+	/// the name and color of the tab it was alone in ([`park::Park::labels`]).
+	/// False, nothing changed, for unknown panes or spaces, a tab's only pane
+	/// into its own space, or a space on another host (which toasts why: its
+	/// program cannot move machines).
 	pub fn move_pane_to_space(&mut self, pane: u64, space: u64) -> bool {
 		let at = self.tab_of(pane);
 		if (at.is_none() && !self.parked(pane))
@@ -3859,18 +3959,20 @@ impl Session {
 		{
 			return false;
 		}
-		let pips = match at {
+		let (pips, label) = match at {
 			Some(at) if self.tabs[at].root == Node::Leaf(pane) => {
 				return self.move_tab_to_space(self.tabs[at].id, space);
 			},
-			Some(_) => self.detach(pane),
-			None => {
-				self.unpark(pane);
-				Vec::new()
-			},
+			Some(_) => (self.detach(pane), None),
+			None => (Vec::new(), self.take_parked(pane)),
 		};
 		let id = self.id_on(hosts::host_of(pane));
-		self.push_tab(Tab { pips, ..Tab::alone(id, space, pane) });
+		let mut tab = Tab { pips, ..Tab::alone(id, space, pane) };
+		if let Some(label) = label {
+			tab.name = label.name;
+			tab.color = label.color;
+		}
+		self.push_tab(tab);
 		self.touch();
 		true
 	}

@@ -73,18 +73,14 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 			sec,
 			&stencil_i18n::tr!("prefs.hosts.share_sessions"),
 			&if cfg!(windows) {
-				format!(
-					"Let tern web serve offer the sessions on {} to browsers. Off, it refuses to \
-					 start; connecting to other hosts works either way. Phones and other computers \
-					 can't connect to Windows yet.",
-					crate::session::hosts::THIS_MACHINE
+				stencil_i18n::tr!(
+					"prefs.hosts.share_sessions_web",
+					machine = &crate::session::hosts::this_machine()
 				)
 			} else {
-				format!(
-					"Let tern remote serve --user and tern web serve offer the sessions on {} to other \
-					 machines and browsers. Off, both refuse to start; connecting to other hosts works \
-					 either way.",
-					crate::session::hosts::THIS_MACHINE
+				stencil_i18n::tr!(
+					"prefs.hosts.share_sessions_remote",
+					machine = &crate::session::hosts::this_machine()
 				)
 			},
 			|s| s.share_sessions,
@@ -306,14 +302,19 @@ fn toggles(
 					"prefs.hosts.share_name_with_devices_that_connect_here",
 					name = stencil_i18n::Arg::display(&(name))
 				),
-				format!(
-					"{name} stays on {}: phones and computers that connect here aren't offered it",
-					crate::session::hosts::THIS_MACHINE
+				stencil_i18n::tr!(
+					"prefs.hosts.local_name_hint",
+					name = name,
+					machine = &crate::session::hosts::this_machine()
 				),
 			)
 		} else {
 			(
-				format!("Keep {name} to {}", crate::session::hosts::THIS_MACHINE),
+				stencil_i18n::tr!(
+					"prefs.hosts.keep_name_local",
+					name = name,
+					machine = &crate::session::hosts::this_machine()
+				),
 				stencil_i18n::tr!(
 					"prefs.hosts.phones_and_computers_that_connect_here_are",
 					name = stencil_i18n::Arg::display(&name)
@@ -495,12 +496,7 @@ fn saved(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, list: No
 		ui!(patch doc, conn_btn =>
 			<button class="btn sm" on:click={move |doc: &mut Document, _| {
 				let address = address.clone();
-				crate::view::defer(doc, move |app| {
-					if let Err(error) = app.session.add_host(&address) {
-						stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &stencil_i18n::tr!("prefs.hosts.could_not_connect"), &error);
-					}
-					app.render();
-				});
+				crate::view::defer(doc, move |app| crate::view::hosts::connect_saved(app, &address));
 			}}><i:server/>{stencil_i18n::tr!("prefs.hosts.connect")}</button>
 		);
 		let forget_btn = doc.create(Tag::Button);
@@ -681,13 +677,20 @@ fn self_hosted(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 	let placeholder = if saved == Some(true) {
 		stencil_i18n::tr!("prefs.hosts.saved_type_to_replace")
 	} else {
-		stencil_i18n::tr!("prefs.hosts.paste_key_then")
+		stencil_i18n::tr!(
+			"prefs.hosts.paste_key_then",
+			shortcut = crate::view::keymap::chord_label("enter")
+		)
+		.into()
 	};
 	let input = doc.create(Tag::Input);
 	doc.append(ctl, input);
 	ui!(patch doc, input =>
 		<input class="pf-in" type="password" placeholder={placeholder.clone()} autocomplete="off"
-			spellcheck="false" aria-label={stencil_i18n::tr!("prefs.hosts.api_key")} title={stencil_i18n::tr!("prefs.hosts.api_key_2")}
+			spellcheck="false" aria-label={stencil_i18n::tr!("prefs.hosts.api_key")} title={stencil_i18n::tr!(
+				"prefs.hosts.api_key_2",
+				shortcut = crate::view::keymap::chord_label("enter")
+			)}
 			on:keydown={move |doc: &mut Document, ev: &mut Event| {
 				if ev.key != Some(Key::Enter) {
 					return;

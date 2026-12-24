@@ -95,13 +95,13 @@ have ordinary plugin API capabilities.
 ## Registration
 
 Every registering member (`tern.command`, `tern.bind`, `tern.override`,
-`tern.route.*`, `tern.chrome.*`, `tern.files.button`, `tern.css`, `tern.on`,
-`tern.carly.export`, `tern.carly.context`) may be called while
-the entry loads or later, from any handler. Registrations made during a call
-take effect when the call returns: the palette rows, the keymap's plugin
-layer, the Files pane's buttons and the formatters are read again, and new
-sheets are installed. A
-reload drops them all with the VM and runs the entry again.
+`tern.route.*`, `tern.chrome.*`, `tern.files.button`, `tern.git.*`,
+`tern.css`, `tern.on`, `tern.carly.export`, `tern.carly.context`) may be
+called while the entry loads or later, from any handler. Registrations made
+during a call take effect when the call returns: the palette rows, the
+keymap's plugin layer, the Files pane's and git blocks' entries and the
+formatters are read again, and new sheets are installed. A reload drops them
+all with the VM and runs the entry again.
 
 Plugins are ordered by id. "Plugin order" below means that order, and within
 one plugin, registration order.
@@ -126,6 +126,7 @@ type CommandDef = {
 	description: string?,
 	icon: string?,
 	group: string?,
+	block: string?,
 	keys: { string }?,
 	available: ((cx: WindowCx) -> boolean)?,
 	run: (cx: WindowCx) -> (),
@@ -142,13 +143,14 @@ Adds a palette row and the action `plugin.<plugin>.<id>`, which key binds
 | `description` | no | Hint under the command in Settings › Keyboard |
 | `icon` | no | A Tern icon name; unknown or absent shows `puzzle` |
 | `group` | no | Group in the palette and Settings › Keyboard (default: the plugin's localized `name`) |
+| `block` | no | One of this plugin's blocks as `<plugin>.<block>`, or a built-in one: `git` or `file`. The command and its keys apply only while that block has focus and no text field in it has the caret (a file's editor is not one). Elsewhere the palette hides the command without calling `available`. In a built-in block, default `keys` need `cmd` on Apple keyboards and `ctrl` on PC keyboards, and are left out when Tern binds them; a key the block handles itself runs the block's own command. |
 | `keys` | no | Default chords, each bound to the action as `tern.bind` would (`"cmd+shift+h"`, sequences `"ctrl+a>c"`) |
 | `available` | no | Called each time the palette lists rows; a falsy result hides the row. 4 ms budget, hook `available plugin.<plugin>.<id>`; an error hides the row |
 | `run` | yes | Runs the command, hook `command <id>`, 50 ms |
 
 Raises ``tern.command: bad id `<id>` (letters, digits, `_` and `-`; not
 `bind`)``, and a conversion error when `title` is not a string or `run` is
-not a function.
+not a function. A malformed `block` or one naming another plugin raises too.
 
 Registering an `id` again replaces the row and its default `keys`: pass the
 keys again when re-registering, for example to update a label on a locale
@@ -177,6 +179,8 @@ tern.bind: (chord: string, action: string | ((cx: WindowCx) -> ())) -> ()
 | `chord` | `string` | Keys as `settings.json` `keybinds` spells them: `+`-joined modifiers (`ctrl`, `alt`/`opt`, `shift`, `cmd`/`super`) and a key, sequences `>`-joined |
 | `action` | `string` or function | An action name ([Built-in Actions](actions.md)), or a function |
 
+Binding a block-scoped command by name keeps its scope; a function bind is global.
+
 A function gets the action name `plugin.<plugin>.bind.<n>`, where `n` counts
 this plugin's function binds from 0 in registration order; it runs with a
 fresh `cx` as hook `bind <n>`.
@@ -184,9 +188,10 @@ fresh `cx` as hook `bind <n>`.
 Raises `tern.bind: the action is a name or a function`. Nothing else is
 checked at the call: the keymap reads the bind when it is rebuilt, and leaves
 it out, logging `plugin bind left out`, when the chord or the action name
-doesn't parse, or when Tern's defaults or the keyboard preset already bind
-the chord, a sequence it starts, or a sequence that starts with it. A user's
-`keybinds` entry for the same keys replaces the plugin's.
+doesn't parse. A global bind also loses to any conflicting default or
+preset. A block-scoped bind can share a chord with those actions, but can't
+be a sequence or start a bound sequence, even in `keybinds`. Overrides
+naming only unregistered plugin actions leave existing bindings intact.
 
 Keymap layers, lowest first: Tern's defaults and the keyboard preset, the
 plugins' binds, the user's `keybinds`. See
@@ -921,6 +926,68 @@ tern.files.button({
 })
 ```
 
+## `tern.git`
+
+```lua
+tern.git.button: (def: GitEntryDef<GitInfo>) -> ()
+tern.git.file_item: (def: GitEntryDef<GitFileInfo>) -> ()
+tern.git.line_item: (def: GitEntryDef<GitLinesInfo>) -> ()
+
+type GitEntryDef<Info> = {
+	id: string,
+	title: string,
+	icon: string?,
+	run: (info: Info, cx: WindowCx) -> (),
+}
+
+type GitInfo = { pane: number?, root: string, host: string }
+type GitFileInfo = GitInfo & { path: string }
+type GitLinesInfo = GitFileInfo & { side: "old" | "new", from: number, to: number }
+```
+
+Add actions to Tern's git blocks
+([Chrome and Styling](../guides/chrome.md#git-block-buttons-and-menu-items)).
+Every plugin's entries show after Tern's own, in plugin order.
+
+| Function | Adds |
+| --- | --- |
+| `button` | A button at the end of every git block's toolbar. Reviews and phones have no toolbar |
+| `file_item` | An item in a changed file's context menu, in git blocks, reviews and the Files pane's Changes tab. The menus of a folder and of several files picked together don't show it |
+| `line_item` | An item in the context menu of the lines picked in a git block's or review's diff |
+
+`id`, `title` and `icon` are as for [`tern.files.button`](#ternfilesbutton);
+an item shows its title as its label. A click runs `run` with what it was on
+and a fresh `cx`, hook `git.<function> <id>`, 50 ms.
+
+| `info` field | Given to | Meaning |
+| --- | --- | --- |
+| `pane` | all | The git block's pane id; `nil` from the Files pane's Changes tab |
+| `root` | all | The repository's root, absolute on its host |
+| `host` | all | That host's name |
+| `path` | `file_item`, `line_item` | The file, relative to `root` |
+| `side` | `line_item` | The side the numbers count on: `new` when any picked line is there, else `old` (only removed lines are picked) |
+| `from`, `to` | `line_item` | The first and last picked line, from 1; lines between them may be unpicked |
+
+Each raises ``tern.git.<function>: bad id `<id>` (letters, digits, `_` and
+`-`)``, and a conversion error when `title` is not a string or `run` is not a
+function. Registering an `id` again with the same function replaces that
+entry in place. A handler error is toasted like any other hook's.
+
+Buttons render as `<button class="icon-btn gb-tb gb-plugin"
+data-plugin="<plugin>" data-id="<id>">` inside `.gb-plugins` in the toolbar,
+`.gb-tools`.
+
+```lua
+tern.git.line_item({
+	id = "comment",
+	title = "Comment in review",
+	icon = "message",
+	run = function(lines, cx)
+		cx:copy(string.format("%s:%d-%d (%s)", lines.path, lines.from, lines.to, lines.side))
+	end,
+})
+```
+
 ## `tern.css`
 
 ```lua
@@ -975,14 +1042,18 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `cwd` | `({pane, path}, cx)` |
 | `title` | `({pane, title}, cx)` |
 | `agent_state` | `({pane, old, new}, cx)`: an agent's state, as `cx.agents:list()` gives it (`working`, `waiting_input`, `idle`, `exited`), changed; `old` is `nil` for an agent new since the last look |
+| `review_changed` | `({pane}, cx)`: a review of a local repository opened, or shows another source, side or file, or other files marked reviewed; read it with `cx.git:review(ev.pane)` |
+| `git_changed` | `({repo}, cx)`: the refs, working tree or running operation of a local repository Tern follows for a git view changed; read it with `cx.git:repo(ev.repo)` or `cx.git:status(ev.repo)` |
 | `agent_finished` | `({pane, result}, cx)`: an agent's turn ended (`result` is `done` or `failed` as it reported) or the agent did (`exited`, or `closed` with its block) |
 | `float_moved` | `({pane, tab, over, corner?, stashed?, docked?}, cx)`: the user let go of a float they dragged or threw; it snapped to `corner` of `over`, slid off the `stashed` edge, or docked on the `docked` side of `over` |
+| `split_resized` | `({tab, split, ratio}, cx)`: the user moved a split (dragged or double-clicked a divider, a resize chord, or Even out splits), one event per split that changed; `split` is the split's `id` in `cx.session:layout`, `ratio` its share now; `cx.layout` calls never fire it |
+| `zoom_changed` | `({tab, zoomed}, cx)`: a tab's zoom turned on or off, whatever did it |
 | `session_ended` | `({session, name, shown}, cx)`: a session went away (closed here, elsewhere or by `tern kill session`, or ended by an `--end-on-success` block that exited 0); when it was the one shown (`shown`), the window already shows the session it showed before |
 | `budget` | `({hook, state, ms?, paused_ms?}, cx)`: one of this plugin's own hooks paused for running over its budget (`state = "paused"`, its budget `ms`, the pause `paused_ms`) or resumed (`state = "resumed"`) |
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |
 | `canvas_resized` | `(ev: CanvasResized, cx)`: the user let go of a `split` they dragged (or reset) in a canvas this plugin owns; the canvas already keeps `ev.sizes` as the split's `sizes` ([Canvas cx](#canvas-cx)) |
 | `widget_action` | `(ev: {widget, row, act}, cx) -> boolean?`: a click on a button of one of this plugin's widget cards ([Widget cards](#widget-cards)); the first truthy return takes it |
-| `annotation` | `(ev: {pane, id, act}, cx) -> boolean?`: a click on one of this plugin's notes, or the pointer coming onto or leaving it ([Annotations](#annotations)); the first truthy return stops the rest |
+| `annotation` | `(ev: {pane, id, act, path?}, cx) -> boolean?`: a click on one of this plugin's [Git notes](#git-annotations), or a click, enter or leave on a [surface note](#annotations); the first truthy return stops the rest |
 | `notification_action` | `(ev: {id, pane?}, cx)`: a click on one of this plugin's notifications ([System notifications](#system-notifications)); Tern is already in front, on `pane` when the notification named one still open |
 | `editor_hover` | `(ev: EditorHover, cx)`: the pointer rests on a word in a native file editor; `ev.word`, `ev.position` and `ev.range` (zero-based, UTF-16) say where, `ev:read()` gives the unsaved text and the first `ev:reply(markdown)` fills the hover card, now or later while the hover is current ([Events](events.md#editor_hover)) |
 | `process_exit` | `({pid, status, stdout, stderr, timed_out}, cx)`: a `tern.process.run` child a previous VM of this plugin in this window started ended after that VM was gone ([Events](events.md#unload-and-process_exit)) |
@@ -1037,6 +1108,50 @@ tern.secrets.get("api.token"):next(function(token, err, cx)
 		tern.fetch("https://api.example.com/me", {
 			headers = { Authorization = "Bearer " .. token },
 		}, function(result, cx) … end)
+	end
+end)
+```
+
+## `tern.tools`
+
+```lua
+tern.tools.list: () -> { ToolDef }
+tern.tools.context: (target: number?) -> string
+tern.tools.call: (name: string, args: { [string]: any }?) -> Awaitable<ToolResult>
+```
+
+Exposes Tern's built-in host tools (the same registry and workspace context
+Carly uses: `inspect`, `read_block`, `open`, `session`, `arrange`,
+`send_input`, `run_command`, `actions`, `configure`, `processes`, `agents`,
+`tasks`, `canvas_*`) to desktop window plugins behind Tern's capability approval
+model.
+
+- Declare `capabilities = ["tools"]` in `plugin.toml` (and approve it in
+  Settings › Plugins) for read-only discovery, workspace context and read-only
+  tool calls.
+- Declare `capabilities = ["tools", "tools.write"]` (and approve both) to
+  discover and invoke mutating tools (`open`, `send_input`, `arrange`,
+  `configure`, `run_command`, mutating `session`/`actions`/`processes`/`tasks`/
+  `canvas_*` operations).
+- Must be called inside a scoped window callback (such as a command, event,
+  mount event or timer handler); calling at module load raises
+  `tern.tools needs a scoped window callback`.
+- A plugin's calls get its own approvals, also inside a `tern.carly.export`
+  function Carly called.
+- Block ids are the ones `cx` uses: a `block` (or an `arrange` tab's
+  `blocks`) may be an id from `cx.session` or a tool's text, as a number or
+  written out, and the ids in `text` and `context` are the same `cx` ids.
+
+| Function | Behavior |
+| --- | --- |
+| `list()` | Returns `{ name, label, description, parameters, access }` for each host tool this plugin is authorized to call (`"read"`, `"write"`, or `"read_write"`) |
+| `context(target?)` | Returns the current window outline and focused-block (or `target` pane) summary |
+| `call(name, args?)` | Runs host tool `name` and returns an `Awaitable<{ text: string, error: boolean, images?: { { mime: string, data: string } } }>` |
+
+```lua
+tern.tools.call("inspect", { object = "window" }):next(function(res, err, cx)
+	if res and not res.error then
+		tern.log.info(res.text)
 	end
 end)
 ```
@@ -1114,6 +1229,7 @@ running raises `cx is already in use`.
 | `cx.canvas` | [Canvas cx](#canvas-cx) | |
 | `cx.whiteboard` | [Whiteboard cx](#whiteboard-cx) (desktop) | |
 | `cx.docs` | [Documents cx](#documents-cx) (desktop) | |
+| `cx.lsp` | [LSP cx](#lsp-cx) (desktop) | Missing `lsp` permission, relative path or invalid coordinates |
 | `cx:run(pane, text)` | Writes `text` to the pane's program as typed; end with `"\r"` to run a shell command | `no program runs in that pane` |
 | `cx:open(target, how?)` | Tern's own open (routes don't run). With `how`, a path (absolute, `file://`, or relative to the focused pane's directory) opens in a file block placed by `how`. Without `how`, or for a non-path, `target` opens as a link clicked in the focused pane: files in a file block, folders in the Files pane, web links in a browser block or the browser, anything else through the system | ``unknown how `<how>` `` |
 | `cx:new_block(kind, args?, how?, opts?)` | Opens a plugin block of `kind` (`"<plugin>.<id>"`) with `args` on the window's current host, placed by `how` (default `default`), and focuses it (`opts.focus = false` keeps the shown focus). `opts.target`, `opts.dir` and `opts.ratio` [place and size it](#opening-at-a-saved-size) as for `cx.canvas:open`. Returns its pane, or `nil` (no toast: the caller decides) when no Ready plugin there defines `kind` | ``unknown how `<how>` ``; a bad `target`, `dir` or `ratio` |
@@ -1306,6 +1422,36 @@ local pane = cx.docs:open("/tmp/plan.md", {how = "beside"})
 await(cx.docs:edit("/tmp/plan.md", {heading = "Next", append = "- Ship\n"}))
 return await(cx.docs:outline("/tmp/plan.md"))
 ```
+
+### LSP cx
+
+Declare `capabilities = ["lsp"]` at the top level of `plugin.toml`. Once the
+user approves this read-only permission in Settings › Plugins, a query can
+start the configured language server and send it the file's text. The file
+need not be open. Queries use the open buffer, including a new file that
+hasn't been saved. Otherwise they use the text already held for another
+query, or read the file from disk. Positions refer to the revision the
+server sees when the request is sent. Timing out or unloading the plugin
+cancels the request. The server stops when its last file and query close.
+
+```lua
+cx.lsp:definition(path, line, col)                       -- Awaitable<{LspLocation}>
+cx.lsp:references(path, line, col, include_declaration?) -- Awaitable<{LspLocation}>, defaults to true
+cx.lsp:hover(path, line, col)                            -- Awaitable<LspHover?>
+```
+
+Paths are absolute and local. Lines and columns start at one, columns count
+Unicode scalars, and range ends are exclusive. A location is
+`{path, line, col, end_line, end_col}`. If the target file can't be read,
+`col` and `end_col` are absent. Hover returns `nil` for no documentation,
+otherwise `{contents, kind}` (`"markdown"` or `"plaintext"`) with `line`,
+`col`, `end_line` and `end_col` when the server provides a range.
+
+Missing permission, a relative path or a line or column that isn't an integer
+of at least one raises immediately. The awaitable rejects with `code: message`.
+Codes are `disabled`, `no_server`, `not_found`, `not_text`, `bad_position`
+(outside the file), `server_failed`, `timeout`, `canceled`, `closed`,
+`rpc_error`, `unsupported`, `io` and `disconnected`.
 
 ### Canvas cx
 
@@ -1501,7 +1647,9 @@ To reopen a sidebar at the width the user left it, read its share before
 closing it from `cx.session:layout(tab)`: a `TabTree` split's `ratio` is
 its first child's share, so a left sidebar's share is its split's `ratio`
 and a right one's `1 - ratio`. The pane beside still gives way with the
-usual split motion, which `reduce_motion` turns off.
+usual split motion, which `reduce_motion` turns off. To resize a sidebar
+that is still open, write the share back with
+`cx.layout:set_ratio(tab, split.id, ratio)`.
 
 ```lua
 local pane, err = cx.canvas:open({
@@ -1633,9 +1781,11 @@ return `nil`. `TabInfo` additionally includes `session`, `color`, one-based
 `position` and focused `pane`; all four participate in chrome cache invalidation.
 
 `layout(tab)` returns `{tab, root, floats, zoomed, focus}` or `nil`.
-A `TabTree` leaf is `{pane}`; a split is
-`{split = "right"|"down", ratio, [1] = left_or_top, [2] = right_or_bottom}`.
-Each float is `{pane, over, corner = "tl"|"tr"|"bl"|"br"}`. These are split
+A `TabTree` leaf is `{pane, kind}`, `kind` as `pane(id).kind` reports it; a split is
+`{id, split = "right"|"down", ratio, [1] = left_or_top, [2] = right_or_bottom}`,
+its `id` naming that divider for `set_ratio`. Opening or closing panes may
+renumber the splits, so read ids from a fresh `layout(tab)`.
+Each float is `{pane, kind, over, corner = "tl"|"tr"|"bl"|"br"}`. These are split
 trees, not the TSP trees returned by `surface`.
 
 #### Pane reads and trees
@@ -1897,6 +2047,10 @@ end
 label and group. `describe(id)` returns one exact id or errors. `keys()` maps
 effective chords to action-id arrays, preserving focus-resolution priority.
 
+Commands scoped to another block report `available = false`. Inside a plugin
+handler, commands with an `available` callback also report `false`: listing
+them doesn't re-enter the plugin to run that callback.
+
 `cx.actions:run(id_or_exact_label, args?)` returns the same success message as
 Carly's `actions` tool; unknown and ambiguous labels error. `cx:action(name, args?)`
 is the shortcut to the same dispatch. Closing is noninteractive, like Carly's tool.
@@ -1963,16 +2117,37 @@ Operations on a loading or failed notebook raise the real loading/file error.
 ### Agent cx
 
 `cx.agents:list()` returns agents across every session: agent blocks, and shells
-running omp (typed at the prompt; their `command` is `tern.json.null`), both of
-`kind = "agent"`: `{pane, command, model, cwd, state, last_message}`. Unknown
-metadata is `tern.json.null`. Targets accept pane ids or resolve specs such as
-`"@focused"` and an agent title.
+running omp (typed at the prompt; they have no `command`), both of
+`kind = "agent"`: `{pane, command, model, cwd, state, last_message, pid,
+omp_session_file}`. Unknown metadata is absent (`nil`). `pid` is the integer PID
+of the live local PTY child. It is `nil` for remote panes, panes without a live
+local child, and local daemons that have not reported a PID. If the agent was
+started from an existing shell, the PID identifies the shell, not necessarily
+the agent. `omp_session_file` is the session file an omp agent reported, a path
+on the pane's host and the one `tern inspect --json` lists; other agents have
+none. Targets accept pane ids, handles returned by `cx.agents:get`, and resolve
+specs such as `"@focused"` or an agent title. From a shell, `tern agents --json`
+prints the same rows, `tern agents transcript AGENT` an agent's messages, and
+`tern agents wait AGENT` waits until it is idle.
 
 - `start({prompt, cwd, command?, how?}) -> pane`: opens like New agent block;
   omitted command and placement use settings. `how` is `"split"`, `"tab"` or
   `"replace_if_alone"`. The window submits the prompt once input is ready, even
   after the launching VM resets.
-- `ask(agent, text)`: pastes one prompt and presses Enter; requires ready input.
+- `ask(agent, text)`: dispatches one prompt when ready or queues it until the
+  pane is ready. Returns no value; raises if the prompt cannot be admitted.
+- `try_ask(agent, text) -> {status: string}`: same dispatch and queue behavior,
+  with a locale-independent admission status:
+  - `"accepted"`: Tern dispatched the prompt. This does not mean the agent
+    acknowledged it or started a turn.
+  - `"queued"`: Tern is holding the prompt until the pane is ready.
+  - `"busy"`: the pane already has a pending prompt, including one just
+    dispatched whose turn has not started yet. The new prompt is not retained.
+  - `"exited"`: the agent has exited or the target no longer names a pane.
+    The new prompt is not retained.
+
+  Invalid arguments, blank prompts, non-agent panes, and unsupported delivery
+  still raise. Use `wait` to observe the turn after admission.
 - Desktop `wait(agent, {timeout?}) -> Awaitable<string?>`: waits until idle, returning
   the last assistant text. Timeout is milliseconds (default 30000). Gone/exited
   agents and timeout reject. Queued/submitted input is not prematurely idle.
@@ -1980,7 +2155,8 @@ metadata is `tern.json.null`. Targets accept pane ids or resolve specs such as
   TSP chat. Roles are `"user"`/`"assistant"`; thinking/chrome are excluded, tool
   call metadata/output is retained. Default last=50, max=1000; zero is empty.
   Non-omp agents have no structured transcript.
-- `interrupt(agent)`: Ctrl-C, preserving the block.
+- `interrupt(agent)`: stops the current turn, preserving the block: omp as its
+  composer's Stop does, keeping the draft; any other agent by Ctrl-C.
 - `stop(agent)`: closes the block and ends its program without a confirmation.
 
 Working/idle comes from progress OSC 9;4; paused progress or an ask overlay is
@@ -1997,9 +2173,10 @@ return {answer = answer, messages = cx.agents:transcript(pane, {last = 4})}
 
 `cx.git` operates on local repositories through the same configured engine as
 git blocks. A target is a descriptor returned by `repo`, a path, a local pane id,
-or a `cx.session:resolve`-style spec such as `"@focused"`. All methods return
-Awaitables: Carly uses `await(...)`; plugins use `:next(function(result, err, cx)
-... end)`. Failures reject with git's error; resetting a VM drops late answers.
+or a `cx.session:resolve`-style spec such as `"@focused"`. All methods but
+`review` and `annotate` return Awaitables: Carly uses `await(...)`; plugins use
+`:next(function(result, err, cx) ... end)`. Failures reject with git's error;
+resetting a VM drops late answers.
 
 | Method | Result / meaning |
 | --- | --- |
@@ -2015,9 +2192,12 @@ Awaitables: Carly uses `await(...)`; plugins use `:next(function(result, err, cx
 | `stash_push(repo, {message?})` | Stash tracked and untracked changes |
 | `stash_pop(repo, {index?})` | Apply and drop a stash, newest first with zero-based index (default 0) |
 | `open(repo, {how?})` | Git pane id; native placement vocabulary, default reuses a block in the tab |
+| `review(pane)` | What a review block shows now, or `nil` for a missing or remote pane or one that is not a review |
+| `annotate(pane, {repo?, source?, notes?, files?})` | Synchronously replaces this plugin's [Git annotations](#git-annotations) on a local Git or Review pane |
 
 `diff` cannot combine `staged = true` and `rev`. Mutations share the git block's
 serialized worker, undo journal and refresh of every open block on the root.
+The `git_changed` event tells when a repository a git view shows changed.
 
 ```lua
 local repo = await(cx.git:repo("@focused"))
@@ -2026,6 +2206,100 @@ await(cx.git:stage(repo, {"src/main.rs"}))
 local patch = await(cx.git:diff(repo, {staged = true}))
 local pane = await(cx.git:open(repo, {how = "tab"}))
 ```
+
+`review` answers at once, so a command can act on the lines the user picked:
+
+```lua
+local r = cx.git:review("@focused")
+if r and r.lines then
+	tern.log.info(r.path, r.lines.side, r.lines.from, r.lines.to)
+end
+```
+
+| Field | Meaning |
+| --- | --- |
+| `repo` | The repository's root: the `root` of `repo(target)` and the `repo` of `git_changed` |
+| `source` | What is compared, by `kind`: `worktree` (`side`: `unstaged` or `staged`), `branch` (`tip`, and `base` when one was chosen), `commit` (`commit`) or `range` (`oldest`, `newest`) |
+| `path` | The open file, or `nil`, also while a source just switched to is still being read |
+| `lines` | The picked lines, else the cursor's line: `side` (`old` or `new`), `from`, `to`, and `quote`, the text of line `to`. `nil` when `path` is, when the open file shows no text diff, while its Markdown shows rendered, and in its history |
+| `viewed` | Paths marked reviewed in what is compared |
+
+The `review_changed` event tells when to read again: it fires when any of
+these but `lines` changed.
+
+#### Git annotations
+
+A window plugin can add inline notes to diff lines and short badges to rows in
+the Git file list. Pass a pane id or `cx.session:resolve`-style spec, not a
+repository descriptor. `annotate` returns `true` when the replacement is
+accepted, or `false` for a missing, non-Git or remote pane or a `repo` or
+`source` mismatch. Carly cannot call it.
+
+```lua
+local r = assert(cx.git:review("@focused"))
+cx.git:annotate("@focused", {
+	repo = r.repo,
+	source = {kind = "worktree", side = "unstaged"},
+	notes = {
+		{path = "src/main.rs", id = "check", side = "new", from = 40, to = 42,
+		 title = "Empty input", text = "Check that this handles empty input.", tone = "warning"},
+	},
+	files = {["src/main.rs"] = {badge = "1"}},
+})
+```
+
+Each call replaces only your plugin's notes and badges on that pane; `{}` clears
+both. Invalid input raises a Lua error. Neither an error nor `false` changes
+the previous annotations. Annotations are not saved to Git, posted as review
+comments, or shared between panes. They survive switching files or sources on
+the same pane, but go away when the pane closes, switches repositories, or the
+plugin unloads. Whole-file and rendered Markdown views show no notes.
+
+- `notes` is an array of up to 256 notes, in display order at the same line.
+  Each `id` is nonempty and unique in the call (up to 128 bytes). `side`
+  (`"old"` or `"new"`), `from` and `to` name lines as `lines` of `review`
+  does: 1-based and inclusive. The note shows under line `to`; `from` is
+  optional and cannot be after it. Optional `title` is plain single-line text
+  up to 200 bytes, with no control characters. `text` must not be blank and is
+  at most 2048 bytes; `tone` is `"info"` (the default), `"warning"` or
+  `"error"`. A note on a folded line appears when that line is revealed.
+- `files` maps up to 512 paths to `{badge = "…"}`. Badges are one to eight
+  characters with no control characters or line breaks.
+- Use the literal repository-relative path shown in the file list (the new path
+  for a rename), at most 4096 bytes, with `/` between components.
+
+A result that arrives late may find the pane on something else. Supply `repo`,
+the root of the repository it is about, and `source`, what it compares; both
+take what `review` answered as it is. Without `repo`, `{kind = "worktree"}`
+matches the working tree of whichever repository the pane shows by then.
+`repo` is an absolute path, compared with the root as `review`, `repo` and
+`git_changed` name it. `source` is one of:
+
+| Source | Shape |
+| --- | --- |
+| Working tree | `{kind = "worktree"}` for either side; add `side = "staged"` or `side = "unstaged"` for one |
+| Commit | `{kind = "commit", commit = "<full commit id>"}` |
+| Range | `{kind = "range", oldest = "<full commit id>", newest = "<full commit id>"}` |
+| Branch review | `{kind = "branch", tip = "<ref>"}` for any base; add `base = "<ref>"` to require the explicitly selected base |
+
+Identifiers match exactly; `annotate` does not resolve refs or expand
+abbreviations. In Review changes, the guard checks the selected source and
+worktree side, even while the old diff remains open. In a regular Git pane it
+checks the open file's original diff source (not a commit picked in file
+history); with no file open it checks the selected commit, range or local
+working tree. With only the working tree selected, there is no active side:
+omit `side` to match both lists, or open a staged or unstaged diff to match a
+specific side. A linked worktree's inspector in another repository's pane
+does not qualify.
+
+Guarded notes and badges show only in a matching diff or file list, and
+reappear when you switch back. File history does not show guarded notes.
+Without `source`, notes match the path, side and line in any displayed diff
+and badges match the path in any of that pane's changed-file lists.
+
+Clicking an inline note, or pressing Enter with a review's line cursor on it
+(↓ and ↑ step onto notes), sends your plugin an
+[`annotation`](events.md#annotation) event with `act = "click"` and its `path`.
 
 ### Settings cx
 
@@ -2280,6 +2554,7 @@ declare extern type LayoutCx with
 	function park(self, pane: number): (boolean, string?)
 	function unpark(self, pane: number, reveal: Reveal?): (boolean, string?)
 	function even(self, tab: number): ()
+	function set_ratio(self, tab: number, split: number, ratio: number): boolean
 	function name_tab(self, tab: number, name: string?): ()
 	function color_tab(self, tab: number, color: TabColor?): ()
 	function order_tab(self, tab: number, position: number): ()
@@ -2346,7 +2621,12 @@ block elsewhere, `move`, `move_to_tab`, `move_to_new_tab`, `float` with `over`,
 `arrange` and `focus` all take it straight from the deck. A parked block has
 `parked = true` and no `tab`.
 
-`even` equalizes splits by tab id. `name_tab` clears the explicit title for
+`even` equalizes splits by tab id. `set_ratio(tab, split, ratio)` sets the
+`ratio` of the split with that `id` in tab `tab` (any tab, not only the
+active one), clamped so every pane keeps its minimum size as a dragged
+divider is; it returns `false` when the tab has no such split, and a ratio
+not strictly between 0 and 1 raises ``ratio must be between 0 and 1``.
+`name_tab` clears the explicit title for
 nil/blank; `color_tab` clears for nil; both raise for a tab that does not
 exist, naming the session's tabs. `order_tab` uses a one-based session
 position. `rename_session` refuses a blank name or unknown session.

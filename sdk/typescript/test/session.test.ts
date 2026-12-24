@@ -13,6 +13,7 @@ import {
    type Session,
    type SessionInput,
 } from '../src/index.js';
+import { InputParser, MAX_INPUT_MESSAGE, type InputItem } from '../src/input.js';
 import { HELLO, Terminal, tsp, type Script } from './terminal.js';
 
 /** Connects over a scripted terminal. */
@@ -588,11 +589,9 @@ describe('input', () => {
       }
       expect(clicks.map(c => c.values)).toEqual([{ size: 'l' }]);
       expect(menus).toEqual(['rerun', 'copy']);
-      expect(seen.map(i => (i.type === 'key' ? i.key.name : i.event.ev))).toEqual([
-         'a',
-         'action',
-         'b',
-      ]);
+      expect(
+         seen.map(i => (i.type === 'key' ? i.key.name : i.type === 'event' ? i.event.ev : i.type))
+      ).toEqual(['a', 'action', 'b']);
       await session.close();
    });
 
@@ -641,6 +640,206 @@ describe('input', () => {
       term.input.type('z');
       const input = await session.next();
       expect(input?.type === 'key' && input.key.name).toBe('z');
+      await session.close();
+   });
+});
+
+describe('clipboard input', () => {
+   const enc = new TextEncoder();
+   const bytes = (text: string): Uint8Array => enc.encode(text);
+   const hex = (data: Uint8Array): string => Buffer.from(data).toString('hex');
+
+   /** Joins neighbouring `keys` items so chunk boundaries don't affect comparison. */
+   function normalize(items: readonly InputItem[]): InputItem[] {
+      const out: InputItem[] = [];
+      for (const item of items) {
+         const last = out[out.length - 1];
+         if (item.type === 'keys' && last?.type === 'keys') {
+            const joined = new Uint8Array(last.bytes.length + item.bytes.length);
+            joined.set(last.bytes);
+            joined.set(item.bytes, last.bytes.length);
+            out[out.length - 1] = { type: 'keys', bytes: joined };
+         } else {
+            out.push(item);
+         }
+      }
+      return out;
+   }
+
+   test('InputParser splits BEL- and ST-terminated packets and keeps surrounding keys', () => {
+      const parser = new InputParser();
+      const stream = bytes('a\x1b]5522;type=read;Zm9v\x07b\x1b]5522;\x1b\\c');
+      expect(parser.feed(stream)).toEqual([
+         { type: 'keys', bytes: bytes('a') },
+         { type: 'clipboard', bytes: bytes('type=read;Zm9v') },
+         { type: 'keys', bytes: bytes('b') },
+         { type: 'clipboard', bytes: bytes('') },
+         { type: 'keys', bytes: bytes('c') },
+      ]);
+   });
+
+   test('every feed split and byte-by-byte feeds yield identical items', () => {
+      const stream = bytes('x\x1b]5522;你好\x07y\x1b]5522;raw\x1b\\z');
+      const expected: InputItem[] = [
+         { type: 'keys', bytes: bytes('x') },
+         { type: 'clipboard', bytes: bytes('你好') },
+         { type: 'keys', bytes: bytes('y') },
+         { type: 'clipboard', bytes: bytes('raw') },
+         { type: 'keys', bytes: bytes('z') },
+      ];
+      for (let cut = 1; cut < stream.length; cut++) {
+         const parser = new InputParser();
+         const items = [
+            ...parser.feed(stream.subarray(0, cut)),
+            ...parser.feed(stream.subarray(cut)),
+         ];
+         expect(normalize(items)).toEqual(expected);
+      }
+      const drip = new InputParser();
+      const dripped: InputItem[] = [];
+      for (let i = 0; i < stream.length; i++) dripped.push(...drip.feed(stream.subarray(i, i + 1)));
+      expect(normalize(dripped)).toEqual(expected);
+   });
+
+   test('flush releases undecided prefixes but keeps open recognized packets', () => {
+      const partial = new InputParser();
+      expect(partial.feed(bytes('k\x1b]552'))).toEqual([{ type: 'keys', bytes: bytes('k') }]);
+      expect(partial.pending).toBe(true);
+      expect(partial.flush()).toEqual([{ type: 'keys', bytes: bytes('\x1b]552') }]);
+      expect(partial.pending).toBe(false);
+
+      const open = new InputParser();
+      expect(open.feed(bytes('\x1b]5522;abc'))).toEqual([]);
+      expect(open.flush()).toEqual([]);
+      expect(open.pending).toBe(true);
+      expect(open.feed(bytes('\x07tail'))).toEqual([
+         { type: 'clipboard', bytes: bytes('abc') },
+         { type: 'keys', bytes: bytes('tail') },
+      ]);
+   });
+
+   test('OSC 52 and bracketed pastes stay keys', () => {
+      const parser = new InputParser();
+      const stream = bytes('\x1b]52;c;AAAA\x07\x1b[200~\x1b]5522;x\x07\x1b[201~');
+      expect(normalize(parser.feed(stream))).toEqual([{ type: 'keys', bytes: stream }]);
+   });
+
+   test('oversized clipboard packets are dropped and parsing recovers', () => {
+      const parser = new InputParser();
+      expect(parser.feed(bytes('\x1b]5522;'))).toEqual([]);
+      const huge = new Uint8Array(MAX_INPUT_MESSAGE + 1).fill(0x61);
+      expect(parser.feed(huge)).toEqual([]);
+      expect(parser.feed(bytes('\x07\x1b]5522;ok\x07z'))).toEqual([
+         { type: 'clipboard', bytes: bytes('ok') },
+         { type: 'keys', bytes: bytes('z') },
+      ]);
+   });
+
+   test('a key breaks off an unterminated clipboard packet at every split', () => {
+      const packet = '\x1b]5522;type=read;Zm9v';
+      for (const key of ['\x03', '\r', '\x7f', '\x1b[99;5u', '\x1bx']) {
+         const stream = bytes(`${packet}${key}q\x1b]5522;ok\x07`);
+         for (let cut = 7; cut <= stream.length; cut++) {
+            const parser = new InputParser();
+            const items = parser.feed(stream.subarray(0, cut));
+            if (cut <= packet.length + 1) expect(parser.flush()).toEqual([]);
+            items.push(...parser.feed(stream.subarray(cut)));
+            expect(normalize(items)).toEqual([
+               { type: 'keys', bytes: bytes(`${key}q`) },
+               { type: 'clipboard', bytes: bytes('ok') },
+            ]);
+         }
+      }
+   });
+
+   test('a key breaks off an oversized unterminated clipboard packet', () => {
+      const parser = new InputParser();
+      parser.feed(bytes('\x1b]5522;'));
+      expect(parser.feed(new Uint8Array(MAX_INPUT_MESSAGE + 1).fill(0x61))).toEqual([]);
+      expect(parser.feed(bytes('\x03'))).toEqual([{ type: 'keys', bytes: bytes('\x03') }]);
+   });
+
+   test('an unterminated clipboard packet lets Ctrl+C through and is dropped after quiet', async () => {
+      const { term, session } = await connected();
+      const name = async (): Promise<string> => {
+         const input = await session.next();
+         return input?.type === 'key'
+            ? `${input.key.ctrl ? 'ctrl+' : ''}${input.key.name}`
+            : 'other';
+      };
+      term.input.type('\x1b]5522;type=read;Zm9v');
+      term.input.type('\x03');
+      expect(await name()).toBe('ctrl+c');
+      // The packet's last byte is an Escape press: the only key to come out.
+      term.input.type('\x1b]5522;type=read;Zm9v\x1b');
+      expect(await name()).toBe('escape');
+      term.input.type('q');
+      expect(await name()).toBe('q');
+      await session.close();
+   });
+
+   test('Session delivers binary and text clipboard packets in key order', async () => {
+      const { term, session } = await connected();
+      term.input.type('a\x1b]5522;type=read;Zm9v\x07b');
+      term.input.emit(
+         'data',
+         new Uint8Array([0x1b, 0x5d, 0x35, 0x35, 0x32, 0x32, 0x3b, 0x80, 0xff, 0x3b, 0x07, 0x63])
+      );
+      term.input.type('\x1b]5522;tail\x1b\\d');
+      const seen: SessionInput[] = [];
+      for (let i = 0; i < 7; i++) {
+         const input = await session.next();
+         if (input) seen.push(input);
+      }
+      expect(
+         seen.map(i => {
+            if (i.type === 'clipboard') return { type: i.type, hex: hex(i.bytes) };
+            if (i.type === 'key') return { type: i.type, name: i.key.name };
+            return { type: i.type };
+         })
+      ).toEqual([
+         { type: 'key', name: 'a' },
+         { type: 'clipboard', hex: hex(bytes('type=read;Zm9v')) },
+         { type: 'key', name: 'b' },
+         { type: 'clipboard', hex: hex(new Uint8Array([0x80, 0xff, 0x3b])) },
+         { type: 'key', name: 'c' },
+         { type: 'clipboard', hex: hex(bytes('tail')) },
+         { type: 'key', name: 'd' },
+      ]);
+      await session.close();
+   });
+
+   test('Session delivers a pending Escape before any message and keeps the next key plain', async () => {
+      const { term, session } = await connected();
+      const messages = [
+         '\x1b[?62;52;c',
+         `\x1b_tsp;r;${JSON.stringify(HELLO)}\x1b\\`,
+         '\x1b_tsp;e;{"ev":"ack","sf":"s1","s":1}\x1b\\',
+      ];
+      for (const message of messages) {
+         term.input.type(`\x1b${message}x`);
+         const seen: string[] = [];
+         for (let i = 0; i < 2; i++) {
+            const input = await session.next();
+            if (input?.type === 'key') seen.push(`${input.key.alt ? 'alt+' : ''}${input.key.name}`);
+         }
+         expect(seen).toEqual(['escape', 'x']);
+      }
+      await session.close();
+   });
+
+   test('Session delivers a pending Escape before a clipboard packet and keeps the next key plain', async () => {
+      const { term, session } = await connected();
+      term.input.type('\x1b');
+      term.input.type('\x1b]5522;clip\x07x');
+      const seen: string[] = [];
+      for (let i = 0; i < 3; i++) {
+         const input = await session.next();
+         if (input?.type === 'key') seen.push(`${input.key.alt ? 'alt+' : ''}${input.key.name}`);
+         else if (input?.type === 'clipboard') seen.push(`clip:${hex(input.bytes)}`);
+         else seen.push('other');
+      }
+      expect(seen).toEqual(['escape', `clip:${hex(bytes('clip'))}`, 'x']);
       await session.close();
    });
 });
@@ -875,6 +1074,29 @@ describe('helpers', () => {
          values: { size: 'l', tags: ['a'] },
       });
       expect(term.output.bodies('x')).toEqual([{ id: 's1', keep: true }]);
+   });
+
+   test('ask ignores clipboard packets while waiting for submit', async () => {
+      const term = new Terminal();
+      const answer = ask(
+         [html.form(html.button({ key: 'go', actions: { click: 'submit' } }, 'Create'))],
+         { env: {}, input: term.input, output: term.output }
+      );
+      await term.settle(20);
+      term.input.type('\x1b]5522;type=read;Zm9v\x07');
+      term.event({
+         ev: 'action',
+         sf: 's1',
+         id: 'main.0.go',
+         act: 'submit',
+         values: { size: 'l' },
+      });
+      expect(await answer).toEqual({
+         type: 'answer',
+         id: 'main.0.go',
+         act: 'submit',
+         values: { size: 'l' },
+      });
    });
 
    test('ask returns null on Escape and Ctrl+C', async () => {

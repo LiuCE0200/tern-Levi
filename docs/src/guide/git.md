@@ -58,6 +58,7 @@ In a git block or the Files pane's git tabs:
 | ⌥↓ ⌥↑ (also ⌃↓ ⌃↑) | Next and previous hunk |
 | ] [ | Next and previous file |
 | Space | Peek at the selected commit or file |
+| Enter | Click the plugin's note the line cursor is on, in Review changes |
 | z, ⇧z | Show more context, or all of it |
 | w | Wrap lines, or select the working tree |
 | e | Edit the file |

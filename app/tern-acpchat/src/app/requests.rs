@@ -22,8 +22,9 @@ pub(super) enum Pending {
 	Load(acp::SessionId),
 	/// `session/resume` of this session.
 	Resume(acp::SessionId),
-	/// `session/fork`.
-	Fork,
+	/// `session/fork`; a rewind's keeps this many transcript entries should
+	/// the agent refuse to cut the session.
+	Fork(Option<usize>),
 	/// `session/list`, to continue the newest session.
 	Newest,
 	/// `session/list`, for the sessions picker.
@@ -50,6 +51,8 @@ pub(super) enum Pending {
 	Close,
 	/// `logout`.
 	Logout,
+	/// `quota/status`: the account's quota snapshot.
+	QuotaStatus,
 	/// The legacy `session/set_model` to `model`; once it is answered,
 	/// thought level `effort` (the model switcher's).
 	SetLegacyModel {
@@ -97,10 +100,14 @@ impl Waiting {
 		}
 	}
 
-	/// What cancelling ends it.
+	/// What ends it before the user answers.
 	pub(super) fn scope(&self) -> Scope {
 		match self {
-			Self::Permission(..) | Self::CursorAsk(..) | Self::CursorPlan(..) => Scope::Turn,
+			Self::Permission(_, request) => Scope::Call {
+				session: request.session_id.clone(),
+				call:    request.tool_call.tool_call_id.clone(),
+			},
+			Self::CursorAsk(..) | Self::CursorPlan(..) => Scope::Turn,
 			Self::Ask(_, _, form) => Scope::of(&form.scope),
 			Self::Link(_, _, url) => Scope::of(&url.scope),
 		}
@@ -124,9 +131,17 @@ impl Waiting {
 /// its sheet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Scope {
-	/// Whatever turn runs: a permission or one of Cursor's blocking asks
-	/// (they may come from a subagent's session).
+	/// Whatever turn runs: one of Cursor's blocking asks (they may come from a
+	/// subagent's session).
 	Turn,
+	/// A permission's tool call, which may be of a subagent's session, and
+	/// whatever turn runs.
+	Call {
+		/// The session the call belongs to.
+		session: acp::SessionId,
+		/// The call.
+		call:    acp::ToolCallId,
+	},
 	/// An elicitation scoped to this session (or one of its tool calls).
 	Session(String),
 	/// An elicitation scoped to our request with this id.
@@ -150,7 +165,7 @@ impl Scope {
 	/// Whether cancelling `cancel` ends it.
 	pub(super) fn ends(&self, cancel: &Cancel<'_>) -> bool {
 		match self {
-			Self::Turn => cancel.session.is_some(),
+			Self::Turn | Self::Call { .. } => cancel.session.is_some(),
 			Self::Session(s) => cancel.session == Some(s.as_str()),
 			Self::Request(id) => cancel.requests.contains(id),
 			Self::Unscoped => false,
@@ -235,7 +250,7 @@ pub(super) struct Shown {
 	pub(super) key:     String,
 	/// Which sheet.
 	pub(super) sheet:   Sheet,
-	/// What cancelling ends it.
+	/// What ends it before the user answers.
 	pub(super) scope:   Scope,
 	/// What the program status says the turn waits on, and its message.
 	pub(super) blocker: (osc::Kind, String),
@@ -323,14 +338,23 @@ impl Requests {
 	}
 
 	/// Forgets our requests in flight `picks` chooses, withdrawing each from
-	/// `client` when it runs: their answers are ignored.
-	pub(super) fn forget(&mut self, client: Option<&Client>, picks: impl Fn(&Pending) -> bool) {
-		let stale = self.pending.extract_if(|_, r| picks(&r.what));
-		for (id, _) in stale {
-			if let Some(client) = client {
+	/// `client` when it runs. Their answers are ignored; the caller closes
+	/// agent requests scoped to the returned ids.
+	pub(super) fn forget(
+		&mut self,
+		client: Option<&Client>,
+		picks: impl Fn(&Pending) -> bool,
+	) -> Vec<u64> {
+		let mut ids = Vec::new();
+		for (id, _) in self.pending.extract_if(|_, r| picks(&r.what)) {
+			if !self.abandoned.remove(&id)
+				&& let Some(client) = client
+			{
 				client.cancel_request(id);
 			}
+			ids.push(id);
 		}
+		ids
 	}
 
 	/// Queues agent request `waiting` for its sheet.

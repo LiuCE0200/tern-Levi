@@ -293,6 +293,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	}
 	let modeless = p.get("modal") == Some(&Value::Bool(false));
 	ps.modeless = modeless;
+	ps.select_only = cx.env.phone && p.str("tap") == Some("select");
 	ui.toggle_class(root, "pk-inline", modeless);
 	for results in [dom.rows, dom.tiles] {
 		ui.set_attr(results, "data-preserve-focus", modeless);
@@ -660,6 +661,12 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 					*slot = Entry::Item(id);
 				}
 			}
+			// A filled span may be evicted before it comes back into view.
+			ps.asked.take_if(|span| {
+				entries
+					.get(span.clone())
+					.is_none_or(|rows| !rows.contains(&Entry::Pending))
+			});
 			entries
 		} else if p.get("order").is_some() {
 			order
@@ -832,7 +839,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 		picker_level::draw(ui, lv, p.obj("level"));
 	}
 	if let Some(ph) = &mut ps.phone {
-		picker_phone::render(ui, ph, &ps.drawn, p.get("level").is_some());
+		picker_phone::render(ui, ph, &ps.drawn, p.get("level").is_some(), cx.surface.speaks_omp());
 		// Inherit the keyboard from a typed command at the same detent as
 		// a tap on Search. Later frames must respect a drag back down.
 		if opened && cx.env.focused && query.is_some() && size == "md" && !modeless {
@@ -1313,7 +1320,7 @@ fn draw_scopes(
 				} else {
 					reason.clone()
 				};
-				Some(format!("{reason}  ⏎"))
+				Some(format!("{reason}  {}", stencil_kit::named_chord(&["enter"])))
 			},
 			None if rail => Some(format!("{plain}{}", scope.count_text())),
 			None => None,
@@ -1548,7 +1555,7 @@ fn draw_tabs(
 			.copied()
 			.find(|&n| ui.attr(n, "part").and_then(|v| v.text()).as_deref() == Some("icon"))
 		{
-			ui.add_class(icon, "ico");
+			chips::fit_icon(ui, icon);
 		}
 		let slot = ui
 			.children(button)

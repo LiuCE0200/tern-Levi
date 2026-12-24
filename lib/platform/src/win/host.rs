@@ -128,6 +128,12 @@ impl Host {
 		self.shared.is_fullscreen()
 	}
 
+	/// Whether the system rounds the window's corners (Windows 11). Windows 10
+	/// leaves them square, so what lies against them should be square too.
+	pub fn rounds_corners(&self) -> bool {
+		frame::rounds_corners()
+	}
+
 	/// Always 0: no system controls sit in the app's topbar (the native
 	/// caption's are above it; with the custom frame the app draws its own).
 	pub const fn traffic_lights_inset(&self) -> f64 {

@@ -61,7 +61,7 @@ fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
 		..Window::default()
 	};
 	app.plugins.rebuild();
-	let button = |id: &str, title: &str, icon: &str| FilesButton {
+	let button = |id: &str, title: &str, icon: &str| PaneButton {
 		plugin: String::from("probe"),
 		id:     id.to_owned(),
 		title:  title.to_owned(),
@@ -141,7 +141,12 @@ fn locale_change_updates_lua_and_invalidates_cached_chrome() {
 		assert_eq!(app.plugins.commands()[0].description.as_deref(), Some("مرحبا!"));
 		assert_eq!(app.plugins.files_buttons().len(), 1);
 		assert_eq!(app.plugins.files_buttons()[0].title, "مرحبا");
-		let chords = app.plugins.binds().iter().map(|(chord, _)| chord.as_str());
+		let chords = app
+			.plugins
+			.keys()
+			.binds
+			.iter()
+			.map(|(chord, _)| chord.as_str());
 		assert!(chords.eq(["Alt+2", "Alt+3"]));
 
 		let fr = Locale::parse("fr").expect("French locale");
@@ -365,6 +370,38 @@ fn heard(plugin: &WindowPlugin) -> Vec<String> {
 		.sequence_values::<String>()
 		.collect::<mlua::Result<_>>()
 		.unwrap()
+}
+
+#[test]
+fn git_annotation_clicks_deliver_the_path_only_to_the_note_owner() {
+	let dir = tempfile::tempdir().unwrap();
+	let entry = r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("annotation", function(ev, cx)
+			table.insert(heard, `{ev.pane}:{ev.id}:{ev.act}:{ev.path or "-"}`)
+			return true
+		end)
+		tern.on("annotation", function()
+			table.insert(heard, "unexpected second handler")
+		end)
+	"#;
+	let mut app =
+		event_app(vec![start(dir.path(), "other", entry), start(dir.path(), "owner", entry)]);
+	let pane = app.session.focus_id().unwrap();
+	super::super::notes::git_event(&mut app, pane, "owner", "git", "src/[odd].rs");
+	super::super::notes::event(
+		&mut app,
+		pane,
+		"owner",
+		"surface",
+		tern_surface::notes::NoteAct::Leave,
+	);
+	assert!(heard(&app.plugins.registry.plugins[0]).is_empty());
+	assert_eq!(heard(&app.plugins.registry.plugins[1]), [
+		format!("{}:git:click:src/[odd].rs", lua_id(pane)),
+		format!("{}:surface:leave:-", lua_id(pane)),
+	]);
 }
 
 #[test]
@@ -735,6 +772,259 @@ fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
 	assert_eq!(shown(&app).len(), before + 1);
 }
 
+#[test]
+fn the_composers_review_chip_asks_overrides_before_opening_a_review() {
+	use crate::view::surface::{Ask, answer};
+
+	let repo = tempfile::tempdir().expect("repo");
+	let init = std::process::Command::new("git")
+		.args(["init", "-q"])
+		.current_dir(repo.path())
+		.status()
+		.expect("git");
+	assert!(init.success());
+	let mut app = Tern::new(Session::new(Settings::default(), repo.path().to_path_buf(), true));
+	let pane = app.session.focus_id().expect("focused pane");
+	// Clicks the chip: whether a review shows then, and the toasts.
+	let click = |app: &mut Tern| {
+		answer(app, vec![Ask::ReviewChanges { pane }]);
+		app.render();
+		let ui = &app.ui;
+		let toasts: Vec<String> = ui
+			.children(ui.body())
+			.iter()
+			.copied()
+			.filter(|&node| ui.has_class(node, "toast"))
+			.map(|node| ui.text_content(node))
+			.collect();
+		(app.session.glimpse().is_some(), toasts)
+	};
+	assert_eq!(click(&mut app), (true, vec![]), "Tern's review opens without a plugin");
+	assert_eq!(click(&mut app), (false, vec![]), "and closes again");
+
+	let dir = tempfile::tempdir().expect("tmp");
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local asked = 0
+		tern.override("review_changes", function(cx)
+			asked += 1
+			cx:toast("info", "asked " .. asked)
+			return asked == 1
+		end)
+	"#,
+	);
+	let (open, toasts) = click(&mut app);
+	assert!(!open, "the plugin took the review over");
+	assert_eq!(toasts, ["asked 1"]);
+	let (open, toasts) = click(&mut app);
+	assert!(open, "the plugin declined, so Tern's review opens");
+	assert_eq!(toasts.last().map(String::as_str), Some("asked 2"));
+}
+
+#[test]
+fn a_command_can_only_name_its_own_plugins_blocks() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		for _, block in {"other.view", "probe.", "probe.bad.id"} do
+			local ok, err = pcall(tern.command, {
+				id = "next", title = "Next", block = block, run = function() end,
+			})
+			assert(not ok and string.find(tostring(err), block, 1, true))
+		end
+	"#,
+	);
+	assert!(app.plugins.commands().is_empty());
+}
+
+#[test]
+fn a_scoped_command_is_available_and_runs_only_in_its_block() {
+	use stencil_ui::{Key, KeyPress, Modifiers};
+
+	use crate::view::{keymap, keys};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local ran = "idle"
+		tern.chrome.window_title(function() return ran end)
+		tern.command({id = "next", title = "Next", block = "probe.view", run = function()
+			ran = "ran"
+			tern.chrome.refresh()
+		end})
+		tern.bind("j", "plugin.probe.next")
+	"#,
+	);
+	let name = "plugin.probe.next";
+	assert_eq!(app.plugins.scope(name), Some("probe.view"));
+	let _ = keymap::apply(&app.session.settings, app.plugins.keys());
+	let j = KeyPress::new(Key::Char('j'), Modifiers::default());
+	assert_eq!(keys::resolve(&app, &j), None);
+	assert!(palette_commands(&mut app, None).is_empty());
+	assert_eq!(palette_commands(&mut app, Some("probe.view"))[0].action, name);
+	let available = |app: &mut Tern| {
+		cx::actions::list(app, None)
+			.into_iter()
+			.find(|row| row["id"] == name)
+			.expect("command")["available"]
+			== true
+	};
+	assert!(!available(&mut app));
+	assert!(!run_action(&mut app, name));
+	let win = WinInput::of(&app.session);
+	assert_eq!(app.plugins.window_title(&win).as_deref(), Some("idle"));
+
+	let pane = app.session.focus_id().expect("focused pane");
+	app.session.pane_mut(pane).expect("pane").plugin = Some(crate::session::PluginPane {
+		kind:       "probe.view".into(),
+		args:       Vec::new(),
+		title:      "Probe".into(),
+		icon:       "puzzle".into(),
+		fullscreen: false,
+	});
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	let input = app.stage.grid(&app.ui, pane).expect("pane grid").input();
+	app.ui.focus(input);
+	assert!(available(&mut app));
+	assert_eq!(
+		keys::resolve(&app, &j),
+		Some(keys::Resolved::Run(keymap::Action::Plugin(name.into())))
+	);
+	assert!(run_action(&mut app, name));
+	assert_eq!(app.plugins.window_title(&win).as_deref(), Some("ran"));
+
+	crate::view::tabbar::focus_tabs(&mut app);
+	assert_eq!(app.session.focus_id(), Some(pane));
+	assert_eq!(keys::resolve(&app, &j), None);
+	assert!(!run_action(&mut app, name));
+	let block = focused_block(&app).map(str::to_owned);
+	assert!(palette_commands(&mut app, block.as_deref()).is_empty());
+	let _ = keymap::apply(&app.session.settings, &PluginKeys::default());
+}
+
+#[test]
+fn a_command_scoped_to_a_built_in_block_runs_only_there() {
+	use stencil_git::repos::Place;
+	use stencil_ui::Tag;
+
+	use crate::session::file::Where;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		for _, block in {"git", "file"} do
+			tern.command({id = block, title = block, block = block, run = function() end})
+		end
+	"#,
+	);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let runs = |app: &mut Tern| {
+		["git", "file"].map(|id| {
+			let block = focused_block(app).map(str::to_owned);
+			let listed = palette_commands(app, block.as_deref())
+				.iter()
+				.any(|c| c.action == format!("plugin.probe.{id}"));
+			let ran = run_action(app, &format!("plugin.probe.{id}"));
+			assert_eq!(listed, ran, "{id}: the palette lists what runs");
+			ran
+		})
+	};
+	app.render();
+	assert_eq!(runs(&mut app), [false, false], "a terminal");
+
+	let git = app
+		.session
+		.new_git(Place::local(dir.path().to_path_buf()), Where::Beside);
+	app.session.focus(git);
+	app.render();
+	crate::view::stage::focus_grid(&mut app);
+	assert_eq!(runs(&mut app), [true, false], "a git block");
+
+	let root = app.stage.pane_root(git).expect("git root");
+	let field = app.ui.create(Tag::Input);
+	app.ui.append(root, field);
+	app.ui.focus(field);
+	assert_eq!(runs(&mut app), [false, false], "a text field in it");
+}
+
+#[test]
+fn a_handler_cannot_queue_a_scoped_command_outside_its_block() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local result = "not attempted"
+		tern.chrome.window_title(function() return result end)
+		tern.command({id = "next", title = "Next", block = "probe.view", run = function()
+			result = "ran"
+		end})
+		tern.command({id = "call", title = "Call", run = function(cx)
+			local ok = pcall(function() cx.actions:run("plugin.probe.next") end)
+			result = tostring(ok)
+		end})
+	"#,
+	);
+	assert!(run_action(&mut app, "plugin.probe.call"));
+	assert_eq!(
+		app.plugins
+			.window_title(&WinInput::of(&app.session))
+			.as_deref(),
+		Some("false")
+	);
+}
+
+#[test]
+fn scoped_plugin_commands_remain_discoverable_inside_a_plugin_handler() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local result = "not queried"
+		tern.chrome.window_title(function() return result end)
+		tern.command({id = "next", title = "Next", block = "probe.view", run = function() end})
+		tern.command({id = "inspect", title = "Inspect", run = function(cx)
+			result = tostring(cx.actions:describe("plugin.probe.next").available)
+			tern.chrome.refresh()
+		end})
+	"#,
+	);
+	assert!(run_action(&mut app, "plugin.probe.inspect"));
+	assert_eq!(
+		app.plugins
+			.window_title(&WinInput::of(&app.session))
+			.as_deref(),
+		Some("false")
+	);
+}
+
 /// A plugin handler runs plugin actions, its own included (#548): they run
 /// once the handler hands the runtime back, in the order it asked for them.
 #[test]
@@ -914,4 +1204,578 @@ fn ui_entry_styles_install_with_the_package_sheet() {
 		.expect("the entry's styles install without top-level styles");
 	assert!(sheet.source.contains("rgb(0, 200, 0)"), "{}", sheet.source);
 	assert!(sheet.rules > 0, "the scoped rule parses");
+}
+
+/// Zoom on, then off, tells `zoom_changed` each time with the tab; a
+/// toggle that leaves the zoom as it was (a tab of one block) tells
+/// nothing.
+#[test]
+fn zoom_changed_tells_each_turn_on_and_off_and_nothing_else() {
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("zoom_changed", function(ev)
+			table.insert(heard, string.format("%d %s", ev.tab, tostring(ev.zoomed)))
+		end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	app.session.split(crate::layout::Axis::Row);
+	let tab = app.session.tab().expect("a tab").id;
+	// An idle window's frame: the plugins hear only what woke delivery.
+	let mut t = 0.0;
+	let mut frame = |app: &mut Tern| {
+		t += 16.0;
+		let _ = stencil_window::Doc::tick(app, t);
+		stencil_window::update(app, t);
+	};
+	frame(&mut app);
+	app.session.toggle_zoom();
+	frame(&mut app);
+	app.session.toggle_zoom();
+	frame(&mut app);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), [
+		format!("{tab} true"),
+		format!("{tab} false")
+	]);
+	app.session.new_tab();
+	app.session.toggle_zoom();
+	frame(&mut app);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]).len(), 2, "a lone block never zooms");
+}
+
+/// Dragging a tab's divider tells `split_resized` once, on release, with
+/// the split's id and share as `cx.session:layout` reads them; the
+/// plugin's own `set_ratio` and `even` that follow tell nothing.
+#[test]
+fn a_divider_drag_tells_split_resized_once_and_plugin_moves_never() {
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("split_resized", function(ev, cx)
+			local root = cx.session:layout(ev.tab).root
+			table.insert(heard, string.format("%s %s %.4f",
+				tostring(ev.split == root.id), tostring(ev.ratio == root.ratio), ev.ratio))
+			assert(cx.layout:set_ratio(ev.tab, ev.split, 0.3))
+			cx.layout:even(ev.tab)
+		end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	app.session.settings.shell = String::from("/bin/sh");
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.session.split(crate::layout::Axis::Row);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	app.ui.update(0.0);
+	app.ui.dispatch_pending();
+	app.drain_deferred();
+	let _ = poll(&mut app);
+	assert!(heard(&app.plugins.registry.plugins[0]).is_empty(), "nothing before the drag");
+	let grip = app.ui.query_all(".tn-div.row").expect("divider selector")[0];
+	let r = app.ui.rect_now(grip).raw();
+	let (x, y) = (r.center().x, r.center().y);
+	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+	app.ui
+		.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	app.drain_deferred();
+	for step in 1..=3 {
+		let x = x - 40.0 * step as f32;
+		app.ui
+			.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+		app.drain_deferred();
+		// A frame lands the move; the plugins hear nothing while it drags.
+		let t = 16.0 * f64::from(step);
+		let _ = stencil_window::Doc::tick(&mut app, t);
+		stencil_window::update(&mut app, t);
+		let _ = poll(&mut app);
+		assert!(heard(&app.plugins.registry.plugins[0]).is_empty(), "heard mid-drag at step {step}");
+	}
+	app.ui
+		.handle_input(InputEvent::PointerUp { x: x - 120.0, y, button, pointer, mods });
+	app.drain_deferred();
+	let tab = app.session.tab().expect("a tab").id;
+	let crate::session::TabTree::Split { ratio: dragged, .. } =
+		app.session.tree(tab).expect("a tree").root
+	else {
+		panic!("a split root");
+	};
+	assert!(dragged < 0.45, "the drag moved the divider: {dragged}");
+	for _ in 0..3 {
+		let _ = poll(&mut app);
+	}
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), [format!("true true {dragged:.4}")]);
+	let crate::session::TabTree::Split { ratio: evened, .. } =
+		app.session.tree(tab).expect("a tree").root
+	else {
+		panic!("a split root");
+	};
+	assert!((evened - 0.5).abs() < 1e-4, "the plugin's moves landed: {evened}");
+}
+
+/// A resize chord and the Even command tell `split_resized` for each split
+/// they moved, with its share after the move; one they left alone tells
+/// nothing.
+#[test]
+fn resize_chords_and_even_tell_each_split_they_moved() {
+	use crate::{layout::Axis, view::commands};
+
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("split_resized", function(ev)
+			table.insert(heard, string.format("%d %d %.4f", ev.tab, ev.split, ev.ratio))
+		end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	// `A | (B / C)`, both splits off even.
+	app.session.split(Axis::Row);
+	app.session.split(Axis::Column);
+	let tab = app.session.tab().expect("a tab").id;
+	let floor = crate::view::stage::floor(&app);
+	let [(outer, _), (inner, _)] = app.session.split_ratios(tab)[..] else {
+		panic!("two splits");
+	};
+	assert!(app.session.set_tab_ratio(tab, outer, 0.3, floor));
+	assert!(app.session.set_tab_ratio(tab, inner, 0.7, floor));
+	let told = |app: &Tern, splits: &[u64]| -> Vec<String> {
+		let now = app.session.split_ratios(tab);
+		splits
+			.iter()
+			.map(|s| {
+				let ratio = now.iter().find(|(id, _)| id == s).expect("split").1;
+				format!("{tab} {s} {:.4}", f64::from(ratio))
+			})
+			.collect()
+	};
+	let _ = poll(&mut app);
+	assert!(heard(&app.plugins.registry.plugins[0]).is_empty(), "set_ratio tells nothing");
+	// The focused pane (`C`) grows up: only the inner split moves.
+	commands::resize(&mut app, crate::layout::Dir::Up);
+	let _ = poll(&mut app);
+	let mut expected = told(&app, &[inner]);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), expected);
+	commands::Command::Equalize.run(&mut app);
+	let _ = poll(&mut app);
+	expected.extend(told(&app, &[outer, inner]));
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), expected);
+	// Even again: every split already even, nothing to tell.
+	commands::Command::Equalize.run(&mut app);
+	let _ = poll(&mut app);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]).len(), expected.len());
+}
+
+/// A double click whose second press slips tells the slip's drag first,
+/// with the share it dragged to, then the double click's even share.
+#[test]
+fn a_slipping_double_click_tells_the_drag_then_the_even_share() {
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("split_resized", function(ev)
+			table.insert(heard, string.format("%d %.4f", ev.split, ev.ratio))
+		end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	app.session.settings.shell = String::from("/bin/sh");
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.session.split(crate::layout::Axis::Row);
+	let tab = app.session.tab().expect("a tab").id;
+	let split = app.session.split_ratios(tab)[0].0;
+	let floor = crate::view::stage::floor(&app);
+	assert!(app.session.set_tab_ratio(tab, split, 0.6, floor));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	app.ui.update(0.0);
+	app.ui.dispatch_pending();
+	app.drain_deferred();
+	let grip = app.ui.query_all(".tn-div.row").expect("divider selector")[0];
+	let r = app.ui.rect_now(grip).raw();
+	let (x, y) = (r.center().x, r.center().y);
+	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+	let slip = x - 6.0;
+	// A still first click, then a second press that slips before it lets go.
+	for (clicks, to) in [(1, None), (2, Some(slip))] {
+		app.ui
+			.handle_input(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+		app.drain_deferred();
+		if let Some(x) = to {
+			app.ui
+				.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+			app.drain_deferred();
+		}
+		let to = to.unwrap_or(x);
+		app.ui
+			.handle_input(InputEvent::PointerUp { x: to, y, button, pointer, mods });
+		app.ui.dispatch_pending();
+		app.drain_deferred();
+	}
+	let _ = poll(&mut app);
+	let heard = heard(&app.plugins.registry.plugins[0]);
+	let [dragged, evened] = &heard[..] else {
+		panic!("a drag then a double click: {heard:?}");
+	};
+	let ratio = |line: &str| -> f64 { line.rsplit(' ').next().unwrap().parse().unwrap() };
+	assert!(dragged.starts_with(&format!("{split} ")) && evened.starts_with(&format!("{split} ")));
+	assert!(ratio(dragged) < 0.6 && ratio(dragged) > 0.55, "the slip's share: {dragged}");
+	assert_eq!(evened, &format!("{split} 0.5000"));
+}
+
+/// `A | (B / C)` with the outer divider held and moved one frame, then
+/// `write` (what `cx.layout:set_ratio` does) given the tab and its outer
+/// and inner split; `more` moves the pointer once more before the release.
+/// The splits heard, and the tab's ratios after.
+fn held_drag(
+	write: impl FnOnce(&mut Tern, u64, u64, u64),
+	more: bool,
+) -> (Vec<String>, u64, u64, Vec<(u64, f32)>) {
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("split_resized", function(ev)
+			table.insert(heard, string.format("%d", ev.split))
+		end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	app.session.settings.shell = String::from("/bin/sh");
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.session.split(crate::layout::Axis::Row);
+	app.session.split(crate::layout::Axis::Column);
+	let tab = app.session.tab().expect("a tab").id;
+	let [(outer, _), (inner, _)] = app.session.split_ratios(tab)[..] else {
+		panic!("two splits");
+	};
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	app.ui.update(0.0);
+	app.ui.dispatch_pending();
+	app.drain_deferred();
+	let grip = app.ui.query_all(".tn-div.row").expect("divider selector")[0];
+	let r = app.ui.rect_now(grip).raw();
+	// Above where the inner divider meets it.
+	let (x, y) = (r.center().x, r.y + r.h * 0.25);
+	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+	app.ui
+		.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	app.drain_deferred();
+	app.ui
+		.handle_input(InputEvent::PointerMove { x: x - 40.0, y, pointer, mods });
+	app.drain_deferred();
+	let _ = stencil_window::Doc::tick(&mut app, 16.0);
+	stencil_window::update(&mut app, 16.0);
+	write(&mut app, tab, outer, inner);
+	let x = if more {
+		app.ui
+			.handle_input(InputEvent::PointerMove { x: x - 80.0, y, pointer, mods });
+		app.drain_deferred();
+		x - 80.0
+	} else {
+		x - 40.0
+	};
+	app.ui
+		.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+	app.drain_deferred();
+	let _ = poll(&mut app);
+	let heard = heard(&app.plugins.registry.plugins[0]);
+	(heard, outer, inner, app.session.split_ratios(tab))
+}
+
+/// A divider held while a plugin moves another split of the tab tells
+/// only the split the drag moved.
+#[test]
+fn a_drag_tells_only_its_own_split_when_a_plugin_moves_another_meanwhile() {
+	let set = |app: &mut Tern, tab, _, inner| {
+		let floor = crate::view::stage::floor(app);
+		assert!(app.session.set_tab_ratio(tab, inner, 0.3, floor));
+	};
+	let (heard, outer, _, ratios) = held_drag(set, true);
+	assert_eq!(heard, [outer.to_string()]);
+	assert!((ratios[1].1 - 0.3).abs() < 1e-4, "the plugin's move stands: {ratios:?}");
+}
+
+/// A plugin that sets the held split itself after the drag's last move
+/// owns that ratio: the release tells nothing.
+#[test]
+fn a_drag_tells_nothing_when_a_plugin_sets_the_held_split_after_its_last_move() {
+	let set = |app: &mut Tern, tab, outer, _| {
+		let floor = crate::view::stage::floor(app);
+		assert!(app.session.set_tab_ratio(tab, outer, 0.7, floor));
+	};
+	let (heard, _, _, ratios) = held_drag(set, false);
+	assert_eq!(heard, Vec::<String>::new());
+	assert!((ratios[0].1 - 0.7).abs() < 1e-4, "the plugin's move stands: {ratios:?}");
+}
+
+/// An edit that leaves the shown tab as it was (`{focus=false}`) unzooms
+/// and rezooms it unheard; a real unzoom after it is heard once.
+#[test]
+fn a_non_revealing_edit_of_a_zoomed_tab_tells_no_zoom_change() {
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("zoom_changed", function(ev) table.insert(heard, tostring(ev.zoomed)) end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	app.session.split(crate::layout::Axis::Row);
+	app.session.toggle_zoom();
+	let _ = poll(&mut app);
+	// What `cx.layout:split(..., {focus=false})` does: the split unzooms
+	// the tab, the restore zooms it back.
+	let shown = crate::session::Shown::capture(&app.session);
+	let target = app.session.focus_id().expect("a focused pane");
+	let _ =
+		app.session
+			.split_at(target, crate::layout::Dir::Right, crate::session::Launch::default());
+	shown.restore(&mut app.session);
+	assert!(app.session.tab().is_some_and(|t| t.zoomed), "the tab is zoomed again");
+	let _ = poll(&mut app);
+	app.session.toggle_zoom();
+	let _ = poll(&mut app);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), ["true", "false"]);
+}
+
+/// Runs `git args` in `dir`; whether it succeeded.
+fn git(dir: &std::path::Path, args: &[&str]) -> bool {
+	std::process::Command::new("git")
+		.args(args)
+		.current_dir(dir)
+		.output()
+		.expect("git runs")
+		.status
+		.success()
+}
+
+/// Makes `dir` a repository with `a.txt` committed on `main`: its root as
+/// git resolves it.
+fn repository(dir: &std::path::Path) -> PathBuf {
+	assert!(git(dir, &["init", "-q", "-b", "main"]));
+	for (key, value) in
+		[("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false")]
+	{
+		assert!(git(dir, &["config", key, value]));
+	}
+	std::fs::write(dir.join("a.txt"), "one\n").expect("write");
+	assert!(git(dir, &["add", "-A"]));
+	assert!(git(dir, &["commit", "-q", "-m", "first"]));
+	dir.canonicalize().expect("a root")
+}
+
+/// Adds `count` commits that change nothing to `dir`'s `main`.
+fn more_history(dir: &std::path::Path, count: usize) {
+	use std::io::Write as _;
+
+	let commit =
+		"commit refs/heads/main\ncommitter Test <test@example.com> 1800000000 +0000\ndata 0\n";
+	let mut import = std::process::Command::new("git")
+		.args(["fast-import", "--quiet"])
+		.current_dir(dir)
+		.stdin(std::process::Stdio::piped())
+		.spawn()
+		.expect("git runs");
+	let stream = format!("{commit}from refs/heads/main^0\n\n{}", commit.repeat(count - 1));
+	let mut stdin = import.stdin.take().expect("a pipe");
+	stdin.write_all(stream.as_bytes()).expect("write");
+	drop(stdin);
+	assert!(import.wait().expect("git runs").success());
+}
+
+/// Polls until `done` holds.
+fn until(app: &mut Tern, done: impl Fn(&Tern) -> bool) {
+	let start = Instant::now();
+	while !done(app) {
+		assert!(start.elapsed() < Duration::from_secs(20), "timed out waiting for the worker");
+		std::thread::sleep(Duration::from_millis(10));
+		app.poll();
+	}
+}
+
+/// Opens the repository holding `dir`, no git block showing it (a shown one
+/// is watched, and reads again on its own), and waits for its first read:
+/// its place.
+fn open_repo(app: &mut Tern, dir: &std::path::Path) -> Place {
+	let dir = Place::local(dir.to_path_buf());
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.session.repos.open(&dir);
+	until(app, |app| app.session.repos.holding(&dir).is_some_and(|r| r.ready));
+	let root = app.session.repos.holding(&dir).expect("open").root.clone();
+	Place::local(root)
+}
+
+/// Reads `root`'s repository again, as a poll or its watch would, and hands
+/// out what that found.
+fn refresh(app: &mut Tern, root: &Place) {
+	let reads = |app: &Tern| {
+		let repo = app.session.repos.get(root).expect("open");
+		repo.status_read().count
+	};
+	let before = reads(app);
+	app.session.repos.refresh(root);
+	until(app, |app| reads(app) > before);
+	app.poll();
+	app.poll();
+}
+
+/// A plugin noting the root of every `git_changed`.
+const GIT_PROBE: &str = r#"
+	heard = {}
+	tern.on("git_changed", function(ev) table.insert(heard, ev.repo) end)
+"#;
+
+#[test]
+fn a_repository_tells_plugins_once_per_change() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let work = tempfile::tempdir().expect("tmp");
+	let root = repository(work.path()).to_string_lossy().into_owned();
+	let mut app = event_app(vec![start(dir.path(), "probe", GIT_PROBE)]);
+	let place = open_repo(&mut app, work.path());
+	let work = work.path();
+	let write = |text: &str| std::fs::write(work.join("a.txt"), text).is_ok();
+	let changes: [(&str, &dyn Fn() -> bool); 9] = [
+		("an edit", &|| write("feature\n")),
+		("another edit of the file", &|| write("the feature\n")),
+		("staging", &|| git(work, &["add", "a.txt"])),
+		("a commit", &|| git(work, &["commit", "-q", "-m", "second"])),
+		("a branch checked out at the same commit", &|| {
+			git(work, &["checkout", "-q", "-b", "feature"])
+		}),
+		("an upstream", &|| git(work, &["branch", "-q", "-u", "main"])),
+		("a commit on another branch", &|| {
+			git(work, &["checkout", "-q", "-b", "other", "main~1"])
+				&& write("other\n")
+				&& git(work, &["commit", "-q", "-am", "third"])
+		}),
+		("a merge that stops on a conflict", &|| !git(work, &["merge", "-q", "feature"])),
+		("ending the merge", &|| git(work, &["merge", "--abort"])),
+	];
+	for (at, (what, change)) in changes.iter().enumerate() {
+		assert!(change(), "{what}");
+		refresh(&mut app, &place);
+		assert_eq!(heard(&app.plugins.registry.plugins[0]), vec![root.clone(); at + 1], "{what}");
+	}
+}
+
+#[test]
+fn a_repository_stays_silent_when_nothing_in_it_changed() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let work = tempfile::tempdir().expect("tmp");
+	repository(work.path());
+	more_history(work.path(), 600);
+	let mut app = event_app(vec![start(dir.path(), "probe", GIT_PROBE)]);
+	app.poll();
+	let place = open_repo(&mut app, work.path());
+	refresh(&mut app, &place);
+
+	let rows = |app: &Tern| {
+		let repo = app.session.repos.get(&place).expect("open");
+		repo.snap.commits.len()
+	};
+	let before = rows(&app);
+	let repo = app.session.repos.get_mut(&place).expect("open");
+	let commit = repo.snap.commits[1].id.clone();
+	repo.select_commit(&commit, false, false);
+	repo.load_more();
+	until(&mut app, |app| rows(app) > before);
+	app.poll();
+	app.poll();
+	assert!(app.plugins.repos.is_some(), "the plugin listens");
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), [""; 0]);
+}
+
+#[test]
+fn changes_before_a_frame_are_one_event_per_repository() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let work = tempfile::tempdir().expect("tmp");
+	let other = tempfile::tempdir().expect("tmp");
+	let root = repository(work.path()).to_string_lossy().into_owned();
+	repository(other.path());
+	let mut app = event_app(vec![start(dir.path(), "probe", GIT_PROBE)]);
+	let place = open_repo(&mut app, work.path());
+	let beside = open_repo(&mut app, other.path());
+
+	std::fs::write(work.path().join("a.txt"), "two\n").expect("write");
+	assert!(git(work.path(), &["commit", "-q", "-am", "second"]));
+	std::fs::write(work.path().join("a.txt"), "three\n").expect("write");
+	refresh(&mut app, &place);
+	refresh(&mut app, &beside);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), [root]);
+}
+
+/// The repository is open through a directory in it: the event names its
+/// root, the one `cx.git` answers with.
+#[test]
+fn git_changed_names_the_root_plugins_read() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let work = tempfile::tempdir().expect("tmp");
+	repository(work.path());
+	let sub = work.path().join("sub");
+	std::fs::create_dir(&sub).expect("a directory");
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		heard = {}
+		tern.on("git_changed", function(ev, cx)
+			cx.git:repo(ev.repo):next(function(repo, err, cx)
+				assert(repo, err)
+				cx.git:status(ev.repo):next(function(status, err)
+					assert(status, err)
+					table.insert(heard, tostring(repo.root == ev.repo))
+					table.insert(heard, status.unstaged[1].path)
+				end)
+			end)
+		end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	let place = open_repo(&mut app, &sub);
+	std::fs::write(sub.join("new.txt"), "new\n").expect("write");
+	refresh(&mut app, &place);
+	until(&mut app, |app| heard(&app.plugins.registry.plugins[0]).len() == 2);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), ["true", "sub/new.txt"]);
+}
+
+#[test]
+fn repositories_are_not_compared_while_no_plugin_listens() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let work = tempfile::tempdir().expect("tmp");
+	repository(work.path());
+	let mut app = event_app(vec![start(dir.path(), "probe", "heard = {}")]);
+	let place = open_repo(&mut app, work.path());
+	std::fs::write(work.path().join("a.txt"), "two\n").expect("write");
+	refresh(&mut app, &place);
+	assert!(app.plugins.repos.is_none());
 }

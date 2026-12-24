@@ -306,25 +306,46 @@ pub fn poll(session: &mut Session) -> bool {
 	changed
 }
 
-/// Queues or submits exactly once; concurrent pending prompts never
-/// overwrite.
-///
-/// # Errors
-///
-/// A blank prompt, an agent gone, exited or failing, or one with a prompt
-/// pending.
-pub fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
+enum Admission {
+	Accepted,
+	Queued,
+	Busy,
+	Exited,
+	Gone,
+}
+
+impl Admission {
+	/// The original submit/ask contract treats declined admission as an error.
+	fn into_result(self) -> Result<(), String> {
+		match self {
+			Self::Accepted | Self::Queued => Ok(()),
+			Self::Busy => Err(
+				stencil_i18n::tr!("cli.plugins_ops_agents.agent_already_has_a_pending_prompt")
+					.into_owned(),
+			),
+			Self::Exited => {
+				Err(stencil_i18n::tr!("cli.plugins_ops_agents.agent_has_exited").into_owned())
+			},
+			Self::Gone => Err(stencil_i18n::tr!("cli.plugins_ops_agents.agent_gone").into_owned()),
+		}
+	}
+}
+
+/// The one admission path for an existing conversation.
+fn admit(app: &mut Tern, id: Option<u64>, prompt: &str, carly: bool) -> Result<Admission, String> {
 	if prompt.trim().is_empty() {
 		return Err(
 			stencil_i18n::tr!("cli.plugins_ops_agents.agent_prompt_must_not_be_blank").into_owned(),
 		);
 	}
-	let pane = app
-		.session
-		.pane_mut(id)
-		.ok_or_else(|| stencil_i18n::tr!("cli.plugins_ops_agents.agent_gone").into_owned())?;
+	let Some(id) = id else {
+		return Ok(Admission::Gone);
+	};
+	let Some(pane) = app.session.pane_mut(id) else {
+		return Ok(Admission::Gone);
+	};
 	if exited(pane) {
-		return Err(stencil_i18n::tr!("cli.plugins_ops_agents.agent_has_exited").into_owned());
+		return Ok(Admission::Exited);
 	}
 	if let Some(error) = &pane.agent.error {
 		if pane.agent.prompt.is_some() {
@@ -334,19 +355,32 @@ pub fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
 		pane.agent.error = None;
 	}
 	if pane.agent.prompt.is_some() || pane.agent.pending {
-		return Err(
-			stencil_i18n::tr!("cli.plugins_ops_agents.agent_already_has_a_pending_prompt")
-				.into_owned(),
-		);
+		return Ok(Admission::Busy);
 	}
-	if let Some(delivery) = ready(pane, prompt)? {
+	let admission = if let Some(delivery) = ready(pane, prompt)? {
 		type_prompt(pane, prompt, delivery);
+		Admission::Accepted
 	} else {
 		pane.agent.prompt = Some(prompt.to_owned());
 		pane.agent.pending = true;
 		app.session.wake_pane(id);
+		Admission::Queued
+	};
+	if carly && let Some(pane) = app.session.pane_mut(id) {
+		pane.agent.carly_turn = true;
 	}
-	Ok(())
+	Ok(admission)
+}
+
+/// Queues or submits exactly once; concurrent pending prompts never
+/// overwrite.
+///
+/// # Errors
+///
+/// A blank prompt, an agent gone, exited or failing, or one with a prompt
+/// pending.
+pub fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
+	admit(app, Some(id), prompt, false)?.into_result()
 }
 
 /// Prompts agent `id` ([`submit`]); `carly` marks Carly's turn
@@ -356,11 +390,67 @@ pub fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
 ///
 /// As [`submit`].
 pub fn ask(app: &mut Tern, id: u64, prompt: &str, carly: bool) -> Result<(), String> {
-	submit(app, id, prompt)?;
-	if carly && let Some(pane) = app.session.pane_mut(id) {
-		pane.agent.carly_turn = true;
+	admit(app, Some(id), prompt, carly)?.into_result()
+}
+
+/// Prompts as [`ask`] does, reporting admission rather than raising for a
+/// pending prompt, an ended agent, or a target that no longer exists.
+///
+/// # Errors
+///
+/// A blank prompt or a delivery error.
+pub fn try_ask(
+	app: &mut Tern,
+	id: Option<u64>,
+	prompt: &str,
+	carly: bool,
+) -> Result<&'static str, String> {
+	Ok(match admit(app, id, prompt, carly)? {
+		Admission::Accepted => "accepted",
+		Admission::Queued => "queued",
+		Admission::Busy => "busy",
+		Admission::Exited | Admission::Gone => "exited",
+	})
+}
+
+/// Interrupts agent `id`'s current turn and leaves its block open.
+///
+/// omp's composer takes its Stop as the `interrupt` action, whether or not a
+/// view draws it: omp reads Ctrl-C as "clear the draft". Any other agent gets
+/// Ctrl-C, chats in omp's dialect included, whose composers may not know the
+/// action.
+///
+/// # Errors
+///
+/// An agent that runs no program.
+pub fn interrupt(app: &mut Tern, id: u64) -> Result<(), String> {
+	let pane = app
+		.session
+		.pane_mut(id)
+		.filter(|pane| pane.alive() && pane.term.is_some())
+		.ok_or_else(|| {
+			stencil_i18n::tr!("cli.plugins_cx_agents.agent_runs_no_program").into_owned()
+		})?;
+	let stop = omp_stop(pane);
+	let term = pane.term.as_mut().expect("a running program");
+	match stop {
+		Some(event) => term.respond(|screen| screen.surface_event(&event)),
+		None => term.write(b"\x03"),
 	}
 	Ok(())
+}
+
+/// The event omp's Stop sends, while `pane` runs omp and shows its composer.
+fn omp_stop(pane: &Pane) -> Option<Json> {
+	if pane.term.as_ref()?.screen().surfaces().app() != Some("omp") {
+		return None;
+	}
+	let surface = chat(pane).filter(|surface| surface.listens())?;
+	let doc = surface.doc();
+	let composer = find(doc, doc.get("dock")?, &|node| part::composer(node) == Some("composer"))?;
+	Some(json!({
+		"ev": "action", "sf": surface.id(), "id": composer.id(), "act": "interrupt",
+	}))
 }
 
 /// Shared delivery path for initial prompts and subsequent conversation asks.
@@ -398,12 +488,13 @@ pub fn agents(session: &Session, scope: AgentScope) -> impl Iterator<Item = &Pan
 	})
 }
 
-/// The existing inspect pane record, shared without changing its fields.
+/// Agent metadata shared by window plugins and Carly's pane inspection.
 pub fn pane_info(app: &Tern, pane: &Pane) -> Json {
 	let mut value = crate::view::read::info(app, pane);
 	value["host"] = json!(hosts::host_of(pane.id));
 	value["session"] = json!(app.session.pane_space(pane.id));
 	value["alive"] = json!(pane.alive());
+	value["pid"] = json!(app.session.local_child_pid(pane));
 	value["agent_command"] = json!(pane.agent.command);
 	value["progress"] = pane.progress().as_ref().map_or(
 		Json::Null,

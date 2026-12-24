@@ -40,6 +40,8 @@ pub(super) struct Client {
 	pub(super) key:       KeyState,
 	/// What it sees of the panes.
 	pub(super) view:      View,
+	/// Its terminal colors, reported on attachment and appearance changes.
+	pub(super) theme:     Option<Box<stencil_term::Theme>>,
 	/// It follows what the panes ask of their user
 	/// ([`Request::Attention`]).
 	pub(super) attention: bool,
@@ -102,6 +104,14 @@ pub(super) struct KeyState {
 	/// only where the panes it starts begin, before its structure names
 	/// them.
 	pub(super) every:   bool,
+	/// Its user asked for this window or has had its panes on screen
+	/// ([`Request::Viewed`]), rather than a launch attaching it on its own.
+	/// One too old to say ([`wire::VIEWERS_LEVEL`]) counts as viewed: its
+	/// user may be working in it.
+	pub(super) viewed:  bool,
+	/// Who else views its key, as it last heard ([`Reply::Viewers`]);
+	/// `None` while it does not follow that ([`Request::FollowViewers`]).
+	pub(super) viewers: Option<wire::Viewers>,
 }
 
 impl KeyState {
@@ -112,9 +122,8 @@ impl KeyState {
 	}
 
 	/// Whether it is a window of window key `key`: its own, unless it closed
-	/// for good or shows every window. Only such a window keeps the key's
-	/// programs running as another window of it closes for good
-	/// ([`Daemon::close_window`]), and keeps launches from reopening it.
+	/// for good or shows every window. Such a window keeps launches from
+	/// reopening the key.
 	pub(super) fn shows(&self, key: &str) -> bool {
 		!self.closed && !self.every && self.window == key
 	}
@@ -169,6 +178,16 @@ struct Bulk {
 	relay:  u64,
 }
 
+/// A blob a metered window asked for ([`Request::Blobs`]), waiting for its
+/// pane's credit.
+enum WantedBlob {
+	/// Not looked up yet.
+	Id(String),
+	/// Looked up and framed, then refused for lack of credit: a retry
+	/// neither reloads nor re-encodes it.
+	Framed([SharedFrame; 2]),
+}
+
 /// What a window holds of one pane.
 #[derive(Default)]
 struct Viewed {
@@ -185,13 +204,19 @@ struct Viewed {
 	/// Whether it reads the pane's checkout and shows it itself, as it last
 	/// said ([`Request::Checkout`]); `None`: it never said.
 	checkout: Option<bool>,
+	/// Blobs it asked for and has yet to be sent, oldest first.
+	blobs:    VecDeque<WantedBlob>,
 }
 
 impl Viewed {
 	/// Holds nothing: no size, not in sync, no flow, nothing said of its
-	/// checkout.
+	/// checkout, no blobs owed.
 	const fn is_empty(&self) -> bool {
-		self.size.is_none() && !self.synced && self.flow.is_none() && self.checkout.is_none()
+		self.size.is_none()
+			&& !self.synced
+			&& self.flow.is_none()
+			&& self.checkout.is_none()
+			&& self.blobs.is_empty()
 	}
 }
 
@@ -219,6 +244,24 @@ impl View {
 	/// said; `None`: it never said.
 	pub(super) fn checkout(&self, pane: u64) -> Option<bool> {
 		self.panes.get(&pane)?.checkout
+	}
+
+	/// Notes blobs `ids` it asked for of `pane`, after those it waits for.
+	pub(super) fn want_blobs(&mut self, pane: u64, ids: Vec<String>) {
+		if ids.is_empty() {
+			return;
+		}
+		let wanted = &mut self.panes.entry(pane).or_default().blobs;
+		wanted.extend(ids.into_iter().map(WantedBlob::Id));
+	}
+
+	/// The panes it waits for blobs of.
+	fn wanting_blobs(&self) -> impl Iterator<Item = u64> + '_ {
+		self
+			.panes
+			.iter()
+			.filter(|(_, viewed)| !viewed.blobs.is_empty())
+			.map(|(&pane, _)| pane)
 	}
 
 	/// Whether it asked a size for any pane.
@@ -448,6 +491,7 @@ impl Client {
 			offers:             Offers::default(),
 			key:                KeyState::default(),
 			view:               View::default(),
+			theme:              None,
 			attention:          false,
 			#[cfg(hosts)]
 			away:               false,
@@ -459,6 +503,11 @@ impl Client {
 	/// synced that pane.
 	pub(super) const fn pulls(&self) -> bool {
 		self.conn.version >= wire::PULL_LEVEL && self.conn.kind.is_window()
+	}
+
+	/// Whether this window can use PIDs from the daemon's machine.
+	pub(super) fn takes_child_pid(&self) -> bool {
+		self.conn.kind == ClientKind::Window && self.conn.version >= wire::CHILD_PID_LEVEL
 	}
 
 	/// A window that speaks per-pane parsed-byte credit
@@ -493,11 +542,7 @@ impl Client {
 		bytes: u64,
 		frames: impl Iterator<Item = &'a SharedFrame> + Clone,
 	) -> bool {
-		let relay = if bytes > PANE_CREDIT {
-			frames.clone().map(SharedFrame::relay_ordinary_bytes).sum()
-		} else {
-			0 // `bytes` itself already covers the frames and receipt.
-		};
+		let relay = relay_footprint(bytes, frames.clone());
 		if !self.view.has_credit(pane, bytes, relay) {
 			if bytes > PANE_CREDIT && self.pane_paused(pane) {
 				let flow = self.view.flow_mut(pane);
@@ -511,6 +556,32 @@ impl Client {
 			}
 			return false;
 		}
+		self.reserve_pane_batch(pane, bytes, relay, frames)
+	}
+
+	/// [`Self::send_pane_batch`] for a delivery beside the pane's stream (a
+	/// blob its mirror asked for): a refusal leaves the pane's own catch-up
+	/// as it was, and the delivery waits for credit on its own.
+	fn send_pane_extra<'a>(
+		&mut self,
+		pane: u64,
+		bytes: u64,
+		frames: impl Iterator<Item = &'a SharedFrame> + Clone,
+	) -> bool {
+		let relay = relay_footprint(bytes, frames.clone());
+		self.view.has_credit(pane, bytes, relay)
+			&& self.reserve_pane_batch(pane, bytes, relay, frames)
+	}
+
+	/// Queues a delivery its credit admits, unless the outbox lacks room,
+	/// and charges it.
+	fn reserve_pane_batch<'a>(
+		&mut self,
+		pane: u64,
+		bytes: u64,
+		relay: u64,
+		frames: impl Iterator<Item = &'a SharedFrame> + Clone,
+	) -> bool {
 		if self
 			.conn
 			.tx
@@ -542,6 +613,41 @@ impl Client {
 		self.view.can_resume(pane) && outbox_ready
 	}
 
+	/// Whether control relay requests can target this connection.
+	pub(super) fn takes_controls(&self) -> bool {
+		self.conn.ready && self.conn.kind == ClientKind::Window && self.offers.controls
+	}
+
+	/// Whether it keeps window key `key`'s programs running as another
+	/// window of the key closes for good ([`Daemon::close_window`]): a
+	/// window of the daemon's own user showing it always, one of another
+	/// machine or a browser tab once its user viewed it
+	/// ([`KeyState::viewed`]).
+	pub(super) fn holds(&self, key: &str) -> bool {
+		self.conn.ready
+			&& self.key.shows(key)
+			&& match self.conn.kind {
+				ClientKind::Window => true,
+				ClientKind::Remote => self.key.viewed,
+				ClientKind::Cli | ClientKind::Tray => false,
+			}
+	}
+
+	/// What another window's user is told it is ([`wire::Viewers`]): who is
+	/// behind it, or nothing for a window of the daemon's own user and for
+	/// a key known by its fingerprint alone.
+	pub(super) fn viewer(&self) -> String {
+		if self.conn.kind == ClientKind::Window {
+			return String::new();
+		}
+		let label = self.conn.identity.label();
+		if label.starts_with("SHA256:") {
+			String::new()
+		} else {
+			label
+		}
+	}
+
 	/// What [`Request::Inspect`] and client events tell about it.
 	pub(super) fn info(&self, conn: u64) -> ClientInfo {
 		ClientInfo {
@@ -550,6 +656,7 @@ impl Client {
 			kind: self.conn.kind,
 			since: self.conn.since,
 			window: Some(self.key.window.clone()),
+			controls: self.takes_controls(),
 		}
 	}
 
@@ -582,19 +689,73 @@ impl Daemon {
 		};
 		client.credit_pane(pane, bytes);
 		self.resume_paused_for(from);
+		self.send_wanted_blobs(from);
 	}
 
-	/// Resumes paused panes across every metered viewer whose credit and
-	/// outbox headroom have recovered.
-	pub(super) fn resume_paused_panes(&mut self) {
+	/// Resumes paused panes and sends waiting blobs across every metered
+	/// viewer whose credit and outbox headroom have recovered.
+	pub(super) fn resume_deliveries(&mut self) {
 		let clients: Vec<u64> = self
 			.clients
 			.iter()
-			.filter(|(_, c)| c.view.any_paused())
+			.filter(|(_, c)| c.view.any_paused() || c.view.wanting_blobs().next().is_some())
 			.map(|(&id, _)| id)
 			.collect();
 		for id in clients {
 			self.resume_paused_for(id);
+			self.send_wanted_blobs(id);
+		}
+	}
+
+	/// Sends metered client `from` the blobs it waits for while each pane's
+	/// credit and the outbox allow, the shown panes' first; the rest wait
+	/// for credit to return ([`Self::pane_credit`]). A transcript's images
+	/// can outweigh all a slow link holds in flight: sent at once, they
+	/// would overrun the connection's budget and end it.
+	pub(super) fn send_wanted_blobs(&mut self, from: u64) {
+		let Some(client) = self.clients.get_mut(&from) else {
+			return;
+		};
+		let mut panes: Vec<(bool, u64)> = client
+			.view
+			.wanting_blobs()
+			.map(|pane| (!client.view.shown.contains(&pane), pane))
+			.collect();
+		panes.sort_unstable();
+		for (_, pane) in panes {
+			while let Some(wanted) = client
+				.view
+				.panes
+				.get_mut(&pane)
+				.and_then(|v| v.blobs.pop_front())
+			{
+				let batch = match wanted {
+					WantedBlob::Framed(batch) => batch,
+					WantedBlob::Id(id) => {
+						let Some(blob) = requested_blob(&self.panes, pane, &id) else {
+							continue;
+						};
+						let Some(frame) = shared_frame(&blob, wire::MAX_FRAME + size_of::<u32>()) else {
+							continue;
+						};
+						let Some(receipt) = pane_receipt(pane, pane_charge(&frame)) else {
+							continue;
+						};
+						[frame, receipt]
+					},
+				};
+				if !client.send_pane_extra(pane, pane_charge(&batch[0]), batch.iter()) {
+					client
+						.view
+						.panes
+						.get_mut(&pane)
+						.expect("waiting pane")
+						.blobs
+						.push_front(WantedBlob::Framed(batch));
+					break;
+				}
+			}
+			client.view.prune(pane);
 		}
 	}
 
@@ -632,6 +793,17 @@ impl Daemon {
 			}
 			self.sync_pane(from, pane, epoch, (have != u64::MAX).then_some(have), true);
 		}
+	}
+}
+
+/// The ordinary bytes a delivery charging `bytes` of credit holds at the
+/// relay: none counted apart for one within a pane's window, whose charge
+/// covers its frames and receipt.
+fn relay_footprint<'a>(bytes: u64, frames: impl Iterator<Item = &'a SharedFrame>) -> u64 {
+	if bytes > PANE_CREDIT {
+		frames.map(SharedFrame::relay_ordinary_bytes).sum()
+	} else {
+		0
 	}
 }
 

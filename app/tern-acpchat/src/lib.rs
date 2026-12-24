@@ -31,6 +31,7 @@ mod overlays {
 }
 mod paste;
 mod prompt;
+pub mod quota;
 mod search;
 mod sessions;
 mod transcript;
@@ -82,6 +83,11 @@ pub struct Launch {
 	pub fork:          Option<ForkHook>,
 	/// Tern's version, for `clientInfo`.
 	pub tern_version:  String,
+	/// The program that runs this Tern from a console (`tern::exe`: on
+	/// Windows the `tern.com` launcher, which shells wait for and hand their
+	/// console), named by the chat's resume reports (OSC 7577); `None`:
+	/// `tern` on the `PATH`.
+	pub exe:           Option<String>,
 	/// The MCP servers every session gets (`mcpServers`), already filtered
 	/// to this agent and `${VAR}`-expanded; HTTP and SSE ones go only to an
 	/// agent whose `mcpCapabilities` takes them.
@@ -92,10 +98,14 @@ pub struct Launch {
 	pub add_dirs:      Vec<PathBuf>,
 	/// Whether Claude's sessions ask it to show its (summarized) thinking.
 	pub show_thinking: bool,
+	/// Whether a new chat shows the agent's release notes once after it was
+	/// updated (`/changelog` shows them either way).
+	pub whats_new:     bool,
 	/// Whether Tern serves the agent's file reads, writes and terminals
 	/// (`clientCapabilities.fs` and `terminal`); off, the agent uses its own.
 	pub host_tools:    bool,
-	/// Where the chat keeps its own state (session index, exported logs);
+	/// Where the chat keeps its own state (session index, exported logs, the
+	/// agents' last seen versions);
 	/// created when first written.
 	pub state_dir:     PathBuf,
 	/// What the agent gets beyond what ACP sets, as typed with its CLI.

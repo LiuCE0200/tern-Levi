@@ -21,7 +21,7 @@ from types import FrameType, TracebackType
 from typing import IO, Any, Final, TypeAlias
 
 from . import wire
-from .input import Da1, InputParser
+from .input import Clipboard, Da1, InputParser
 from .keys import Key, KeyDecoder
 from .reconcile import AnyView, Region, Tree, View, ViewLike, as_view
 from .ui._node import route
@@ -46,13 +46,15 @@ from .wire import (
     ThemeEvent,
 )
 
-InputItem: TypeAlias = Key | Event
-"""What the program reads from a session: a key or an unhandled event."""
+InputItem: TypeAlias = Key | Event | Clipboard
+"""What the program reads from a session: a key, an unhandled event or an OSC 5522 clipboard packet."""
 Stream: TypeAlias = int | IO[bytes]
 """A file descriptor or a binary stream."""
 
 FLUSH_AFTER: Final = 0.03
 """Seconds without input after which held prefixes are released as keys."""
+PACKET_AFTER: Final = 2.0
+"""Seconds without input after which an unterminated clipboard packet is dropped."""
 DRAIN_FOR: Final = 0.05
 """Seconds of input drained on close, so late replies never reach the shell."""
 TMUX_TIMEOUT: Final = 0.5
@@ -248,16 +250,17 @@ class _Writer:
         self._out = out
 
     def write(self, data: bytes) -> None:
-        if isinstance(self._out, int):
-            if self._out == 1 and sys.stdout is not None:
-                sys.stdout.flush()
-            view = memoryview(data)
-            while view:
-                n = os.write(self._out, view)
-                view = view[n:]
-        else:
-            self._out.write(data)
-            self._out.flush()
+        out = self._out
+        if isinstance(out, int) and out == 1 and sys.stdout is not None:
+            sys.stdout.flush()
+        view = memoryview(data)
+        while view:
+            n = os.write(out, view) if isinstance(out, int) else out.write(view)
+            if not n:
+                raise BlockingIOError("terminal write made no progress")
+            view = view[n:]
+        if not isinstance(out, int):
+            out.flush()
 
 
 class _Tty:
@@ -562,13 +565,20 @@ class Session:
         self._queue: deque[InputItem] = deque()
         self._surfaces: dict[str, Surface] = {}
         self._retired: dict[str, Surface] = {}
-        self._last_input = time.monotonic()
+        self._last_input = time.monotonic()  # when the held prefixes were last fed or flushed
+        self._last_data = self._last_input  # when bytes last arrived
         self._modes_enabled = False
         self._owns_tty = False
         self._next_surface = 0
         self._chunk_ids = wire.ChunkIds()
         self._blobs_sent: set[str] = set()
-        self._blobs_reply: BlobsReply | None = None
+        # Blob replies carry no request id. Count sent queries even after the
+        # caller times out, but only keep a result for a caller still waiting.
+        self._blob_queries = 0
+        self._blob_replies = 0
+        self._blob_waiters: dict[int, BlobsReply | None] = {}
+        self._parsed: deque[Any] = deque()
+        self._in_handler = False
         self._eof = False
         self._closed = False
         self._signals: dict[int, Any] = {}
@@ -593,15 +603,13 @@ class Session:
                 continue
             if not data:
                 return False
-            self._last_input = time.monotonic()
+            self._last_input = self._last_data = time.monotonic()
             items = self._parser.feed(data)
             for n, item in enumerate(items):
                 if da1 and isinstance(item, Da1):
                     return False
                 if isinstance(item, HelloReply):
-                    self._record_in("r", item.raw)
-                    self.caps = Capabilities.from_reply(item)
-                    self._process(early + items[n + 1 :])
+                    self._process(early + items[n:])
                     modes = (_PASTE_ON if self._paste else b"") + (_KITTY_PUSH if self._kitty else b"")
                     if modes:
                         self._modes_enabled = True
@@ -781,16 +789,21 @@ class Session:
 
     def blobs(self, ids: Sequence[str], *, timeout: float = 1.0) -> list[str]:
         """Which of `ids` Tern still holds (empty when no answer comes in time)."""
-        self._blobs_reply = None
         self._send(wire.blobs_query(ids))
+        self._blob_queries += 1
+        query = self._blob_queries
+        self._blob_waiters[query] = None
         deadline = time.monotonic() + timeout
-        while self._blobs_reply is None and not self._eof and not self._closed:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return []
-            self._read_once(remaining)
-        reply, self._blobs_reply = self._blobs_reply, None
-        return list(reply.have) if reply is not None else []
+        try:
+            while self._blob_waiters[query] is None and not self._eof and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return []
+                self._read_once(remaining, replies_only=self._in_handler)
+            reply = self._blob_waiters[query]
+            return list(reply.have) if reply is not None else []
+        finally:
+            del self._blob_waiters[query]
 
     def surface(self, id: str) -> Surface | None:
         """The open surface with id `id`."""
@@ -799,8 +812,8 @@ class Session:
     # -- input
 
     def poll(self, timeout: float | None = None) -> InputItem | None:
-        """The next key or unhandled event, waiting up to `timeout` seconds
-        (`None` waits indefinitely); `None` on timeout or end of input.
+        """The next key, unhandled event or clipboard packet, waiting up to
+        `timeout` seconds (`None` waits indefinitely); `None` on timeout or end of input.
         Handlers on rendered nodes run here and consume their events."""
         deadline = None if timeout is None else time.monotonic() + timeout
         if self._queue and not self._eof and not self._closed:
@@ -818,12 +831,15 @@ class Session:
         return self._queue.popleft()
 
     def input(self, timeout: float | None = None) -> Iterator[InputItem]:
-        """Keys and unhandled events as they arrive; ends at end of input,
-        on close, or after `timeout` seconds without any."""
+        """Keys, unhandled events and clipboard packets as they arrive; ends
+        at end of input, on close, or after `timeout` seconds without any."""
         while (item := self.poll(timeout)) is not None:
             yield item
 
-    def _read_once(self, remaining: float | None) -> None:
+    def _read_once(self, remaining: float | None, *, replies_only: bool = False) -> None:
+        if self._parsed and not replies_only:
+            self._process(())
+            return
         held = self._parser.pending or self._keys.pending
         wait = remaining
         idle_remaining = max(self._last_input + FLUSH_AFTER - time.monotonic(), 0)
@@ -831,27 +847,47 @@ class Session:
             wait = idle_remaining
         data = self._reader.read(wait)
         if data is None:
-            if held and time.monotonic() >= self._last_input + FLUSH_AFTER:
-                self._process(self._parser.flush())
+            now = time.monotonic()
+            if held and now >= self._last_input + FLUSH_AFTER:
+                abandon = now >= self._last_data + PACKET_AFTER
+                items = self._parser._abandon() if abandon else self._parser.flush()
+                self._process(items, replies_only=replies_only)
                 self._queue.extend(self._keys.flush())
-                self._last_input = time.monotonic()
+                self._last_input = now
             return
         if not data:
             self._eof = True
             return
-        self._last_input = time.monotonic()
-        self._process(self._parser.feed(data))
+        self._last_input = self._last_data = time.monotonic()
+        self._process(self._parser.feed(data), replies_only=replies_only)
 
-    def _process(self, items: Sequence[Any]) -> None:
-        for item in items:
+    def _process(self, items: Sequence[Any], *, replies_only: bool = False) -> None:
+        # Match replies in wire order before a callback can send another
+        # query. Reads inside that query leave dispatch to the outer loop.
+        if self._blob_replies < self._blob_queries:
+            for item in items:
+                if isinstance(item, BlobsReply):
+                    self._blob_replies += 1
+                    if self._blob_replies in self._blob_waiters:
+                        self._blob_waiters[self._blob_replies] = item
+                    if self._blob_replies == self._blob_queries:
+                        break
+        self._parsed.extend(items)
+        if replies_only:
+            return
+        while self._parsed:
+            item = self._parsed.popleft()
             if isinstance(item, bytes):
                 self._queue.extend(self._keys.feed(item))
+                continue
+            # A message after a held ESC proves the ESC starts no sequence.
+            self._queue.extend(self._keys.flush())
+            if isinstance(item, Clipboard):
+                self._queue.append(item)
             elif isinstance(item, Reply):
                 self._record_in("r", item.raw)
                 if isinstance(item, HelloReply):
                     self.caps = Capabilities.from_reply(item)
-                elif isinstance(item, BlobsReply):
-                    self._blobs_reply = item
             elif isinstance(item, Event):
                 self._record_in("e", item.raw)
                 if not self._event(item):
@@ -887,7 +923,12 @@ class Session:
             tree = surface._nodes.get(node_id) if isinstance(node_id, str) else None
             fn = route(tree.handlers, event) if tree is not None else None
             if fn is not None:
-                fn(event)
+                previous = self._in_handler
+                self._in_handler = True
+                try:
+                    fn(event)
+                finally:
+                    self._in_handler = previous
                 return not (isinstance(event, ActionEvent) and event.act == surface._submit)
         return False
 

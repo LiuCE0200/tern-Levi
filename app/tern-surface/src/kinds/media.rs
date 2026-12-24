@@ -51,7 +51,7 @@ use stencil_filetype::FileType;
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_image::{Format, Limits};
-use stencil_markdown::Math;
+use stencil_markdown::Options;
 use stencil_markdown_view::MarkdownHandle;
 use stencil_math::Size;
 use stencil_media::{Look, Options as SvgOptions, Svg as MediaSvg, SvgFonts};
@@ -170,7 +170,7 @@ fn math(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 			s.view = Some(md::mount_view(cx.ui, el, md::Content {
 				source:      &source,
 				streaming:   false,
-				math:        Math::On,
+				options:     Options { breaks: true, ..Options::default() },
 				marks:       md::Marks::default(),
 				mark_hosts:  Rc::default(),
 				definitions: Rc::default(),
@@ -180,7 +180,6 @@ fn math(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 				cwd:         None,
 				base:        Rc::default(),
 				diff_tools:  false,
-				schemes:     stencil_markdown::Schemes::NONE,
 			}));
 		},
 	}
@@ -537,11 +536,16 @@ impl ImageCache {
 	/// Whether any raster still awaits its completion callback, or an SVG its
 	/// plate's measure.
 	pub(crate) fn pending_images(&self) -> bool {
-		self.decoding != 0
-			|| self.plates.pending()
+		self.loading()
 			|| self.entries.values().any(|image| {
 				!image.users.is_empty() && matches!(image.data, CachedData::Missing(Missing::Absent))
 			})
+	}
+
+	/// Whether images shown are being decoded or measured: they change size
+	/// once they land.
+	pub(crate) fn loading(&self) -> bool {
+		self.decoding != 0 || self.plates.pending()
 	}
 
 	/// Whether this callback still has a live decode to drive.
@@ -1501,7 +1505,7 @@ mod tests {
 		));
 		cache.release(&mut ui, "first", "d");
 		cache.trim(&mut ui, 0);
-		assert_eq!(ui.images[&first.frames.keys[0]].size, [0, 0]);
+		assert!(!ui.images.contains_key(&first.frames.keys[0]));
 		let epoch = queued(&mut cache, "first", "e", png);
 		let next = complete(&mut cache, &mut ui, main, "first", epoch)
 			.0
@@ -1509,7 +1513,7 @@ mod tests {
 		assert_ne!(next.frames.keys[0], first.frames.keys[0]);
 		cache.release(&mut ui, "first", "e");
 		cache.prune(&mut ui, &Surfaces::default());
-		assert_eq!(ui.images[&next.frames.keys[0]].size, [0, 0]);
+		assert!(!ui.images.contains_key(&next.frames.keys[0]));
 		cache.clear(&mut ui);
 		assert!(cache.entries.is_empty());
 	}
@@ -1557,7 +1561,7 @@ mod tests {
 			1
 		);
 		cache.clear(&mut ui);
-		assert_eq!(ui.images[&upload.frames.keys[0]].size, [0, 0]);
+		assert!(!ui.images.contains_key(&upload.frames.keys[0]));
 		assert!(cache.complete(&mut ui, main, "same", new).is_none());
 		let pending = queued(&mut cache, "pending", "node", png(1, 1));
 		cache.clear(&mut ui);
@@ -1620,7 +1624,7 @@ mod tests {
 			IDLE_IMAGES
 		);
 		cache.clear(&mut ui);
-		assert!(ui.images.values().all(|entry| entry.size == [0, 0]));
+		assert!(ui.images.is_empty());
 	}
 
 	#[test]

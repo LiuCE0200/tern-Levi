@@ -5,7 +5,13 @@ use tern_icons::Icon;
 use tern_plugins::catalog::{BlockType, Entry};
 
 use super::*;
-use crate::view::{commands::Command, menus};
+use crate::view::{commands::Command, explorer, menus};
+
+/// The file view a content menu of block `id` opened in: the block's own, or
+/// the preview an Explorer block shows.
+fn shown(app: &Tern, id: u64) -> Option<FileHandle> {
+	file_handle(app, id).or_else(|| explorer::preview_handle(app, id))
+}
 
 /// Block `id`'s menu at viewport (`x`, `y`) for what was under the pointer
 /// (`at`), as the house popover ([`crate::view::menus`]).
@@ -37,7 +43,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	let edit = |label: &str, icon: Icon, keys: &str, what: C| {
 		let row = MenuItem::new(label).lead(icon).on_click(move |doc| {
 			crate::view::defer(doc, move |app| {
-				if let Some(handle) = file_handle(app, id) {
+				if let Some(handle) = shown(app, id) {
 					stencil_editor::context_command(&mut app.ui, handle.root(), what);
 				}
 				app.render();
@@ -58,6 +64,11 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			vec![menus::close_item()],
 		]
 	};
+	let mode = shown(app, id)
+		.and_then(|h| h.view(&app.ui))
+		.map(FileView::mode);
+	// A command acts on the file block in front, which a preview is not.
+	let is_block = file_handle(app, id).is_some();
 	let (items, invoker) = match at {
 		MenuContext::More { invoker } => {
 			let entries = file_handle(app, id)
@@ -120,11 +131,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				));
 				// Rendered Markdown copies its text as it reads; its source
 				// on request.
-				if file_handle(app, id)
-					.and_then(|h| h.view(&app.ui))
-					.map(FileView::mode)
-					== Some(Mode::Rendered)
-				{
+				if mode == Some(Mode::Rendered) {
 					edits.push(edit(
 						&stencil_i18n::tr!("core.menus.copy_as_markdown"),
 						Icon::Copy,
@@ -177,12 +184,11 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 					code.push(item(Command::SendSelectionToAgent));
 				}
 			}
-			code.push(item(Command::GoToLine));
-			if file_handle(app, id)
-				.and_then(|h| h.view(&app.ui))
-				.is_some_and(|v| v.mode().is_code())
-			{
-				code.push(item(Command::ToggleGitBlameGutter));
+			if is_block {
+				code.push(item(Command::GoToLine));
+				if mode.is_some_and(Mode::is_code) {
+					code.push(item(Command::ToggleGitBlameGutter));
+				}
 			}
 			// Without a selection, Send to Agent sends the file.
 			let [own, close] = tail(&*app, !*selection);
@@ -204,7 +210,9 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				"cmd+a",
 				C::SelectAll,
 			));
-			edits.push(item(Command::GoToLine));
+			if is_block {
+				edits.push(item(Command::GoToLine));
+			}
 			let [own, close] = tail(&*app, false);
 			(groups([edits, own, close]), None)
 		},
@@ -223,7 +231,9 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 					C::CopyColor,
 				));
 			}
-			edits.push(item(Command::SaveAs));
+			if is_block {
+				edits.push(item(Command::SaveAs));
+			}
 			let [own, close] = tail(&*app, false);
 			(groups([edits, own, close]), None)
 		},
@@ -508,7 +518,8 @@ pub(super) fn action_item(id: u64, label: &str, icon: Icon, what: FileAction) ->
 
 /// The Open With submenu of `file`: `outside` (its Default App row, where
 /// this machine can open the file), then a row per plugin block type
-/// opening it ([`openers`]); none without either.
+/// opening it ([`openers`]), with the block type's icon (a puzzle piece
+/// when it resolves to none); none without either.
 pub(in crate::view) fn open_with_menu(
 	app: &Tern,
 	file: &FileRef,
@@ -519,7 +530,7 @@ pub(in crate::view) fn open_with_menu(
 		let file = file.clone();
 		rows.push(
 			MenuItem::new(block.localized_title())
-				.lead(Icon::Puzzle)
+				.lead(tern_surface::icons::resolve(&block.icon).unwrap_or_else(|| Icon::Puzzle.any()))
 				.on_click(move |doc| {
 					let file = file.clone();
 					crate::view::defer(doc, move |app| open_with(app, &file, i));

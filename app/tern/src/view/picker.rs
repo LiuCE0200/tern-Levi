@@ -729,18 +729,18 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 	match kind {
 		Browse::Goto => legend(app, &[
 			(&["/"], &tr!("stage.picker.open_folder")),
-			(&["⌫"], &tr!("stage.picker.hint_up")),
+			(&[&super::keymap::chord_label("backspace")], &tr!("stage.picker.hint_up")),
 			(&["↵"], &tr!("stage.picker.new_tab")),
-			(&["⌘", "↵"], "split"),
+			(&[&super::keymap::chord_label("cmd"), "↵"], "split"),
 		]),
 		Browse::Insert => legend(app, &[
 			(&["/"], &tr!("stage.picker.open_folder")),
-			(&["⌫"], &tr!("stage.picker.hint_up")),
+			(&[&super::keymap::chord_label("backspace")], &tr!("stage.picker.hint_up")),
 			(&["↵"], &tr!("stage.picker.hint_insert")),
 		]),
 		Browse::MoveSession => legend(app, &[
 			(&["/"], &tr!("stage.picker.open_folder")),
-			(&["⌫"], &tr!("stage.picker.hint_up")),
+			(&[&super::keymap::chord_label("backspace")], &tr!("stage.picker.hint_up")),
 			(&["↵"], &tr!("stage.picker.hint_move")),
 		]),
 		Browse::Pick => {},
@@ -1068,7 +1068,7 @@ pub fn pick_path(
 		},
 		None => legend(app, &[
 			(&["/"], &tr!("stage.picker.open_folder")),
-			(&["⌫"], &tr!("stage.picker.hint_up")),
+			(&[&super::keymap::chord_label("backspace")], &tr!("stage.picker.hint_up")),
 			(&["↵"], &tr!("stage.picker.hint_open")),
 		]),
 	}
@@ -1796,7 +1796,10 @@ fn save_row(host: &str, ask: &PathPick, exts: &[String], dir: &Path, typed: &str
 	let (label, sub) = if replacing {
 		(
 			tr!("stage.picker.replace", name = AsRef::<str>::as_ref(&name),),
-			tr!("stage.picker.it_already_exists_replaces_it").into_owned(),
+			tr!(
+				"stage.picker.it_already_exists_replaces_it",
+				shortcut = super::keymap::chord_label("enter")
+			),
 		)
 	} else {
 		(

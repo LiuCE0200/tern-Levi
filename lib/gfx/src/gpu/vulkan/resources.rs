@@ -39,6 +39,11 @@ use crate::gpu::{
 /// Qualcomm's PCI vendor id: its compiler mislinks labeled varyings.
 const QUALCOMM: u32 = 0x5143;
 
+/// Apple's PCI vendor id, which MoltenVK reports (under the Android emulator
+/// on a Mac). After a pipeline whose fragment stage reads no storage buffer,
+/// it gives the next one wrong buffer lengths.
+const APPLE: u32 = 0x106b;
+
 /// Framebuffers a texture keeps for the attachments it was last drawn with.
 const FRAMEBUFFERS: usize = 4;
 
@@ -807,21 +812,6 @@ pub fn write_texture(
 	})
 }
 
-/// A readback buffer, destroyed with its memory when dropped.
-struct Readback<'a> {
-	core:       &'a Core,
-	buffer:     vk::Buffer,
-	allocation: Allocation,
-}
-
-impl Drop for Readback<'_> {
-	fn drop(&mut self) {
-		// SAFETY: the copy into it ran, or never was submitted.
-		unsafe { self.core.raw.destroy_buffer(self.buffer, None) };
-		self.core.memory.free(&self.core.raw, &self.allocation);
-	}
-}
-
 /// The texels of `rect` of mip 0 of `texture`, once the GPU ran everything
 /// submitted.
 pub fn read_texture(core: &Arc<Core>, texture: &Texture, rect: [u32; 4]) -> Result<Vec<u8>, Error> {
@@ -834,8 +824,11 @@ pub fn read_texture(core: &Arc<Core>, texture: &Texture, rect: [u32; 4]) -> Resu
 		.size(len.max(4))
 		.usage(vk::BufferUsageFlags::TRANSFER_DST)
 		.sharing_mode(vk::SharingMode::EXCLUSIVE);
-	let (buffer, allocation) = buffer_memory(core, &info, Purpose::Readback, "stencil readback")?;
-	let readback = Readback { core, buffer, allocation };
+	let (raw, allocation) = buffer_memory(core, &info, Purpose::Readback, "stencil readback")?;
+	// The readback buffer is held by the submission with `Keep::Buffer` until
+	// that submission retires, including when the queue reports device loss.
+	let readback = Buffer(Arc::new(BufferInner { core: Arc::clone(core), raw, allocation }));
+	let buffer = readback.0.raw;
 	let recorder = core.recorder()?;
 	let cb = recorder.cb;
 	let to_src = sync::image(
@@ -904,19 +897,24 @@ pub fn read_texture(core: &Arc<Core>, texture: &Texture, rect: [u32; 4]) -> Resu
 		core.recycle(recorder);
 		return Err(error);
 	}
-	let serial =
-		core.submit(vec![recorder], vec![Keep::Texture(texture.clone())], Vec::new(), None)?;
-	core.wait_for(serial);
+	let serial = core.submit(
+		vec![recorder],
+		vec![Keep::Texture(texture.clone()), Keep::Buffer(readback.clone())],
+		Vec::new(),
+		None,
+	)?;
+	core.wait_for(serial)?;
 	if core.lost() {
 		return Err(Core::gone("read_texture"));
 	}
-	let Some(mapped) = readback.allocation.mapped else {
+	let Some(mapped) = readback.0.allocation.mapped else {
 		return Err(Error::Gpu(
 			stencil_i18n::tr!("error.readback_memory_is_not_mapped").into_owned(),
 		));
 	};
 	// SAFETY: the copy ran and its writes are visible to the host (the
-	// memory is coherent); `len` bytes are mapped.
+	// memory is coherent); `readback` keeps the mapped allocation alive and
+	// `len` bytes are mapped.
 	Ok(unsafe { std::slice::from_raw_parts(mapped.ptr(), len as usize) }.to_vec())
 }
 
@@ -1423,7 +1421,8 @@ fn compile_module(
 
 /// The options SPIR-V is written with for `core`'s device, wgpu's on
 /// Vulkan: out-of-range indices read the last element (`Restrict`), loops
-/// are bounded, the y flip is the viewport's.
+/// are bounded, the y flip is the viewport's. Indices into buffers are
+/// unchecked on MoltenVK, whose lengths ([`APPLE`]) would move valid ones.
 fn spv_options(core: &Core) -> spv::Options<'static> {
 	let mut flags = spv::WriterFlags::FORCE_POINT_SIZE;
 	if core.vendor != QUALCOMM {
@@ -1442,7 +1441,11 @@ fn spv_options(core: &Core) -> spv::Options<'static> {
 		flags,
 		bounds_check_policies: BoundsCheckPolicies {
 			index:         BoundsCheckPolicy::Restrict,
-			buffer:        BoundsCheckPolicy::Restrict,
+			buffer:        if core.vendor == APPLE {
+				BoundsCheckPolicy::Unchecked
+			} else {
+				BoundsCheckPolicy::Restrict
+			},
 			image_load:    BoundsCheckPolicy::Restrict,
 			binding_array: BoundsCheckPolicy::Unchecked,
 		},

@@ -393,7 +393,10 @@ impl RetainedComponent for NotebookPane {
 					</span>
 					<span class="nb-dot" class:on={props.dirty} role="img"
 						aria-label={tr!("blocks.notebook.unsaved_changes")}
-						title={tr!("blocks.notebook.unsaved_changes_s")}/>
+						title={tr!(
+							"blocks.notebook.unsaved_changes_s",
+							shortcut = keymap::shown_label(&keymap::Action::Notebook(NotebookChord::Save))
+						)}/>
 					<span class="nb-sp"/>
 					<span class="nb-acts" on:pointerdown={|_doc, ev| ev.stop()}>
 						<button class="icon-btn nb-hb"
@@ -641,7 +644,7 @@ impl RetainedComponent for NotebookPane {
 			ui!(patch doc, actions =>
 				<div>
 					<button class="btn" on:click={NotebookAction::Retry}>
-						<i:repeat/>"Try again"
+						<i:repeat/>{tr!("blocks.notebook.try_again")}
 					</button>
 					<button class="btn quiet" on:click={NotebookAction::OpenAnother}>
 						{tr!("blocks.notebook.open_another")}
@@ -1003,6 +1006,11 @@ fn chord_title(chord: NotebookChord) -> String {
 	} else {
 		format!("{label}  {keys}")
 	}
+}
+
+/// The key text about saving names.
+fn save_label() -> String {
+	keymap::action_label(&keymap::Action::Notebook(NotebookChord::Save), "cmd+s")
 }
 
 /// The keycaps a menu row shows for `chord`.
@@ -2415,43 +2423,49 @@ fn editor_menu_at(
 	};
 	use stencil_code::keys::Chord as CodeChord;
 	use stencil_ui::EditCommand;
-	let item =
-		|label: std::borrow::Cow<'static, str>, keys: &str, disabled: bool, cmd: EditCommand| {
-			MenuItem::new(label)
-				.sub(crate::view::menus::glyphs(keys))
-				.disabled(disabled)
-				.on_click(move |doc: &mut Document| stencil_code::command(doc, handle, cmd))
-		};
-	let code_chord = |label: std::borrow::Cow<'static, str>, keys: &str, c: CodeChord| {
+	let item = |label: Cow<'static, str>, keys: &str, disabled: bool, cmd: EditCommand| {
 		MenuItem::new(label)
-			.sub(crate::view::menus::glyphs(keys))
+			.sub(menus::spelled(keys))
+			.disabled(disabled)
+			.on_click(move |doc: &mut Document| stencil_code::command(doc, handle, cmd))
+	};
+	let code_chord = |label: Cow<'static, str>, c: CodeChord| {
+		// Properties' metadata editors get the host's Edit commands, not
+		// the code bindings that apply while a cell is editing.
+		let keys = match (cell, c) {
+			(false, CodeChord::Undo) => menus::spelled("cmd+z"),
+			(false, CodeChord::Redo) => menus::spelled("shift+cmd+z"),
+			_ => menus::action(&keymap::Action::Code(c)),
+		};
+		MenuItem::new(label)
+			.sub(keys)
 			.on_click(move |doc: &mut Document| stencil_code::run_chord(doc, handle, c))
 	};
 	let mut items = vec![
-		code_chord(tr!("blocks.notebook.undo"), &tr!("blocks.notebook.z"), CodeChord::Undo),
-		code_chord(tr!("blocks.notebook.redo"), &tr!("blocks.notebook.z_2"), CodeChord::Redo),
+		code_chord(tr!("blocks.notebook.undo"), CodeChord::Undo),
+		code_chord(tr!("blocks.notebook.redo"), CodeChord::Redo),
 		MenuItem::separator(),
-		item(tr!("blocks.notebook.cut"), "⌘X", !selection || read_only, EditCommand::Cut),
-		item(tr!("blocks.notebook.copy"), "⌘C", !selection, EditCommand::Copy),
+		item(tr!("blocks.notebook.cut"), "cmd+x", !selection || read_only, EditCommand::Cut),
+		item(tr!("blocks.notebook.copy"), "cmd+c", !selection, EditCommand::Copy),
 		MenuItem::new(tr!("blocks.notebook.paste"))
-			.sub(crate::view::menus::glyphs("⌘V"))
+			.sub(menus::spelled("cmd+v"))
 			.on_click(|doc: &mut Document| {
 				crate::view::defer(doc, |app| app.input.paste = Some(super::Paste::Text));
 			}),
-		item(tr!("blocks.notebook.select_all"), "⌘A", false, EditCommand::SelectAll),
+		item(tr!("blocks.notebook.select_all"), "cmd+a", false, EditCommand::SelectAll),
 		MenuItem::separator(),
 	];
 	if cell {
 		items.extend([
 			MenuItem::new(tr!("blocks.notebook.find_in_notebook_2"))
-				.sub(crate::view::menus::glyphs("⌘F"))
+				.sub(menus::keycaps(super::commands::Command::Find))
 				.on_click(move |doc: &mut Document| {
 					crate::view::defer(doc, move |app| {
 						find::open(app, block, false);
 						app.render();
 					});
 				}),
-			code_chord(tr!("blocks.notebook.toggle_comment"), "⌘/", CodeChord::Comment),
+			code_chord(tr!("blocks.notebook.toggle_comment"), CodeChord::Comment),
 			MenuItem::separator(),
 			chord_item(block, NotebookChord::Run, Some(Icon::Play), false),
 			chord_item(block, NotebookChord::RunInsertBelow, None, false),

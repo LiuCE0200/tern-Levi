@@ -13,7 +13,7 @@ use super::{
 	session::place_of,
 };
 use crate::{
-	Exit, ForkRequest,
+	Exit, ForkRequest, agy,
 	composer::KeyResult,
 	model::{CardAction, Tone},
 	msg::Msg,
@@ -24,7 +24,7 @@ use crate::{
 		auth::Method,
 		completion,
 		link::Link,
-		permission::{self, Permission},
+		permission::Permission,
 		picker,
 		plan::PlanSheet,
 	},
@@ -158,18 +158,19 @@ impl App {
 				for step in self.draft.paste.feed(&bytes) {
 					match step {
 						PasteStep::Write(bytes) => ui.raw(&bytes),
-						PasteStep::Image(mut image) => {
-							image.upload_preview(|bytes, mime| {
+						PasteStep::Attach(mut attachment) => {
+							attachment.upload_preview(|bytes, mime| {
 								ui.tern
 									.blob(bytes, Some(mime))
 									.map_err(|err| tracing::warn!(%err, "could not preview pasted image"))
 									.ok()
 							});
-							self.draft.composer.attach(image);
+							self.draft.composer.attach(attachment);
 						},
 						// A question's text field on top takes it, as it takes
 						// typing.
 						PasteStep::Text(text) if self.overlays.paste(&text) => {},
+						PasteStep::Text(text) if self.draft.composer.attach_paths(&text) => {},
 						PasteStep::Text(text) => {
 							let at = self.draft.composer.cursor;
 							self.draft.composer.splice(at, at, &text);
@@ -227,6 +228,14 @@ impl App {
 			.is_some_and(|at| at.elapsed() < EXIT_ARM);
 		if let Some(shortcut) = shortcut(key, self.draft.composer.text.is_empty()) {
 			return self.shortcut(ui, shortcut, armed);
+		}
+		if key.name == "paste"
+			&& key
+				.text
+				.as_deref()
+				.is_some_and(|s| self.draft.composer.attach_paths(s))
+		{
+			return;
 		}
 		if self.draft.composer.key(key) == KeyResult::Submit {
 			let text = self.draft.composer.take();
@@ -410,7 +419,7 @@ impl App {
 			dock::Action::Back => self.screen.child = None,
 			dock::Action::Move(cwd) => self.move_session(ui, cwd),
 			_ if self.screen.child.is_some() => {},
-			dock::Action::Edit(edit) => self.draft.composer.edit(&edit),
+			dock::Action::Edit(edit) => self.draft.composer.edit_draft(&edit),
 			dock::Action::Undo => self.draft.composer.undo(),
 			dock::Action::Send(text) => {
 				if text == self.draft.composer.text {
@@ -577,6 +586,19 @@ impl App {
 		}
 	}
 
+	/// The subagent that sent `request`, as the tray names it: the one whose
+	/// session it came on or, with Antigravity, whose conversation made the
+	/// call. The tray doesn't know every conversation: such a one goes by its
+	/// first 8 characters, as in Antigravity's messages.
+	fn asker(&self, request: &acp::RequestPermissionRequest) -> Option<String> {
+		let label = |id: &str| self.transcript.agent_label(id);
+		match agy::caller(&request.tool_call.tool_call_id.0).filter(|_| self.agy()) {
+			Some(child) => label(child).or_else(|| child.get(..8)),
+			None => label(&request.session_id.0),
+		}
+		.map(str::to_owned)
+	}
+
 	/// Opens the next agent request's sheet when none shows.
 	pub(super) fn show_waiting(&mut self) {
 		let Some(next) = self.requests.next_waiting(&self.overlays) else {
@@ -596,9 +618,11 @@ impl App {
 					.clone()
 					.or_else(|| request.tool_call.fields.title.clone())
 					.unwrap_or_else(|| stencil_i18n::tr!("app_input.permission").into_owned());
-				let sheet = Permission::new(id.clone(), *request, known.as_deref());
+				let from = self.asker(&request);
+				let sheet = Permission::new(id.clone(), *request, known.as_deref(), from);
 				self.overlays.open(sheet);
-				(id, permission::KEY.to_owned(), (osc::Kind::Permission, title))
+				let key = Permission::key_for(&id);
+				(id, key, (osc::Kind::Permission, title))
 			},
 			Waiting::Ask(id, message, form) => {
 				let blocker = question(message.clone());

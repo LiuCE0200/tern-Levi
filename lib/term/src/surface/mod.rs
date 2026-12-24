@@ -862,6 +862,10 @@ pub struct SurfaceEnv {
 	///
 	/// [`Screen::surface_features`]: crate::Screen::surface_features
 	pub no_tray:       bool,
+	/// A prompt Tern draws keeps the command line run at it, in snapshots
+	/// too ([`crate::Screen::command_at`]); off, none is kept and a command
+	/// starting leaves its prompt's bar as it is. Lines kept before stay.
+	pub keep_commands: bool,
 }
 
 /// What the views showing a screen cannot draw or report, which the `hello`
@@ -874,14 +878,16 @@ pub struct SurfaceEnv {
 pub struct SurfaceBlind {
 	/// A program's running background jobs as lines under its working row
 	/// (feature `jobs`).
-	pub jobs:   bool,
+	pub jobs:       bool,
 	/// A screen surface drawn in place of the inline one (feature
 	/// `inline`, [`Surfaces::stand_in`]).
-	pub inline: bool,
+	pub inline:     bool,
 	/// A held key reported to the field listing it (feature `hold`).
-	pub hold:   bool,
+	pub hold:       bool,
 	/// An `md`'s claimed links acting for the program (feature `links`).
-	pub links:  bool,
+	pub links:      bool,
+	/// Phone pickers that select without activating (feature `picker-tap`).
+	pub picker_tap: bool,
 }
 
 /// The program name and version a host announces to its children

@@ -79,6 +79,9 @@ fn pressed(doc: &mut Document, press: &KeyPress) -> bool {
 	if event.is_prevented() {
 		return true;
 	}
+	if doc.holds_key() {
+		return false;
+	}
 	if press.key == Key::Escape && mods == Modifiers::default() && doc.top_layer().is_some() {
 		return doc.dismiss_top_layer();
 	}

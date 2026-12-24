@@ -87,9 +87,9 @@ const REF_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(objecttype)%00
                           (*objecttype)%00%(symref)%00%(upstream:short)%00%(upstream:track)%00%\
                           (if:equals=tag)%(objecttype)%(then)%(contents:subject)%(end)%1e";
 
-/// `for-each-ref` format of [`refs_signature`]: name and target only (no
-/// ahead/behind walk).
-const SIG_FORMAT: &str = "--format=%(refname)%00%(objectname)%1e";
+/// `for-each-ref` format of [`refs_signature`]: name, target and upstream
+/// (no ahead/behind walk).
+const SIG_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(upstream:short)%1e";
 
 /// `git stash list` format: [`STASH_FIELDS`] fields.
 const STASH_FORMAT: &str = "--format=%H%x00%P%x00%ct%x00%gs";
@@ -153,8 +153,12 @@ pub(crate) fn graph_in<'a>(
 	let refs_out = repo.git(&["for-each-ref", REF_FORMAT])?;
 	let mut refs = parse_refs(&refs_out);
 	let listing = worktree_list(repo, &dirs.common)?;
-	let refs_sig =
-		signature(refs.iter().map(|r| (r.name, r.oid)), &head_ref, &dirs.common, &listing);
+	let refs_sig = signature(
+		refs.iter().map(|r| (r.name, r.oid, r.upstream)),
+		&head_ref,
+		&dirs.common,
+		&listing,
+	);
 	// A checkout's tracking ref is its `HEAD` as last fetched, not a branch.
 	refs.retain(|r| !checkout_remotes.track(r.name));
 	let remotes = remotes(repo, &checkout_remotes)?;
@@ -203,18 +207,19 @@ pub fn status(repo: &Repo) -> Result<(Working, Option<Operation>), GitError> {
 	Ok((working, operation))
 }
 
-/// A digest of every ref, `HEAD`, the stash reflog and worktree placement.
-/// Adding a detached worktree or using an existing branch moves no ref.
+/// A digest of every ref and its upstream, `HEAD`, the stash reflog and
+/// worktree placement. Adding a detached worktree, using an existing branch
+/// or setting an upstream moves no ref.
 pub fn refs_signature(repo: &Repo) -> Result<u64, GitError> {
 	let _span = tracing::debug_span!("refs_signature").entered();
 	let dirs = Dirs::read(repo)?;
 	let head = read_head(repo, &dirs.git)?;
 	let out = repo.git(&["for-each-ref", SIG_FORMAT])?;
-	let pairs = records(&out).filter_map(|record| {
+	let refs = records(&out).filter_map(|record| {
 		let mut fields = record.split('\0');
-		Some((fields.next()?, fields.next()?))
+		Some((fields.next()?, fields.next()?, fields.next()?))
 	});
-	Ok(signature(pairs, &head, &dirs.common, &worktree_list(repo, &dirs.common)?))
+	Ok(signature(refs, &head, &dirs.common, &worktree_list(repo, &dirs.common)?))
 }
 
 /// A commit's metadata and its changes against its first parent (the empty
@@ -640,20 +645,23 @@ fn parse_refs(out: &str) -> Vec<RawRef<'_>> {
 		.collect()
 }
 
-/// The ref digest: every `(name, target)` in order, the `HEAD` file and the
-/// stash reflog's length (dropping an older stash entry leaves the ref).
+/// The ref digest: every `(name, target, upstream)` in order, the `HEAD`
+/// file and the stash reflog's length (dropping an older stash entry leaves
+/// the ref).
 fn signature<'a>(
-	refs: impl Iterator<Item = (&'a str, &'a str)>,
+	refs: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
 	head: &HeadRef,
 	common: &Path,
 	listing: &str,
 ) -> u64 {
 	let mut hash = Fnv64::new();
 	hash.write(listing.as_bytes());
-	for (name, oid) in refs {
+	for (name, oid, upstream) in refs {
 		hash.write(name.as_bytes());
 		hash.write(&[0]);
 		hash.write(oid.as_bytes());
+		hash.write(&[0]);
+		hash.write(upstream.as_bytes());
 		hash.write(&[0]);
 	}
 	match head {
@@ -2397,6 +2405,22 @@ mod tests {
 		let two = refs_signature(&t.repo).unwrap();
 		t.git(&["stash", "drop", "-q", "stash@{1}"]);
 		assert_ne!(refs_signature(&t.repo).unwrap(), two, "dropping an older stash counts");
+	}
+
+	#[test]
+	fn refs_signature_tracks_upstreams() {
+		let t = TempRepo::new();
+		t.commit("a.txt", "1\n", "one");
+		t.git(&["branch", "other"]);
+		let before = refs_signature(&t.repo).unwrap();
+
+		t.git(&["branch", "-q", "-u", "other"]);
+		let tracking = refs_signature(&t.repo).unwrap();
+		assert_ne!(tracking, before);
+		assert_eq!(snapshot(&t.repo, 10).unwrap().refs_sig, tracking);
+
+		t.git(&["branch", "-q", "--unset-upstream"]);
+		assert_eq!(refs_signature(&t.repo).unwrap(), before);
 	}
 
 	#[test]

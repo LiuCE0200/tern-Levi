@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from conftest import Term
 from tern_sdk import session as session_mod
 from tern_sdk import ui
 from tern_sdk import wire
+from tern_sdk.input import Clipboard
 from tern_sdk.keys import Key
 from tern_sdk.reconcile import ReconcileError
 from tern_sdk.session import Session
@@ -52,6 +54,75 @@ def test_da1_first_means_no_tsp(term: Term) -> None:
 
 def test_no_answer_times_out(term: Term) -> None:
     assert session_mod.start(term.in_r, term.out_w, app="demo", timeout=0.05) is None
+
+
+def test_clipboard_packets_reach_session_input_beside_keys(term: Term) -> None:
+    term.reply()
+    s = session_mod.start(term.in_r, term.out_w, app="demo")
+    assert s is not None
+    term.send(b"x\x1b]5522;type=read:status=DATA;YWJj\x07y")
+    assert s.poll(0.05) == Key("x", "x")
+    assert s.poll(0.05) == Clipboard(b"type=read:status=DATA;YWJj")
+    assert s.poll(0.05) == Key("y", "y")
+    assert s.poll(0.01) is None
+    s.close()
+
+
+def test_escape_before_clipboard_stays_escape_not_alt_with_next_key(term: Term) -> None:
+    term.reply()
+    s = session_mod.start(term.in_r, term.out_w, app="demo")
+    assert s is not None
+    term.send(b"\x1b")
+    term.send(b"\x1b]5522;clip\x07x")
+    assert s.poll(0.05) == Key("escape")
+    assert s.poll(0.05) == Clipboard(b"clip")
+    assert s.poll(0.05) == Key("x", "x")
+    assert s.poll(0.01) is None
+    s.close()
+
+
+def test_escape_before_a_message_stays_escape_not_alt_with_next_key(term: Term) -> None:
+    term.send(b"\x1b")
+    term.reply()
+    term.send(b"h")
+    s = session_mod.start(term.in_r, term.out_w, app="demo")
+    assert s is not None
+    assert [s.poll(0.05), s.poll(0.05)] == [Key("escape"), Key("h", "h")]
+    for message in (term.reply, term.da1, lambda: term.event(ev="ack", sf="s1", s=1)):
+        term.send(b"\x1b")
+        message()
+        term.send(b"x")
+        assert [s.poll(0.05), s.poll(0.05)] == [Key("escape"), Key("x", "x")]
+    term.send(b"\x1b")
+    term.event(ev="theme", dark=True)
+    term.send(b"x")
+    items = [s.poll(0.05) for _ in range(3)]
+    assert items[0] == Key("escape") and isinstance(items[1], ThemeEvent) and items[2] == Key("x", "x")
+    s.close()
+
+
+def test_ctrl_c_gets_through_an_unterminated_clipboard_packet(term: Term) -> None:
+    term.reply()
+    s = session_mod.start(term.in_r, term.out_w, app="demo")
+    assert s is not None
+    term.send(b"\x1b]5522;type=read;Zm9v")
+    assert s.poll(0.05) is None
+    term.send(b"\x03")
+    assert s.poll(0) == Key("c", ctrl=True)
+    s.close()
+
+
+def test_an_unterminated_clipboard_packet_is_dropped_after_quiet(term: Term, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(session_mod, "PACKET_AFTER", 0.1)
+    term.reply()
+    s = session_mod.start(term.in_r, term.out_w, app="demo")
+    assert s is not None
+    # The packet's last byte is an Escape press: the only key to come out.
+    term.send(b"\x1b]5522;type=read;Zm9v\x1b")
+    assert s.poll(5) == Key("escape")
+    term.send(b"q")
+    assert s.poll(5) == Key("q", "q")
+    s.close()
 
 
 def test_input_before_the_reply_is_kept(term: Term) -> None:
@@ -356,6 +427,79 @@ def test_blobs_are_sent_once_and_queried(connected: Session, term: Term) -> None
     term.send(b'\x1b_tsp;r;{"r":"blobs","have":["' + first.encode() + b'"]}\x1b\\')
     assert connected.blobs([first, "00"]) == [first]
     assert term.messages()[0].body == {"q": "blobs", "ids": [first, "00"]}
+
+
+def test_late_blob_replies_cannot_answer_the_next_query(connected: Session, term: Term) -> None:
+    assert connected.blobs(["a"], timeout=0) == []
+    term.send(b'x\x1b_tsp;r;{"r":"blobs","have":["a"]}\x1b\\')
+    assert connected.blobs(["b"], timeout=0.05) == []
+    assert connected.poll(0) == Key("x", "x")
+    term.send(b'\x1b_tsp;r;{"r":"blobs","have":[]}\x1b\\\x1b_tsp;r;{"r":"blobs","have":["c"]}\x1b\\')
+    assert connected.blobs(["c"]) == ["c"]
+
+
+@pytest.mark.parametrize("reply_first", [False, True])
+def test_blob_query_from_a_handler_keeps_both_replies_in_order(
+    connected: Session, term: Term, reply_first: bool
+) -> None:
+    inner: list[str] = []
+
+    def clicked(_: ActionEvent) -> None:
+        term.send(b'\x1b_tsp;r;{"r":"blobs","have":["inner"]}\x1b\\')
+        inner.extend(connected.blobs(["inner"]))
+
+    connected.open().render(ui.html.button("Go", key="go", on_click=clicked))
+    click = b'\x1b_tsp;e;{"ev":"action","sf":"s1","id":"main.go","act":"click"}\x1b\\'
+    reply = b'\x1b_tsp;r;{"r":"blobs","have":["outer"]}\x1b\\'
+    term.send(reply + click if reply_first else click + reply)
+    assert connected.blobs(["outer"]) == ["outer"]
+    assert inner == ["inner"]
+
+
+@pytest.mark.parametrize("same_read", [False, True])
+def test_blob_query_finishes_before_the_next_click(connected: Session, term: Term, same_read: bool) -> None:
+    order: list[str] = []
+    second = b'\x1b_tsp;e;{"ev":"action","sf":"s1","id":"main.b","act":"click"}\x1b\\'
+
+    def first(_: ActionEvent) -> None:
+        order.append("start")
+        if not same_read:
+            term.send(second)
+        term.send(b'\x1b_tsp;r;{"r":"blobs","have":["a"]}\x1b\\')
+        order.extend(connected.blobs(["a"]))
+
+    connected.open().render(
+        [
+            ui.html.button("A", key="a", on_click=first),
+            ui.html.button("B", key="b", on_click=lambda _: order.append("b")),
+        ]
+    )
+    term.event(ev="action", sf="s1", id="main.a", act="click")
+    if same_read:
+        term.send(second)
+    connected.poll(0)
+    assert order == ["start", "a", "b"]
+
+
+def test_short_stream_writes_do_not_cost_a_blob_reply(term: Term) -> None:
+    class ShortStream(BytesIO):
+        limit = 5
+
+        def write(self, data: bytes) -> int:
+            return super().write(data[: self.limit])
+
+    output = ShortStream()
+    term.reply()
+    session = session_mod.start(term.in_r, output)
+    assert session is not None
+    with session:
+        output.limit = 0
+        with pytest.raises(BlockingIOError):
+            session.blobs(["a"], timeout=0)
+        output.limit = 5
+        term.send(b'\x1b_tsp;r;{"r":"blobs","have":["b"]}\x1b\\')
+        assert session.blobs(["b"]) == ["b"]
+        assert term.messages(output.getvalue())[-1].body == {"q": "blobs", "ids": ["b"]}
 
 
 def test_large_frames_are_chunked_at_the_negotiated_limit(term: Term) -> None:

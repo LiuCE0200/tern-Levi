@@ -16,7 +16,9 @@
 //!   (logs, chats, a streaming `text append` into the last child) until the
 //!   user scrolls up from it; then a floating "↓ N new" pill counts the
 //!   children not seen yet and jumps back, pinning again. Scrolling back to the
-//!   end pins again too.
+//!   end pins again too. A fold the user opens in it also lets go, so its head
+//!   stays put; once the fold has settled, the view pins again if its end is in
+//!   view ([`hold`], [`release`]).
 //!
 //! The scroller is an inner element: the common `max.h` clip
 //! (`.sf-clip { overflow: hidden }`) bounds the node's own element, which
@@ -148,6 +150,9 @@ struct Pin {
 	/// Just unpinned from following the end: every child drawn so far
 	/// counts as seen.
 	caught: bool,
+	/// A fold the user opened in it settles: the end does not pin yet
+	/// ([`hold`]).
+	held:   bool,
 }
 
 impl Pin {
@@ -156,7 +161,7 @@ impl Pin {
 	/// the offset where it was, keeps the pin.
 	fn moved(&mut self, top: f32, max: f32) {
 		if top >= max - SLACK {
-			if self.stick {
+			if self.stick && !self.held {
 				self.follow = Follow::Pinned;
 			}
 		} else if top < self.top - 0.5 && self.follow != Follow::Free {
@@ -324,6 +329,8 @@ fn hook(
 			s.pin.top = ui.node(view).scroll[1];
 		} else if !std::mem::take(&mut s.quiet) {
 			flash(ui, s);
+			// The user scrolls: where they go decides again.
+			s.pin.held = false;
 		}
 		refresh(ui, m, zoom);
 		// The program hears where the view rests, once per stretch of
@@ -495,6 +502,31 @@ pub(crate) fn program_scrolled(m: &mut Mounted) {
 /// The `scroll` state of `m`.
 fn scroll_of(m: &mut Mounted) -> Option<&mut Scroll> {
 	m.state.as_mut()?.downcast_mut::<Scroll>()
+}
+
+/// Unpins the view of `m` where it is for a fold the user opens in it, until
+/// [`release`]; false when it does not follow its end.
+pub(crate) fn hold(ui: &mut Document, m: &mut Mounted) -> bool {
+	let Some(s) = scroll_of(m).filter(|s| s.pin.stick && s.pin.follow != Follow::Free) else {
+		return false;
+	};
+	if s.pin.follow == Follow::Jumping {
+		let top = ui.node(s.view).scroll[1];
+		ui.set_scroll(s.view, 0.0, top);
+	}
+	s.pin.follow = Follow::Free;
+	s.pin.caught = true;
+	s.pin.held = true;
+	true
+}
+
+/// The fold `m` was unpinned for ([`hold`]) has settled: its end pins again
+/// if it is in view.
+pub(crate) fn release(ui: &mut Document, m: &mut Mounted, zoom: f32) {
+	if let Some(s) = scroll_of(m) {
+		s.pin.held = false;
+		refresh(ui, m, zoom);
+	}
 }
 
 /// Pins the view of `m` to its end while stuck there, then draws the thumb,

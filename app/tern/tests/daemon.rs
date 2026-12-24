@@ -150,7 +150,7 @@ fn history(client: &Client, pane: u64) -> Bytes {
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
 		if let Some(bytes) = client.updates().into_iter().find_map(|u| match u {
-			Update::History { pane: p, bytes } if p == pane => Some(bytes),
+			Update::History { pane: p, bytes, .. } if p == pane => Some(bytes),
 			_ => None,
 		}) {
 			return bytes;
@@ -717,6 +717,85 @@ fn a_daemon_killed_hard_comes_back_with_the_structure_screen_and_scrollback() {
 }
 
 #[test]
+fn tern_ls_lists_the_blocks_a_session_parks_file_blocks_too_and_not_as_detached() {
+	use tern::{
+		daemon::open::{Place, Target},
+		session::Session,
+		settings::Settings,
+	};
+
+	let d = daemon_with("ls-parked", &[("SHELL", "/bin/sh")]);
+	let mut window = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+	let (client, welcome) = connect(&d.socket);
+	window.attach(client, welcome);
+	let mut script = Script::connect_in(&d.socket, "").expect("a script");
+	let work = script
+		.new_session("work", &Launch::default())
+		.expect("a session");
+	// A running program, named by its command, that the window parks.
+	let sleeper = Launch { command: Some(String::from("sleep 600")), ..Launch::default() };
+	let shell = script
+		.split(work.block, Axis::Row, &sleeper)
+		.expect("a split")
+		.block;
+	// A pane the daemon runs in no tab and no deck stays detached.
+	let (cli, cli_welcome) = connect_cli(&d.socket);
+	let loose = cli_welcome.ids + 1;
+	cli.start(pane(loose, "", &[]));
+	let dir = tempfile::tempdir().expect("a directory");
+	let path = dir.path().join("parked.txt");
+	std::fs::write(&path, "parked\n").expect("a file");
+	let path = path.display().to_string();
+	let target = Target { path: path.clone(), line: None, col: None };
+	let file = script
+		.open(&[target], Place::Right, Some(work.block))
+		.expect("opens")[0];
+	// The window parks the shell, then the file, as its Park pane does.
+	eventually("the window holding both blocks", || {
+		let _ = window.poll();
+		(window.tab_of(shell).is_some() && window.tab_of(file).is_some()).then_some(())
+	});
+	assert!(window.park_pane(shell) && window.park_pane(file), "both park");
+	let tree = eventually("the parked blocks in the tree", || {
+		let _ = window.poll();
+		window.publish();
+		script.reload().ok()?;
+		let tree = script.tree();
+		let parked = tree
+			.sessions
+			.iter()
+			.any(|s| s.name == "work" && s.parked.len() == 2);
+		(parked && tree.detached.iter().any(|b| b.id == loose)).then_some(tree)
+	});
+	let session = tree
+		.sessions
+		.iter()
+		.find(|s| s.name == "work")
+		.expect("work");
+	let parked: Vec<u64> = session.parked.iter().map(|b| b.id).collect();
+	assert_eq!(parked, [shell, file], "in deck order");
+	assert_eq!(session.parked[1].file.as_deref(), Some(path.as_str()), "the file block is listed");
+	let shown: Vec<u64> = session
+		.tabs
+		.iter()
+		.flat_map(|t| t.blocks.iter().map(|b| b.id))
+		.collect();
+	assert_eq!(shown, [work.block]);
+	let detached: Vec<u64> = tree.detached.iter().map(|b| b.id).collect();
+	assert_eq!(detached, [loose], "parked blocks aren't detached");
+	// Parked blocks resolve like any other: a running one by its name,
+	// a file block by its id.
+	assert_eq!(script.resolve("sleep").expect("the parked program"), shell);
+	assert_eq!(script.resolve(&file.to_string()).expect("the parked file"), file);
+	let json = serde_json::to_value(&tree).expect("serializes");
+	let work_json = json["sessions"]
+		.as_array()
+		.and_then(|s| s.iter().find(|s| s["name"] == "work"))
+		.expect("work in the JSON");
+	assert_eq!(work_json["parked"][0]["id"], shell, "`tern ls --json` carries them");
+}
+
+#[test]
 fn a_window_rides_out_a_daemon_crash_and_reattaches_to_its_restored_panes() {
 	let mut d = daemon("rejoin");
 	let (client, welcome) = connect(&d.socket);
@@ -952,7 +1031,7 @@ exec sleep 30
 }
 
 #[test]
-fn osc7577_resumes_program_with_exact_argv_and_cwd_and_respects_clear_and_missing_cwd() {
+fn osc7577_resumes_program_with_exact_argv_and_cwd_once_that_is_there_and_respects_clear() {
 	let shell = if Path::new("/bin/zsh").exists() {
 		"/bin/zsh"
 	} else {
@@ -1010,10 +1089,9 @@ exec sleep 30
 		pane(p_ok, &helper_s, &["set", out_ok.to_str().unwrap(), work_ok.to_str().unwrap()]),
 		Config::default(),
 	);
-	let _b = client.spawn(
-		pane(p_gone, &helper_s, &["set", out_gone.to_str().unwrap(), work_gone.to_str().unwrap()]),
-		Config::default(),
-	);
+	// An agent pane: its own shell stands in while the folder is missing.
+	let command = format!("{helper_s} set {} {}", out_gone.display(), work_gone.display());
+	let _b = client.spawn(pane(p_gone, shell, &["-l", "-c", &command]), Config::default());
 	let _c = client.spawn(
 		pane(p_clear, &helper_s, &["clear", out_clear.to_str().unwrap(), work_ok.to_str().unwrap()]),
 		Config::default(),
@@ -1040,6 +1118,15 @@ exec sleep 30
 	assert_eq!(lines[3], "ARG=<a; echo PWNED>");
 	thread::sleep(Duration::from_millis(300));
 	assert!(!out_gone.exists(), "missing explicit cwd must not resume");
+	// The explicit cwd is back (a drive mounted late): the program resumes
+	// there.
+	std::fs::create_dir(&work_gone).expect("work_gone back");
+	let got = eventually("the late resume's output", || std::fs::read_to_string(&out_gone).ok());
+	let pwd = got.lines().next().and_then(|l| l.strip_prefix("PWD="));
+	assert_eq!(
+		std::fs::canonicalize(pwd.expect("its directory")).expect("canonical"),
+		std::fs::canonicalize(&work_gone).expect("canonical")
+	);
 	assert!(!out_clear.exists(), "cleared record must not resume");
 	let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1690,6 +1777,18 @@ fn a_setting_turned_off_keeps_its_variable_out_of_new_panes() {
 	capture_until(&window, id + 1, "lenses without completion", |t| {
 		t.contains("lens[1] complete[]")
 	});
+	let _ = std::fs::remove_dir_all(&config);
+}
+
+#[test]
+fn a_pane_names_the_lenses_turned_off_to_its_shell() {
+	let config = settings_dir("envlensoff", r#"{"lenses_disabled": ["git.log", "git.diff"]}"#);
+	let d = daemon_with("envlensoff", &[("TERN_CONFIG_DIR", config.to_str().expect("UTF-8"))]);
+	let (script, welcome) = connect_cli(&d.socket);
+	let id = welcome.ids + 1;
+	let print = "echo \"off[$TERN_LENSES_OFF]\"; sleep 30";
+	script.start(pane(id, "/bin/sh", &["-c", print]));
+	capture_until(&script, id, "the lenses turned off", |t| t.contains("off[git.log git.diff]"));
 	let _ = std::fs::remove_dir_all(&config);
 }
 

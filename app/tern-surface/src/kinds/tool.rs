@@ -562,7 +562,14 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let target = p.text("target");
 	let href = match p.get("target") {
 		Some(Value::String(raw)) if tk == "path" => {
-			Some(path_href(raw, p.str("href"), p.arr("meta")))
+			// omp's read takes a question about the file after its path
+			// (`shot.png?q=…`), and sends the file's own `href` only once read.
+			let file = if name == "read" {
+				raw.split_once("?q=").map_or(raw.as_str(), |(file, _)| file)
+			} else {
+				raw
+			};
+			Some(path_href(file, p.str("href"), p.arr("meta")))
 		},
 		_ => None,
 	};
@@ -1382,7 +1389,9 @@ fn clamp(cx: &mut Cx<'_>, m: &mut Mounted, estimate: Option<f32>) -> f32 {
 		let sep = el(cx.ui, more, Tag::Span, "dot");
 		cx.ui.append_text(sep, "\u{b7}");
 		cx.ui.append_text(more, &tr!("tool.show_all"));
-		Kbd::default().key("\u{2303}O").mount_in(cx.ui, more);
+		Kbd::default()
+			.key(stencil_kit::named_chord(&["ctrl", "o"]))
+			.mount_in(cx.ui, more);
 		m.state::<Tool>().more_n = Some(n);
 	}
 	if let Some(n) = m.get::<Tool>().and_then(|s| s.more_n) {

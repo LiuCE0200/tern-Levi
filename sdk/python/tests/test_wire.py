@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tern_sdk import wire
-from tern_sdk.input import DA1, InputParser
+from tern_sdk.input import DA1, Clipboard, InputParser
 
 
 def test_absent_fields_are_omitted_and_null_kept_where_it_means_something() -> None:
@@ -136,3 +136,85 @@ def test_parser_holds_partial_paste_end() -> None:
     first = parser.feed(b"\x1b[200~ab\x1b_tsp;e;{}\x1b\\\x1b[20")
     assert b"".join(i for i in first if isinstance(i, bytes)) == b"\x1b[200~ab\x1b_tsp;e;{}\x1b\\"
     assert parser.feed(b'1~\x1b_tsp;e;{"ev":"ack"}\x1b\\')[0] == b"\x1b[201~"
+
+
+def test_clipboard_packet_split_across_feeds_is_one_item_with_surrounding_keys() -> None:
+    packet = b"\x1b]5522;type=read:status=OK:pw=AAAA;Zm9vYmFy\x1b\\"
+    expected = [b"a", Clipboard(b"type=read:status=OK:pw=AAAA;Zm9vYmFy"), b"b"]
+    for cut in range(len(packet) + 1):
+        parser = InputParser()
+        items = parser.feed(b"a" + packet[:cut]) + parser.feed(packet[cut:] + b"b")
+        assert items == expected
+
+    drip = InputParser()
+    got: list[object] = []
+    for byte in b"a" + packet.replace(b"\x1b\\", b"\x07") + b"b":
+        got += drip.feed(bytes([byte]))
+    assert got == [b"a", Clipboard(b"type=read:status=OK:pw=AAAA;Zm9vYmFy"), b"b"]
+
+
+def test_clipboard_packets_and_tsp_replies_stay_separate_and_ordered() -> None:
+    parser = InputParser()
+    one = b"\x1b]5522;type=read:status=ERROR:desc=denied\x07"
+    two = b"\x1b]5522;type=read:status=DATA:pw=Q2xpcA==;aGVsbG8=\x1b\\"
+    reply = b'\x1b_tsp;r;{"r":"c1","ok":true}\x1b\\'
+    items = parser.feed(one + reply + two)
+    assert items[:1] == [Clipboard(b"type=read:status=ERROR:desc=denied")]
+    assert isinstance(items[1], wire.Reply) and items[1].r == "c1"
+    assert items[2:] == [Clipboard(b"type=read:status=DATA:pw=Q2xpcA==;aGVsbG8=")]
+
+
+def test_clipboard_packet_inside_paste_stays_keys() -> None:
+    paste = b"\x1b[200~a\x1b]5522;type=read:status=OK:pw=AAAA;Zm9v\x1b\\b\x1b[201~"
+    for cut in range(len(paste) + 1):
+        parser = InputParser()
+        items = parser.feed(paste[:cut]) + parser.feed(paste[cut:])
+        assert all(isinstance(item, bytes) for item in items)
+        assert b"".join(item for item in items if isinstance(item, bytes)) == paste
+
+
+def test_non_5522_osc_and_partial_prefixes_stay_keys() -> None:
+    other = b"\x1b]52;c;Zm9v\x07\x1b]55220;type=read;Zm9v\x1b\\"
+    parser = InputParser()
+    assert b"".join(parser.feed(other)) == other
+    assert parser.feed(b"\x1b]552") == []
+    assert parser.flush() == [b"\x1b]552"]
+
+
+def test_oversized_clipboard_packet_is_dropped_and_stream_recovers(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tern_sdk.input as input_mod
+
+    monkeypatch.setattr(input_mod, "MAX_MESSAGE", 64)
+    parser = InputParser()
+    items = parser.feed(b"\x1b]5522;" + b"x" * 100)
+    items += parser.feed(b"\x1b\\ok\x1b]5522;type=read;Zm9v\x07")
+    assert items == [b"ok", Clipboard(b"type=read;Zm9v")]
+
+
+@pytest.mark.parametrize("size", [4, 100])
+@pytest.mark.parametrize("key", [b"\x03", b"\r", b"\x7f", b"\x1b[99;5u", b"\x1bx"])
+def test_a_key_breaks_off_an_unterminated_clipboard_packet(
+    key: bytes, size: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tern_sdk.input as input_mod
+
+    monkeypatch.setattr(input_mod, "MAX_MESSAGE", 64)
+    packet = b"\x1b]5522;" + b"x" * size
+    stream = packet + key + b"q\x1b]5522;ok\x07"
+    for cut in range(7, len(stream) + 1):
+        parser = InputParser()
+        items = parser.feed(stream[:cut])
+        if cut <= len(packet) + 1:
+            assert parser.flush() == []
+        items += parser.feed(stream[cut:])
+        assert b"".join(i for i in items if isinstance(i, bytes)) == key + b"q"
+        assert [i for i in items if not isinstance(i, bytes)] == [Clipboard(b"ok")]
+
+
+def test_complete_oversized_clipboard_packet_in_one_feed_matches_tsp_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tern_sdk.input as input_mod
+
+    monkeypatch.setattr(input_mod, "MAX_MESSAGE", 64)
+    body = b"x" * 200
+    parser = InputParser()
+    assert parser.feed(b"\x1b]5522;" + body + b"\x1b\\ok") == [Clipboard(body), b"ok"]

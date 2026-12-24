@@ -83,7 +83,7 @@ use stencil_markdown::{
 	anchor::{self, Slugger},
 	edit::{
 		Attrs, Editor, EditorEvent, Image, MarkType, Node, NodeType, Output,
-		Selection as TreeSelection, commands::blocks, view::input as view_input,
+		Selection as TreeSelection, commands::blocks, rules::MathInput, view::input as view_input,
 	},
 };
 use stencil_markdown_view::Hooks;
@@ -276,6 +276,9 @@ pub struct MarkdownEditor {
 	preedit_el:  Option<NodeId>,
 	/// The scroller's size, as last laid out while shown.
 	size:        Size,
+	/// The text's [`stencil_ui::Document::layout_revision`] at the last
+	/// [`Self::fit`].
+	laid:        u64,
 	/// Tree position and desired viewport y (None centers the caret).
 	placement:   Option<(usize, Option<f32>)>,
 	/// The overlay needs recomputing at the next [`Self::fit`].
@@ -404,6 +407,7 @@ impl MarkdownEditor {
 			travel_head: None,
 			preedit_el: None,
 			size: Size::new(0.0, 0.0),
+			laid: 0,
 			placement: None,
 			dirty: true,
 			marks_due: false,
@@ -561,6 +565,11 @@ impl MarkdownEditor {
 	/// Turns input methods (IME) on or off ([`stencil_ui::Document::set_ime`]).
 	pub fn set_ime(&self, ui: &mut stencil_ui::Document, on: bool) {
 		ui.set_ime(self.editor.root(), on);
+	}
+
+	/// Sets which math delimiters convert automatically while typing.
+	pub fn set_math_input(&mut self, input: MathInput) {
+		self.editor.set_math_input(input);
 	}
 
 	/// Shows `doc`: replays its changes since the version last shown into
@@ -1193,6 +1202,13 @@ impl MarkdownEditor {
 			self.dirty = true;
 		}
 		self.place(ui);
+		// Text that moves with no edit (an image landing) takes the overlay
+		// with it.
+		let laid = ui.layout_revision(self.editor.root());
+		if self.laid != laid {
+			self.laid = laid;
+			self.dirty = true;
+		}
 		chrome::slash::follow(self, ui);
 		chrome::wiki::follow(self, ui);
 		self.schedule_a11y(ui, doc, ui.now);

@@ -69,7 +69,9 @@ fn hibernate_defaults_partial_override_and_clamp() {
 
 	loaded.hibernate.idle_minutes = u32::MAX;
 	loaded.hibernate.min_rss_mb = u32::MAX;
+	loaded.lsp.idle_timeout_secs = u32::MAX;
 	loaded.clamp();
+	assert_eq!(loaded.lsp.idle_timeout_secs, crate::settings::lsp::MAX_IDLE_TIMEOUT_SECS);
 	assert_eq!(loaded.hibernate.idle_minutes, MAX_HIBERNATE_IDLE_MINUTES);
 	assert_eq!(loaded.hibernate.min_rss_mb, MAX_HIBERNATE_RSS_MB);
 	assert_eq!(loaded.hibernate.visible_idle_minutes, 45);
@@ -102,6 +104,54 @@ fn saves_only_values_off_their_defaults() {
 }
 
 #[test]
+fn background_round_trips_locally_and_rejects_a_bad_source_in_isolation() {
+	let mut settings = Settings::parse(
+		br#"{"background":{"source":{"folder":"Pictures/sky"},"interval":0,"opacity":180,
+			"crossfade":false,"fade_ms":0}}"#,
+	);
+	let changes = settings.changes().expect("settings diff");
+	assert_eq!(
+		changes,
+		serde_json::json!({"background": {
+			"source": {"folder": "Pictures/sky"},
+			"interval": 1, "opacity": 100, "crossfade": false, "fade_ms": 100
+		}})
+	);
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+	assert!(!side::host_part(&settings).contains_key("background"));
+	settings = Settings::parse(
+		br#"{"background":{"source":{"unknown":"x"},"shuffle":false,"interval":999999,
+			"fade_ms":999999}}"#,
+	);
+	assert_eq!(settings.background.source, None);
+	assert!(!settings.background.shuffle);
+	assert_eq!(settings.background.interval, BACKGROUND_INTERVAL_RANGE.1);
+	assert_eq!(settings.background.fade_ms, BACKGROUND_FADE_MS_RANGE.1);
+}
+
+#[test]
+fn a_background_file_survives_a_bad_sibling() {
+	let input = br#"{"background":{"source":{"file":"~/Pictures/sky.gif"},"fade_ms":"slow"}}"#;
+	let settings = Settings::parse(input);
+	assert_eq!(
+		settings.background.source,
+		Some(BackgroundSource::File("~/Pictures/sky.gif".into()))
+	);
+	let mut changes = settings.changes().expect("settings diff");
+	keep_unread(
+		changes.as_object_mut().expect("settings"),
+		Settings::values(input),
+		&[],
+		&Settings::default(),
+	);
+	assert_eq!(
+		changes,
+		serde_json::json!({"background":{"source":{"file":"~/Pictures/sky.gif"},"fade_ms":"slow"}})
+	);
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+}
+
+#[test]
 fn color_adjustments_bound_extremes_and_omit_neutral_values() {
 	let mut settings = Settings::parse(
 		br#"{"color_adjustments":{"brightness":-150,"luminance":25,"gamma":0,"vibrance":140}}"#,
@@ -127,6 +177,25 @@ fn i18n_language_preference_round_trips_and_auto_is_omitted() {
 	let auto = Settings::parse(br#"{"language":"auto"}"#);
 	assert_eq!(auto.language, LanguagePref::Auto);
 	assert_eq!(auto.changes().expect("json"), serde_json::json!({}));
+}
+
+#[test]
+fn right_click_defaults_to_paste_and_round_trips_context_menu() {
+	let defaults = Settings::default();
+	assert_eq!(defaults.right_click, RightClick::Paste);
+	assert!(
+		defaults
+			.changes()
+			.expect("json")
+			.get("right_click")
+			.is_none()
+	);
+
+	let menu = Settings { right_click: RightClick::ContextMenu, ..Settings::default() };
+	let changes = menu.changes().expect("json");
+	assert_eq!(changes, serde_json::json!({"right_click": "context_menu"}));
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), menu);
+	assert_eq!(Settings::parse(br#"{"right_click":"paste"}"#).right_click, RightClick::Paste);
 }
 
 #[test]

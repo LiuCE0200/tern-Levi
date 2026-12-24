@@ -1177,12 +1177,18 @@ fn render_strip(app: &mut Tern, visible: bool) {
 		});
 	let Geometry { stage, strip: w, .. } = peek.geometry;
 	let h = w * stage.h / stage.w.max(1.0);
+	let (enter, menu) = open_keys();
 	ui!(patch ui, host =>
 		<div>
 			for (i, index, tab, deck, title) in cards, key = tab.id {
 				<div class="tp-card" role="option" aria-selected="false"
 					aria-label={format!("{title}{}", deck::spoken(&deck.cards))}
-					title={tr!("stage.peek.tab_menu_f10", key_title = title.as_str())}
+					title={tr!(
+						"stage.peek.tab_menu_f10",
+						key_title = title.as_str(),
+						shortcut = enter.as_str(),
+						menu = menu.as_str()
+					)}
 					data-tc={tab.color.map(|color| color.key())}
 					class:cur={index == s.nav.active} class:alert={s.tab_alert(tab).is_some()}
 					on:pointerdown={|doc, ev| menu_press(doc, ev)}
@@ -1275,6 +1281,7 @@ fn render_grid(app: &mut Tern, visible: bool) {
 			Some((space, name, tabs))
 		});
 	let mut view = NodeId::default();
+	let (enter, menu) = open_keys();
 	ui!(patch ui, grid =>
 		<div>
 			for (space, name, tabs) in groups, key = space {
@@ -1290,7 +1297,12 @@ fn render_grid(app: &mut Tern, visible: bool) {
 									for (target, rect, deck, title, alert) in block_rows(s, &s.tabs[index], &boxes), key = target.pane {
 										<div key-scope=panes class="tp-blk" role="option" aria-selected="false"
 											aria-label={format!("{title} in {caption}{}", deck::spoken(&deck.cards))}
-											title={tr!("stage.peek.tab_menu_f10", key_title = title.as_str())}
+											title={tr!(
+												"stage.peek.tab_menu_f10",
+												key_title = title.as_str(),
+												shortcut = enter.as_str(),
+												menu = menu.as_str()
+											)}
 											class:alert={alert} class:cur={index == s.nav.active && target.pane == Some(s.tabs[index].focus)}
 											on:pointerdown={|doc, ev| menu_press(doc, ev)}
 											on:click={|doc, ev| click(doc, ev)}>
@@ -1325,6 +1337,11 @@ fn render_grid(app: &mut Tern, visible: bool) {
 			}
 		</div>
 	);
+}
+
+/// The keys that open the selected card and its tab menu.
+fn open_keys() -> (String, String) {
+	(super::keymap::chord_label("enter"), super::keymap::chord_label("shift+f10"))
 }
 
 fn block_rows<'a>(

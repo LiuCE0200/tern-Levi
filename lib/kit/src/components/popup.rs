@@ -378,6 +378,8 @@ pub fn open_dialog(doc: &mut Document, place: PopupPlace, spec: &DialogSpec<'_>)
 	doc.append(titles, subtitle);
 	if spec.subtitle.is_empty() {
 		doc.set_attr(subtitle, "hidden", true);
+	} else {
+		doc.append_text(subtitle, spec.subtitle);
 	}
 	let body = doc.create(Tag::Div);
 	doc.add_class(body, "mdl-body");

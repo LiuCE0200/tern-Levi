@@ -336,6 +336,13 @@ fn inlines(out: &mut String, nodes: &[Inline]) {
 				esc(out, pill.label());
 				out.push_str("</mark>");
 			},
+			Inline::Note { pill, content, .. } => {
+				let _ = write!(out, "<mark data-pill=\"{}\"><b>", pill.name());
+				esc(out, pill.label());
+				out.push_str("</b>");
+				inlines(out, content);
+				out.push_str("</mark>");
+			},
 			Inline::Link { content, href, title, .. } => {
 				out.push_str("<a href=\"");
 				esc(out, href);

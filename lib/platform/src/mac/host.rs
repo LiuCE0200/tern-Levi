@@ -585,6 +585,22 @@ impl Host {
 		self.view.set_pc_keys(on);
 	}
 
+	/// Whether the key press being delivered goes to the menu bar next
+	/// should the app leave it, so the app can hold it
+	/// ([`hold_key`](Self::hold_key)).
+	pub fn menus_next(&self) -> bool {
+		self.view.menus_next()
+	}
+
+	/// Gives the menu bar the key press being delivered before the app acts
+	/// on it: a shortcut the app did not give a menu item itself (one of
+	/// macOS's window tiling, or set in System Settings › Keyboard › App
+	/// Shortcuts) performs its item; any other key comes back as
+	/// [`Event::KeyUnclaimed`](crate::Event::KeyUnclaimed).
+	pub fn hold_key(&mut self) {
+		self.view.hold_key();
+	}
+
 	/// Drops the composition the input system holds, committing nothing:
 	/// the app committed it itself (`discardMarkedText`).
 	pub fn end_composition(&mut self) {

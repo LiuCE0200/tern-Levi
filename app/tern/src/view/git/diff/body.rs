@@ -3,9 +3,8 @@
 //! document; its keyed row keeps its controls while cursor, picks and hits
 //! move.
 //!
-//! Lines are split into spans at token, intraline-mark and find-hit
-//! boundaries; tokens come from a background highlight [`Job`], so rows
-//! first show plain and re-render as their spans land. While a diff streams
+//! What a row looks like is [`Rows`]' ([`crate::view::diff`], shared with pull
+//! requests); this module picks what they show. While a diff streams
 //! in, the new side shows as a provisional whole-file view, unless the same
 //! file and trees showed a diff already (a reload, or another whitespace
 //! mode): that one stays until the new one arrives. The whole file
@@ -28,9 +27,10 @@
 //!
 //! A review (`git::review`) reads with a line cursor (`.kc`): one visual
 //! row of the open file's diff that ↓ / ↑ move ([`move_cursor`]) and a
-//! press puts under the pointer. A file it opens lands the cursor where the
-//! review asks ([`land`], [`Land`]) once its diff shows; the cursor stays on
-//! its row while the same file and side reload, and goes with them.
+//! press puts under the pointer, and Enter clicks the plugin's note it is on
+//! ([`enter`]). A file it opens lands the cursor where the review asks
+//! ([`land`], [`Land`]) once its diff shows; the cursor stays on its row
+//! while the same file and side reload, and goes with them.
 
 use std::{
 	collections::{BTreeMap, BTreeSet},
@@ -40,34 +40,34 @@ use std::{
 	time::Duration,
 };
 
-use stencil_diff::layout::{self, Expand, Layout, Region, Reveal, STEP, Side, Vis};
+use stencil_diff::layout::{self, Expand, Layout, Region, Side, Vis};
 use stencil_git::{
-	model::{DiffDoc, FileDoc, Hunk, Line, Rev, RowKind, Scope, short},
+	model::{DiffDoc, FileDoc, Hunk, Line, Rev, Scope, short},
 	repo::{Lines, Open, OpenMode, RowAction},
 };
-use stencil_highlight::{Grammar, Job, Spans};
 use stencil_i18n::tr;
-use stencil_kit::{IconButton, MenuItem};
+use stencil_kit::MenuItem;
 use stencil_math::{Size, Vec2};
+use stencil_thread::Wake;
 use stencil_ui::{
-	Document, Event, ItemSelection, NodeId, PointerButton, ScrollBehavior, Tag,
-	css::{Length, Property as P, Transform},
-	ui,
+	Document, Event, ItemSelection, NodeId, PointerButton, ScrollBehavior, Tag, css::Length, ui,
 };
 use tern_icons::Icon;
 
-use super::{comments, font, minimap, model, snippet::Picked, split, surface, surface_mut};
+use super::{comments, font, minimap, snippet::Picked, split, surface, surface_mut};
 use crate::{
 	reviews::{self, Comment, Lines as Target},
+	session::git::annotations::{Note, Source, Tone},
 	view::{
 		Tern,
-		git::{self, Origin, dialog, editor, fmt, menus, patch_view},
+		diff::{
+			self, model,
+			rows::{self, ADVANCE, Hl, HlSource, Look, Rows, Runs, ScrollData},
+		},
+		git::{self, Origin, dialog, editor, fmt, menus},
 		touch::{self, Haptic},
 	},
 };
-
-/// Glyph advance of the mono font per px of font size.
-const ADVANCE: f32 = 0.6;
 
 /// What the body shows.
 #[derive(Clone, Debug)]
@@ -81,14 +81,14 @@ enum Show {
 	/// Nothing to show: title and hint.
 	Empty(std::borrow::Cow<'static, str>, std::borrow::Cow<'static, str>),
 	/// A diff.
-	Diff(Rc<DiffDoc>),
+	Diff(Arc<DiffDoc>),
 	/// A whole file.
 	File(Rc<FileDoc>),
 	/// The new side of the diff streaming in under this job ticket and run
 	/// ([`stencil_git::repo::Sides::key`]; provisional whole-file view).
 	Stream((u64, u32)),
 	/// A media or binary change: its sides as previews and cards.
-	Assets(Rc<DiffDoc>),
+	Assets(Arc<DiffDoc>),
 }
 
 impl Show {
@@ -99,7 +99,7 @@ impl Show {
 			(Self::Loading, Self::Loading) | (Self::Binary, Self::Binary) => true,
 			(Self::Error(a), Self::Error(b)) => a == b,
 			(Self::Empty(a, b), Self::Empty(c, d)) => a == c && b == d,
-			(Self::Diff(a), Self::Diff(b)) | (Self::Assets(a), Self::Assets(b)) => Rc::ptr_eq(a, b),
+			(Self::Diff(a), Self::Diff(b)) | (Self::Assets(a), Self::Assets(b)) => Arc::ptr_eq(a, b),
 			(Self::File(a), Self::File(b)) => Rc::ptr_eq(a, b),
 			(Self::Stream(a), Self::Stream(b)) => a == b,
 			_ => false,
@@ -145,89 +145,133 @@ struct Cursor {
 	vis:   usize,
 }
 
-/// A text run per rendered side. These are the selection and horizontal
-/// pan targets of the mounted slot, not a second list of mounted rows.
-#[derive(Clone, Copy, Default)]
-struct Runs {
-	old: Option<NodeId>,
-	new: Option<NodeId>,
-}
-
-/// The layout, text and spans read by the viewport.
-#[derive(Default)]
-struct RowData {
-	/// The loaded revision or provisional stream.
-	source:      Option<Show>,
-	/// Changes when a different source is installed. Hunk actions refer
-	/// to this revision's diff rows, never a visual position.
-	revision:    u64,
-	/// A reshape may re-segment lines or rewrap a comment without
-	/// replacing the underlying file.
-	shape:       u64,
-	/// Visual rows.
-	layout:      Layout,
-	/// How to interpret revealed context and measure the two halves.
-	split:       bool,
-	/// Measured width when wrapping code or comment text.
-	width:       Option<u32>,
-	/// Revision of the review comments placed in this layout.
-	annotations: Option<u64>,
-	/// The new side of the streaming diff shown (provisional file view).
-	stream:      Option<Lines>,
-	/// Background highlighting of what is shown.
-	hl:          Option<Hl>,
-	/// Row height (px).
-	rh:          f32,
-	/// Glyph advance (px).
-	cw:          f32,
-	/// The text size over the default (`--tn-zoom`, which the rows' paddings,
-	/// markers and hunk buttons multiply in the sheet): the constants
-	/// mirroring them scale by it.
-	pad:         f32,
-	/// Longest line (bytes).
-	wide:        usize,
-	/// Word wrap: characters per visual row (0: no wrap).
-	cols:        usize,
-	/// Word wrap: each visual row's segment of its line.
-	seg:         Vec<u32>,
-	/// The comments under the lines ([`Vis::Note`] rows), by note index.
-	notes:       Vec<NoteRow>,
-}
-
 /// Row state.
 #[derive(Default)]
 pub struct Body {
-	/// The rows' render inputs.
-	data:    RowData,
+	/// The loaded revision or provisional stream.
+	source:      Option<Show>,
+	/// Its rows.
+	rows:        Rows,
+	/// Measured width when wrapping code or comment text.
+	width:       Option<u32>,
+	/// Independent revisions let plugin updates anchor the view without changing
+	/// the behavior of Tern's own comments.
+	annotations: AnnotationRevisions,
+	/// The notes under the lines ([`Vis::Note`] rows), by note index.
+	notes:       Vec<NoteRow>,
 	/// A gutter drag: its anchor diff row and the row last reached.
-	drag:    Option<(usize, usize)>,
-	/// The unchanged lines revealed around the hunks, and for which file.
-	fold:    Fold,
-	/// The diff's whole sides (old, new) once they agree with it: the text
-	/// of revealed context.
-	sides:   Option<[Lines; 2]>,
-	/// The diff's unchanged regions (none without `sides`).
-	regions: Vec<Region>,
+	drag:        Option<(usize, usize)>,
+	/// For which file unchanged lines are revealed around the hunks.
+	fold:        Fold,
 	/// The line cursor (a review's).
-	cursor:  Option<Cursor>,
+	cursor:      Option<Cursor>,
 	/// Where the cursor lands once this file's diff shows.
-	land:    Option<(Owner, Land)>,
+	land:        Option<(Owner, Land)>,
 }
 
-/// A review's comment shown under its lines ([`Vis::Note`] rows): its
-/// header row, then a row per line of its text.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct AnnotationRevisions {
+	review:  Option<u64>,
+	plugins: Option<u64>,
+}
+
+impl AnnotationRevisions {
+	fn any(self) -> bool {
+		self.review.is_some() || self.plugins.is_some()
+	}
+}
+
+/// A row and its wrapped segment, independent of inserted note rows.
+#[derive(Clone, Copy)]
+struct RowAnchor {
+	at:  usize,
+	vis: Vis,
+	seg: u32,
+}
+
+impl RowAnchor {
+	fn at(rows: &Rows, at: usize) -> Option<Self> {
+		let vis = *rows.layout.vis.get(at)?;
+		(!matches!(vis, Vis::Note { .. })).then(|| Self {
+			at,
+			vis,
+			seg: rows.seg.get(at).copied().unwrap_or_default(),
+		})
+	}
+
+	fn at_offset(rows: &Rows, top: f32) -> Option<Self> {
+		if top <= 0.0 || rows.rh <= 0.0 || rows.layout.is_empty() {
+			return None;
+		}
+		let at = ((top / rows.rh) as usize).min(rows.layout.len() - 1);
+		(at..rows.layout.len())
+			.find_map(|at| Self::at(rows, at))
+			.or_else(|| (0..at).rev().find_map(|at| Self::at(rows, at)))
+	}
+
+	fn locate(self, rows: &Rows) -> Option<usize> {
+		rows.layout.vis.iter().enumerate().position(|(at, &vis)| {
+			vis == self.vis && rows.seg.get(at).copied().unwrap_or_default() == self.seg
+		})
+	}
+
+	fn delta(self, rows: &Rows) -> f32 {
+		self
+			.locate(rows)
+			.map_or(0.0, |at| (at as f32 - self.at as f32) * rows.rh)
+	}
+}
+
+/// A note shown under its line ([`Vis::Note`] rows).
+#[derive(Debug)]
 struct NoteRow {
-	/// Its id ([`Comment::id`]).
-	id:       u64,
-	/// The lines it is on now ([`Comment::locate`]).
-	lines:    (u32, u32),
+	/// Whose it is.
+	kind: NoteKind,
 	/// Its text, wrapped to the rows.
-	text:     Vec<String>,
-	/// When it was written (Unix seconds).
-	at:       i64,
-	/// Its line reads otherwise now and was not found nearby.
-	outdated: bool,
+	text: Vec<String>,
+}
+
+/// Whose note a [`NoteRow`] is.
+#[derive(Debug)]
+enum NoteKind {
+	/// A review's comment: a header row, then a row per line of its text.
+	Review {
+		/// Its id ([`Comment::id`]).
+		id:       u64,
+		/// The lines it is on now ([`Target::locate`]).
+		lines:    (u32, u32),
+		/// When it was written (Unix seconds).
+		at:       i64,
+		/// Its line reads otherwise now and was not found nearby.
+		outdated: bool,
+	},
+	/// A plugin's note: optional heading, then the rows of its text.
+	Plugin {
+		/// The plugin that set it.
+		owner:   Arc<str>,
+		/// Its id in the plugin.
+		id:      Rc<str>,
+		/// Its leading glyph.
+		tone:    Tone,
+		/// The title and line label, shown only when supplied.
+		heading: Option<NoteHeading>,
+	},
+}
+
+#[derive(Debug)]
+struct NoteHeading {
+	title: Option<String>,
+	lines: String,
+}
+
+impl NoteKind {
+	/// What tells it from the other notes a row slot may show.
+	fn key(&self) -> impl Clone + Hash + Eq + use<> {
+		match self {
+			Self::Review { id, .. } => (Some(*id), None),
+			Self::Plugin { owner, id, .. } => (None, Some((Arc::clone(owner), Rc::clone(id)))),
+		}
+	}
 }
 
 /// Expanded context: the lines revealed around one file's hunks.
@@ -235,8 +279,6 @@ struct NoteRow {
 struct Fold {
 	/// The file and trees they belong to (another one starts folded).
 	owner:   Option<(String, Scope)>,
-	/// The revealed lines.
-	reveal:  Reveal,
 	/// A reveal changed the set of visual rows since layout.
 	changed: bool,
 }
@@ -244,138 +286,30 @@ struct Fold {
 impl Body {
 	/// Row height (px).
 	pub const fn row_height(&self) -> f32 {
-		self.data.rh
+		self.rows.rh
+	}
+
+	/// Changes when a different source is installed.
+	pub(super) const fn revision(&self) -> u64 {
+		self.rows.revision
 	}
 
 	/// Visual rows.
 	pub const fn layout(&self) -> &Layout {
-		&self.data.layout
+		&self.rows.layout
 	}
 
 	/// The diff shown.
 	pub fn doc_ref(&self) -> Option<&DiffDoc> {
-		match self.data.source.as_ref()? {
-			Show::Diff(doc) => Some(doc),
-			_ => None,
-		}
+		self.rows.doc()
 	}
 
 	/// The lines comment `id` shows on, while it shows.
 	pub(super) fn note_lines(&self, id: u64) -> Option<(u32, u32)> {
-		self.data.notes.iter().find(|n| n.id == id).map(|n| n.lines)
-	}
-}
-
-/// What a highlight job was fed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HlSource {
-	/// Both whole sides of the diff streamed under this ticket and run
-	/// (stream 0 old, 1 new, by line number).
-	Sides((u64, u32)),
-	/// A source revision's hunks, each side restarting at every hunk.
-	Hunks(u64),
-}
-
-/// The background highlighting of what the body shows.
-struct Hl {
-	/// The job.
-	job:    Job,
-	/// What it was fed.
-	source: HlSource,
-	/// `Sides`: the lines fed so far, old and new.
-	sides:  [Lines; 2],
-	/// `Hunks`: each diff row's line index on the old and new stream
-	/// (`u32::MAX` without a line).
-	rows:   Vec<[u32; 2]>,
-}
-
-impl Hl {
-	/// Starts a job for `path`.
-	fn start(app: &Tern, path: &str, source: HlSource) -> Self {
-		Self {
-			job: {
-				let wake = stencil_thread::Wake::Later(app.session.repos.waker().clone());
-				Job::start(Grammar::Path(path.to_owned()), wake)
-			},
-			source,
-			sides: [Lines::default(), Lines::default()],
-			rows: Vec::new(),
-		}
-	}
-
-	/// Feeds the chunks of `old` and `new` not fed yet (a `Sides` job).
-	fn feed_sides(&mut self, old: &Lines, new: &Lines) {
-		for (stream, (fed, now)) in self.sides.iter_mut().zip([old, new]).enumerate() {
-			if fed.len() == now.len() {
-				continue;
-			}
-			for chunk in &now.chunks()[fed.chunks().len()..] {
-				self.job.push(stream, Arc::clone(chunk));
-			}
-			fed.clone_from(now);
-		}
-	}
-
-	/// Feeds `doc`'s hunks (a `Hunks` job) and indexes its rows.
-	fn feed_hunks(&mut self, doc: &DiffDoc) {
-		let mut next = [0u32; 2];
-		let mut lines: [Vec<String>; 2] = [Vec::new(), Vec::new()];
-		self.rows = Vec::with_capacity(doc.rows.len());
-		for row in &doc.rows {
-			if row.kind == RowKind::Hunk {
-				for (stream, lines) in lines.iter_mut().enumerate() {
-					self.job.push(stream, Arc::from(std::mem::take(lines)));
-					self.job.reset(stream);
-				}
-			}
-			let mut index = [u32::MAX; 2];
-			for (stream, line) in [&row.old, &row.new].into_iter().enumerate() {
-				if let Some(line) = line {
-					index[stream] = next[stream];
-					next[stream] += 1;
-					lines[stream].push(line.text.clone());
-				}
-			}
-			self.rows.push(index);
-		}
-		for (stream, lines) in lines.into_iter().enumerate() {
-			self.job.push(stream, Arc::from(lines));
-		}
-	}
-
-	/// The spans of `line` at diff row `row` on the old (`new == false`)
-	/// or new side, once highlighted.
-	fn row_spans(&self, row: usize, line: &Line, new: bool) -> Option<&Spans> {
-		let stream = usize::from(new);
-		match self.source {
-			HlSource::Sides(_) => {
-				let at = (line.no as usize).checked_sub(1)?;
-				// A side that differs from the diff's text (a clean filter,
-				// an LFS pointer) is left plain.
-				(self.sides[stream].get(at) == Some(line.text.as_str()))
-					.then(|| self.job.spans(stream, at))
-					.flatten()
-			},
-			HlSource::Hunks(_) => {
-				let at = *self.rows.get(row)?.get(stream)?;
-				self.job.spans(stream, at as usize)
-			},
-		}
-	}
-
-	/// Whether it highlights the whole sides (lines outside the hunks get
-	/// spans too).
-	const fn whole(&self) -> bool {
-		matches!(self.source, HlSource::Sides(_))
-	}
-
-	/// The spans of line `line` (0-based) of the whole old (`new == false`)
-	/// or new side, once highlighted.
-	fn line_spans(&self, line: usize, new: bool) -> Option<&Spans> {
-		match self.source {
-			HlSource::Sides(_) => self.job.spans(usize::from(new), line),
-			HlSource::Hunks(_) => None,
-		}
+		self.notes.iter().find_map(|n| match n.kind {
+			NoteKind::Review { id: found, lines, .. } if found == id => Some(lines),
+			_ => None,
+		})
 	}
 }
 
@@ -397,23 +331,30 @@ pub(super) fn install(ui: &mut Document, root: NodeId, space: NodeId, id: u64) {
 			}
 		});
 	});
-	ui.on_action::<RowsAction>(root, move |doc, action| {
+	ui.on_action::<rows::Action>(root, move |doc, action| {
 		let action = action.clone();
 		crate::view::defer(doc, move |app| match action {
-			RowsAction::ExpandGap { revision, run, how } => {
-				if surface(app, id).is_some_and(|d| d.body.data.revision == revision) {
+			rows::Action::ExpandGap { revision, run, how } => {
+				if surface(app, id).is_some_and(|d| d.body.rows.revision == revision) {
 					expand_gap(app, id, run, how);
 				}
 			},
-			RowsAction::ApplyHunk { revision, header, action } => {
+			rows::Action::ApplyHunk { revision, header, action } => {
 				apply_hunk(app, id, revision, header, action);
 			},
-			RowsAction::NoteMenu { comment, anchor } => note_menu(app, id, comment, anchor),
-			RowsAction::Comment { shape, idx, old } => {
-				if surface(app, id).is_some_and(|d| d.body.data.shape == shape) {
+			rows::Action::Comment { shape, idx, old } => {
+				if surface(app, id).is_some_and(|d| d.body.rows.shape == shape) {
 					comments::on_row(app, id, idx, old);
 				}
 			},
+		});
+		true
+	});
+	ui.on_action::<RowsAction>(root, move |doc, action| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| match action {
+			RowsAction::NoteMenu { comment, anchor } => note_menu(app, id, comment, anchor),
+			RowsAction::PluginNote { shape, note } => plugin_note(app, id, shape, note),
 			RowsAction::OpenFile => {
 				if let (Some(origin), Some(o)) = (Origin::block(app, id), super::open(app, id)) {
 					let path = o.request.path.clone();
@@ -429,16 +370,17 @@ pub(super) fn install(ui: &mut Document, root: NodeId, space: NodeId, id: u64) {
 /// survive closing and reopening a file.
 pub fn reset(app: &mut Tern, id: u64) {
 	super::media::clear(app, id);
+	super::rendered::reset(app, id);
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
 	let n = diff.n;
-	let data = RowData {
-		revision: diff.body.data.revision + 1,
-		shape: diff.body.data.shape + 1,
-		..RowData::default()
+	let rows = Rows {
+		revision: diff.body.rows.revision + 1,
+		shape: diff.body.rows.shape + 1,
+		..Rows::default()
 	};
-	diff.body = Body { data, ..Body::default() };
+	diff.body = Body { rows, ..Body::default() };
 	ui.set_uniform_items(n.space, ItemSelection::Widget, 0, 0.0);
 	let _ = ui.take_state::<ScrollData>(n.scroll);
 	minimap::clear(ui, diff);
@@ -447,19 +389,65 @@ pub fn reset(app: &mut Tern, id: u64) {
 	cols(app, id);
 }
 
-/// Inline controls and the phone's pinned hunk share the same receiver.
+/// What the surface's own controls ask, beside its rows' ([`rows::Action`]).
 #[derive(Clone, Debug)]
-pub(super) enum RowsAction {
+enum RowsAction {
 	/// Open the binary card in the default application.
 	OpenFile,
-	/// Reveal `how` of the folded run of new lines `run`.
-	ExpandGap { revision: u64, run: std::ops::Range<u32>, how: Expand },
-	/// Stage, unstage or discard the changed rows of hunk `header`.
-	ApplyHunk { revision: u64, header: usize, action: RowAction },
-	/// Compose on a line of this visual layout.
-	Comment { shape: u64, idx: usize, old: bool },
 	/// Open the saved comment's action menu under `anchor`.
 	NoteMenu { comment: u64, anchor: NodeId },
+	/// Tell the plugin that set `note` of the layout [`Rows::shape`] numbers.
+	PluginNote { shape: u64, note: usize },
+}
+
+/// Hands a click (or Enter) on block `id`'s plugin note `note` to its
+/// plugin, unless the rows were laid out again or the plugin dropped the note
+/// since.
+fn plugin_note(app: &mut Tern, id: u64, shape: u64, note: usize) {
+	let Some(b) = surface(app, id)
+		.map(|d| &d.body)
+		.filter(|b| b.rows.shape == shape)
+	else {
+		return;
+	};
+	let Some(NoteKind::Plugin { owner, id: key, .. }) = b.notes.get(note).map(|n| &n.kind) else {
+		return;
+	};
+	let Some(doc) = b.doc_ref() else { return };
+	let path = &doc.request.path;
+	let source = annotation_scope(app, id, doc);
+	if !app.session.pane(id).is_some_and(|p| {
+		p.git_annotations
+			.notes(path, source)
+			.any(|(by, n)| by == owner && n.id == **key)
+	}) {
+		return;
+	}
+	let (owner, key, path) = (Arc::clone(owner), Rc::clone(key), path.clone());
+	crate::plugins::notes::git_event(app, id, &owner, &key, &path);
+}
+
+/// Enter on block `id`'s rows: a click on the plugin's note the line cursor
+/// is on. Rows a rendered Markdown diff hides take none.
+pub(super) fn enter(app: &mut Tern, id: u64) {
+	if super::rendered::shown(app, id) {
+		return;
+	}
+	let owner = owner(app, id);
+	let Some(b) = surface(app, id).map(|d| &d.body) else {
+		return;
+	};
+	let Some(cursor) = b
+		.cursor
+		.as_ref()
+		.filter(|c| Some(&c.owner) == owner.as_ref())
+	else {
+		return;
+	};
+	if let Some(&Vis::Note { note, .. }) = b.rows.layout.vis.get(cursor.vis) {
+		let shape = b.rows.shape;
+		plugin_note(app, id, shape, note);
+	}
 }
 
 fn note_menu(app: &mut Tern, id: u64, comment: u64, anchor: NodeId) {
@@ -501,9 +489,9 @@ fn show(app: &Tern, id: u64) -> Option<Show> {
 			streaming(open)
 		}
 	};
-	let of_doc = |doc: &Rc<DiffDoc>| {
+	let of_doc = |doc: &Arc<DiffDoc>| {
 		if doc.assets.is_some() {
-			Show::Assets(Rc::clone(doc))
+			Show::Assets(Arc::clone(doc))
 		} else if doc.binary {
 			Show::Binary
 		} else if doc.rows.is_empty() {
@@ -512,7 +500,7 @@ fn show(app: &Tern, id: u64) -> Option<Show> {
 				tr!("git.diff_body.only_the_file_mode_or_metadata"),
 			)
 		} else {
-			Show::Diff(Rc::clone(doc))
+			Show::Diff(Arc::clone(doc))
 		}
 	};
 	Some(match open.mode {
@@ -580,7 +568,7 @@ fn whole_sides(app: &Tern, id: u64, doc: &DiffDoc) -> Option<([Lines; 2], Vec<Re
 /// skeleton nor a diff still streaming in.
 pub fn decided(app: &Tern, id: u64) -> bool {
 	surface(app, id)
-		.and_then(|d| d.body.data.source.as_ref())
+		.and_then(|d| d.body.source.as_ref())
 		.is_some_and(|s| !matches!(s, Show::Loading | Show::Stream(_)))
 }
 
@@ -603,30 +591,30 @@ pub fn sync(app: &mut Tern, id: u64) {
 		.owner
 		.as_ref()
 		.is_none_or(|(path, scope)| *path != open.request.path || *scope != open.request.scope);
-	let content_changed = b
-		.data
-		.source
-		.as_ref()
-		.is_none_or(|old| !old.same_source(&show));
+	let content_changed = b.source.as_ref().is_none_or(|old| !old.same_source(&show));
 	let is_diff = matches!(show, Show::Diff(_));
-	let split_rows = is_diff && super::splits(app);
-	let wrap = is_diff && super::wraps(app);
-	let annotations = is_diff.then(|| annotations(app, id)).flatten();
-	let width = (wrap || annotations.is_some()).then(|| wrap_width(app.ui.client_size(n.scroll)));
+	let split_rows = is_diff && diff::splits(app);
+	let wrap = is_diff && diff::wraps(app);
+	let annotations = match &show {
+		Show::Diff(doc) => annotations(app, id, doc),
+		_ => AnnotationRevisions::default(),
+	};
+	let width = (wrap || annotations.any()).then(|| wrap_width(app.ui.client_size(n.scroll)));
 	let size = font(app);
 	let pick = picks(open, crate::view::phone::on(app));
 	let rebuilt = content_changed
 		|| changed_file
 		|| b.fold.changed
-		|| b.data.split != split_rows
-		|| b.data.annotations != annotations
-		|| b.data.width != width
-		|| (b.data.cols > 0) != wrap
-		|| b.data.cw != f32::from(size) * ADVANCE;
+		|| b.rows.split != split_rows
+		|| b.annotations != annotations
+		|| b.width != width
+		|| (b.rows.cols > 0) != wrap
+		|| b.rows.cw != f32::from(size) * ADVANCE;
 	if changed_file {
 		let owner = (open.request.path.clone(), open.request.scope.clone());
 		if let Some(diff) = surface_mut(app, id) {
 			diff.body.fold = Fold { owner: Some(owner), ..Fold::default() };
+			diff.body.rows.reveal.clear();
 		}
 	}
 	if rebuilt {
@@ -637,6 +625,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 	}
 	update_scroll(app, id, pick, content_changed);
 	highlight(app, id, &show, content_changed);
+	super::rendered::sync(app, id, matches!(show, Show::Diff(_)));
 	if let Show::File(file) = &show {
 		if rebuilt {
 			// Release the old demand even if the scroller is now hidden.
@@ -659,26 +648,44 @@ pub fn sync(app: &mut Tern, id: u64) {
 	minimap::marks(app, id);
 }
 
-/// Comments are repository data and may change in a sibling review. Hash
-/// the borrowed file subset, never a copy of the comment texts.
-fn annotations(app: &Tern, id: u64) -> Option<u64> {
-	if !git::review::is(app, id) {
+/// A selected review and the diff in view can temporarily disagree while
+/// loading, or deliberately disagree in file history.
+fn annotation_scope<'a>(app: &'a Tern, id: u64, doc: &'a DiffDoc) -> Option<Source<&'a str>> {
+	let open = super::open(app, id)?;
+	if open.mode != OpenMode::Diff || open.request != doc.request {
 		return None;
 	}
-	let view = git::view(app, id)?;
-	let notes = app.session.reviews.get(&view.root)?;
-	let source = git::review::notes_source(app, id);
-	let path = &super::open(app, id)?.request.path;
-	let mut comments = notes
-		.on(&source, path)
-		.filter(|c| c.lines.is_some())
-		.peekable();
-	comments.peek()?;
+	git::annotation_scope(app, id, &doc.request.scope)
+}
+
+fn note_revision(items: impl Iterator<Item = impl Hash>) -> Option<u64> {
+	let mut items = items.peekable();
+	items.peek()?;
 	let mut h = stencil_hash::hasher();
-	for comment in comments {
-		comment.hash(&mut h);
+	for item in items {
+		item.hash(&mut h);
 	}
 	Some(h.finish())
+}
+
+/// Hash only the borrowed notes on the open file.
+fn annotations(app: &Tern, id: u64, doc: &DiffDoc) -> AnnotationRevisions {
+	let path = &doc.request.path;
+	let plugins = app.session.pane(id).and_then(|pane| {
+		note_revision(
+			pane
+				.git_annotations
+				.notes(path, annotation_scope(app, id, doc)),
+		)
+	});
+	let review = git::review::is(app, id)
+		.then(|| {
+			let notes = git::view(app, id).and_then(|v| app.session.reviews.get(&v.root))?;
+			let source = git::review::notes_source(app, id);
+			note_revision(notes.on(&source, path).filter(|c| c.lines.is_some()))
+		})
+		.flatten();
+	AnnotationRevisions { review, plugins }
 }
 
 /// File comments live above the body: a binary diff has no visual rows.
@@ -765,7 +772,7 @@ fn land_now(app: &mut Tern, id: u64) {
 		return;
 	};
 	b.land = None;
-	let len = b.data.layout.len();
+	let len = b.rows.layout.len();
 	if len == 0 {
 		b.cursor = None;
 		return;
@@ -776,7 +783,7 @@ fn land_now(app: &mut Tern, id: u64) {
 		Land::Top | Land::Bottom => None,
 	};
 	let header = change.and_then(|h| {
-		b.data
+		b.rows
 			.layout
 			.vis
 			.iter()
@@ -810,7 +817,7 @@ fn first_change(b: &Body, header: usize) -> usize {
 	let Some(doc) = b.doc_ref() else {
 		return header;
 	};
-	b.data.layout.vis[header + 1..]
+	b.rows.layout.vis[header + 1..]
 		.iter()
 		.take_while(|v| !matches!(v, Vis::Hunk { .. }))
 		.position(|v| v.row().is_some_and(|r| model::is_change(doc.rows[r].kind)))
@@ -831,7 +838,7 @@ pub fn move_cursor(app: &mut Tern, id: u64, delta: isize) -> Step {
 		return Step::Waiting;
 	};
 	let (scroll, b) = (diff.n.scroll, &diff.body);
-	let len = b.data.layout.len();
+	let len = b.rows.layout.len();
 	if b.doc_ref().is_none() || len == 0 {
 		return Step::Off;
 	}
@@ -845,15 +852,15 @@ pub fn move_cursor(app: &mut Tern, id: u64, delta: isize) -> Step {
 			Some(to) => to,
 			None => return Step::Off,
 		},
-		None if b.data.rh > 0.0 => {
-			let top = app.ui.node(scroll).scroll[1] / b.data.rh;
+		None if b.rows.rh > 0.0 => {
+			let top = app.ui.node(scroll).scroll[1] / b.rows.rh;
 			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a row index")]
 			let row = top.max(0.0).ceil() as usize;
 			row.min(len - 1)
 		},
 		None => 0,
 	};
-	let hunk = b.data.layout.vis[..=vis]
+	let hunk = b.rows.layout.vis[..=vis]
 		.iter()
 		.rev()
 		.find_map(|v| match v {
@@ -878,7 +885,7 @@ pub fn cursor_hunk(app: &Tern, id: u64) -> Option<Option<usize>> {
 	let owner = owner(app, id)?;
 	let b = &surface(app, id)?.body;
 	let at = b.cursor.as_ref().filter(|c| c.owner == owner)?.vis;
-	let vis = b.data.layout.vis.get(..=at)?;
+	let vis = b.rows.layout.vis.get(..=at)?;
 	Some(vis.iter().rev().find_map(|v| match v {
 		Vis::Hunk { hunk, .. } => Some(*hunk),
 		_ => None,
@@ -891,7 +898,7 @@ fn reveal(app: &mut Tern, id: u64, vis: usize) {
 	let Some(diff) = surface(app, id) else {
 		return;
 	};
-	let (scroll, rh) = (diff.n.scroll, diff.body.data.rh);
+	let (scroll, rh) = (diff.n.scroll, diff.body.rows.rh);
 	app.ui.after_layout(scroll, move |doc| {
 		if !doc.contains(scroll) || rh <= 0.0 {
 			return;
@@ -915,7 +922,7 @@ fn reveal(app: &mut Tern, id: u64, vis: usize) {
 /// they light.
 pub fn poll(app: &mut Tern, id: u64) {
 	let landed = surface_mut(app, id)
-		.and_then(|d| d.body.data.hl.as_mut())
+		.and_then(|d| d.body.rows.hl.as_mut())
 		.is_some_and(|h| h.job.sync());
 	if landed {
 		fill(app, id);
@@ -933,11 +940,11 @@ pub fn lit(app: &Tern, id: u64) -> Option<bool> {
 	Some(rows.all(|i| {
 		diff
 			.body
-			.data
+			.rows
 			.layout
 			.vis
 			.get(i)
-			.is_some_and(|&v| syntax(&diff.body, v) == (true, true))
+			.is_some_and(|&v| diff.body.rows.lit(v) == (true, true))
 	}))
 }
 
@@ -958,7 +965,7 @@ fn grow(app: &mut Tern, id: u64) {
 	};
 	let n = view.diff.n;
 	let b = &mut view.diff.body;
-	let Some(shown) = b.data.stream.as_mut() else {
+	let Some(shown) = b.rows.stream.as_mut() else {
 		return;
 	};
 	if new.len() <= shown.len() {
@@ -968,18 +975,15 @@ fn grow(app: &mut Tern, id: u64) {
 		.iter()
 		.flat_map(|chunk| chunk.iter())
 		.map(String::len)
-		.fold(b.data.wide, usize::max);
-	b.data.wide = wide;
-	b.data
+		.fold(b.rows.wide, usize::max);
+	b.rows.wide = wide;
+	b.rows
 		.layout
 		.vis
 		.extend((shown.len()..new.len()).map(|line| Vis::File { line }));
 	shown.clone_from(new);
-	let gw = (b.layout_digits() as f32)
-		.mul_add(b.data.cw, 14.0 * b.data.pad)
-		.round();
-	ui.style(n.root).var("--kd-gw", Length::Px(gw));
-	ui.set_uniform_items(n.space, ItemSelection::Widget, b.data.layout.len(), b.data.rh);
+	ui.style(n.root).var("--kd-gw", Length::Px(b.rows.gutter()));
+	ui.set_uniform_items(n.space, ItemSelection::Widget, b.rows.layout.len(), b.rows.rh);
 	cols(app, id);
 	minimap::rebuild(app, id);
 }
@@ -993,16 +997,16 @@ fn highlight(app: &mut Tern, id: u64, show: &Show, content_changed: bool) {
 		return;
 	};
 	let sides = open.sides.as_ref().map(|s| (s.key(), s.doc));
-	let Some(data) = surface(app, id).map(|d| &d.body.data) else {
+	let Some(rows) = surface(app, id).map(|d| &d.body.rows) else {
 		return;
 	};
-	let current = data.hl.as_ref().map(|h| h.source);
+	let current = rows.hl.as_ref().map(|h| h.source);
 	let want = if content_changed || current.is_none() {
 		match show {
 			Show::Stream(stream) => Some(HlSource::Sides(*stream)),
 			Show::Diff(_) => Some(match sides {
 				Some((stream, true)) => HlSource::Sides(stream),
-				_ => HlSource::Hunks(data.revision),
+				_ => HlSource::Hunks(rows.revision),
 			}),
 			_ => None,
 		}
@@ -1011,17 +1015,18 @@ fn highlight(app: &mut Tern, id: u64, show: &Show, content_changed: bool) {
 	};
 	let Some(want) = want else {
 		if let Some(diff) = surface_mut(app, id) {
-			diff.body.data.hl = None;
+			diff.body.rows.hl = None;
 		}
 		return;
 	};
 	if current != Some(want) {
-		let mut hl = Hl::start(app, &open.request.path, want);
+		let wake = Wake::Later(app.session.repos.waker().clone());
+		let mut hl = Hl::start(&open.request.path, want, wake);
 		if let (HlSource::Hunks(_), Show::Diff(doc)) = (want, show) {
 			hl.feed_hunks(doc);
 		}
 		if let Some(diff) = surface_mut(app, id) {
-			diff.body.data.hl = Some(hl);
+			diff.body.rows.hl = Some(hl);
 		}
 	}
 	if let HlSource::Sides(stream) = want
@@ -1032,7 +1037,7 @@ fn highlight(app: &mut Tern, id: u64, show: &Show, content_changed: bool) {
 			.get(&view.root)
 			.and_then(|r| r.open.as_ref()?.sides.as_ref())
 			.filter(|s| s.key() == stream)
-		&& let Some(hl) = view.diff.body.data.hl.as_mut()
+		&& let Some(hl) = view.diff.body.rows.hl.as_mut()
 	{
 		hl.feed_sides(&sides.old, &sides.new);
 	}
@@ -1046,7 +1051,7 @@ fn rebuild(
 	show: &Show,
 	content_changed: bool,
 	width: Option<u32>,
-	annotations: Option<u64>,
+	annotations: AnnotationRevisions,
 ) {
 	let _span = tracing::trace_span!("diff_layout", id).entered();
 	let context = match show {
@@ -1054,37 +1059,77 @@ fn rebuild(
 		_ => None,
 	};
 	if content_changed
-		&& surface(app, id).is_some_and(|d| matches!(d.body.data.source, Some(Show::Assets(_))))
+		&& surface(app, id).is_some_and(|d| matches!(d.body.source, Some(Show::Assets(_))))
 	{
 		super::media::clear(app, id);
 	}
 	let font = f32::from(font(app));
-	let split_rows = matches!(show, Show::Diff(_)) && super::splits(app);
-	let wrap = width.filter(|_| super::wraps(app));
-	let source = annotations.map(|_| git::review::notes_source(app, id));
+	let split_rows = matches!(show, Show::Diff(_)) && diff::splits(app);
+	let wrap = width.filter(|_| diff::wraps(app));
+	let source = annotations
+		.review
+		.map(|_| git::review::notes_source(app, id));
+	let snapshot = annotations.plugins.and_then(|_| {
+		app.session
+			.pane(id)
+			.map(|pane| pane.git_annotations.clone())
+	});
+	let plugins: Vec<_> = match (show, &snapshot) {
+		(Show::Diff(doc), Some(store)) => store
+			.notes(&doc.request.path, annotation_scope(app, id, doc))
+			.collect(),
+		_ => Vec::new(),
+	};
 	let Tern { ui, stage, session, .. } = app;
 	let Some(view) = stage.registered_mut::<git::GitView>(id) else {
 		return;
 	};
 	let n = view.diff.n;
 	let b = &mut view.diff.body;
-	let split_changed = b.data.split != split_rows;
-	b.data.rh = (font * 5.0 / 3.0).round();
-	b.data.cw = font * ADVANCE;
-	b.data.pad = font / f32::from(crate::settings::DEFAULT_FONT);
-	b.data.width = width;
-	b.data.annotations = annotations;
-	b.data.split = split_rows;
+	let split_changed = b.rows.split != split_rows;
+	let preserve_scroll = b.annotations.plugins != annotations.plugins
+		&& !content_changed
+		&& !split_changed
+		&& !b.fold.changed
+		&& b.rows.cw == font * ADVANCE
+		&& (b.rows.cols > 0) == wrap.is_some()
+		&& wrap.is_none_or(|width| b.width == Some(width));
+	let top = preserve_scroll
+		.then(|| RowAnchor::at_offset(&b.rows, ui.node(n.scroll).scroll[1]))
+		.flatten();
+	let going = preserve_scroll
+		.then(|| RowAnchor::at_offset(&b.rows, ui.scroll_target(n.scroll)?[1]))
+		.flatten();
+	let cursor = b.cursor.as_ref().map(|c| c.vis).filter(|_| {
+		!content_changed
+			&& !split_changed
+			&& (b.annotations.plugins.is_some() || annotations.plugins.is_some())
+	});
+	// On a note the cursor goes with the note, and once that is gone to the
+	// line it was under.
+	let cursor_note = cursor.and_then(|at| match *b.rows.layout.vis.get(at)? {
+		Vis::Note { note, line } => Some((b.notes.get(note)?.kind.key(), line)),
+		_ => None,
+	});
+	let cursor = cursor.and_then(|at| (0..=at).rev().find_map(|at| RowAnchor::at(&b.rows, at)));
+	b.rows.set_font(font);
+	b.width = width;
+	b.annotations = annotations;
+	b.rows.split = split_rows;
 	b.fold.changed = false;
-	b.data.shape += 1;
 	if content_changed {
-		b.data.revision += 1;
-		b.data.source = Some(show.clone());
+		b.rows.revision += 1;
+		b.source = Some(show.clone());
+		b.rows.doc = match show {
+			Show::Diff(doc) => Some(Arc::clone(doc)),
+			_ => None,
+		};
 		b.drag = None;
-		(b.sides, b.regions) = context.map_or_default(|(sides, regions)| (Some(sides), regions));
-		b.data.stream = None;
-		b.data.wide = 0;
-		b.data.layout = Layout::default();
+		(b.rows.sides, b.rows.regions) =
+			context.map_or_default(|(sides, regions)| (Some(sides), regions));
+		b.rows.stream = None;
+		b.rows.wide = 0;
+		b.rows.layout = Layout::default();
 		if let Show::Stream(_) = show
 			&& let Some(lines) = session
 				.repos
@@ -1092,38 +1137,51 @@ fn rebuild(
 				.and_then(|r| r.open.as_ref()?.sides.as_ref())
 				.map(|s| &s.new)
 		{
-			b.data.layout = layout::file(lines.len());
-			b.data.wide = lines
+			b.rows.layout = layout::file(lines.len());
+			b.rows.wide = lines
 				.chunks()
 				.iter()
 				.flat_map(|chunk| chunk.iter())
 				.map(String::len)
 				.max()
 				.unwrap_or_default();
-			b.data.stream = Some(lines.clone());
+			b.rows.stream = Some(lines.clone());
 		}
 	}
-	b.data.seg.clear();
-	b.data.cols = 0;
-	b.data.notes.clear();
-	if let Show::Diff(doc) = show {
-		shape(b, doc, wrap);
-		if let (Some(source), Some(notes), Some(width)) =
-			(source, session.reviews.get(&view.root), width)
-		{
-			place_notes(b, doc, notes.on(&source, &doc.request.path), width);
-		}
+	b.rows.shape(wrap);
+	b.notes.clear();
+	if let (Show::Diff(doc), Some(width)) = (show, width.filter(|_| annotations.any())) {
+		let comments = source
+			.as_ref()
+			.zip(session.reviews.get(&view.root))
+			.into_iter()
+			.flat_map(|(source, notes)| notes.on(source, &doc.request.path));
+		place_notes(b, doc, comments, &plugins, width);
 	}
-	let rows = b.data.layout.len();
-	let digits = b.layout_digits();
-	let gw = (digits as f32)
-		.mul_add(b.data.cw, 14.0 * b.data.pad)
-		.round();
+	let cursor_note = cursor_note.and_then(|(key, line)| {
+		let at = b.notes.iter().position(|n| n.kind.key() == key)?;
+		b.rows
+			.layout
+			.vis
+			.iter()
+			.rposition(|v| matches!(*v, Vis::Note { note, line: l } if note == at && l <= line))
+	});
+	if let Some(at) = cursor_note.or_else(|| cursor.and_then(|anchor| anchor.locate(&b.rows)))
+		&& let Some(cursor) = &mut b.cursor
+	{
+		cursor.vis = at;
+	}
+	let rows = b.rows.layout.len();
 	ui.style(n.root)
 		.var("--kd-fs", Length::Px(font))
-		.var("--kd-rh", Length::Px(b.data.rh))
-		.var("--kd-gw", Length::Px(gw));
-	ui.set_uniform_items(n.space, ItemSelection::Widget, rows, b.data.rh);
+		.var("--kd-rh", Length::Px(b.rows.rh))
+		.var("--kd-gw", Length::Px(b.rows.gutter()));
+	ui.set_uniform_items(n.space, ItemSelection::Widget, rows, b.rows.rh);
+	let by = top.map_or(0.0, |anchor| anchor.delta(&b.rows));
+	let goal = going.map_or(0.0, |anchor| anchor.delta(&b.rows));
+	if by != 0.0 || goal != 0.0 {
+		ui.shift_scroll_ends(n.scroll, Vec2::new(0.0, by), Vec2::new(0.0, goal));
+	}
 	let text = matches!(show, Show::Diff(_) | Show::File(_) | Show::Stream(_));
 	let view = n.view(ui);
 	ui.toggle_class(view, "st", !text);
@@ -1146,8 +1204,8 @@ fn update_scroll(app: &mut Tern, id: u64, pick: bool, reset: bool) {
 		return;
 	};
 	let n = diff.n;
-	let data = &diff.body.data;
-	let kx = if reset || data.cols > 0 {
+	let rows = &diff.body.rows;
+	let kx = if reset || rows.cols > 0 {
 		0.0
 	} else {
 		ui.state::<ScrollData>(n.scroll).map_or_default(|s| s.kx)
@@ -1155,10 +1213,10 @@ fn update_scroll(app: &mut Tern, id: u64, pick: bool, reset: bool) {
 	ui.toggle_class(n.root, "wip", pick);
 	ui.set_state(n.scroll, ScrollData {
 		pick,
-		wrapped: data.cols > 0,
-		wide: data.wide,
-		cw: data.cw,
-		pad: data.pad,
+		wrapped: rows.cols > 0,
+		wide: rows.wide,
+		cw: rows.cw,
+		pad: rows.pad,
 		kx,
 	});
 }
@@ -1169,101 +1227,73 @@ const fn wrap_width(size: Size) -> u32 {
 	size.w.max(0.0).round() as u32
 }
 
-/// Apply folds and wrapping to the full layout, measuring the longest line
-/// across both the diff and revealed context.
-fn shape(b: &mut Body, doc: &DiffDoc, wrap: Option<u32>) {
-	let split = b.data.split;
-	let base = if split {
-		model::split(doc)
-	} else {
-		model::unified(doc)
-	};
-	let base = if b.regions.is_empty() {
-		base
-	} else {
-		model::unfold(doc, &base, &b.regions, &b.fold.reveal)
-	};
-	b.data.wide = doc
-		.rows
-		.iter()
-		.flat_map(|r| [&r.old, &r.new])
-		.flatten()
-		.map(|l| l.text.len())
-		.chain(
-			base
-				.vis
-				.iter()
-				.filter_map(|&v| b.ctx_text(v).map(|[o, n]| o.len().max(n.len()))),
-		)
-		.max()
-		.unwrap_or_default();
-	let Some(width) = wrap else {
-		b.data.layout = base;
-		return;
-	};
-	#[expect(clippy::cast_precision_loss, reason = "line-number digits and px widths are small")]
-	let (gw, width) =
-		((b.layout_digits() as f32).mul_add(b.data.cw, 14.0 * b.data.pad), width as f32);
-	let (text, gutters) = if split {
-		(width / 2.0, 18.0f32.mul_add(b.data.pad, gw))
-	} else {
-		(width, gw.mul_add(2.0, 18.0 * b.data.pad))
-	};
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "clamped to at least 8"
-	)]
-	let cols = (24.0f32.mul_add(-b.data.pad, text - gutters) / b.data.cw.max(1.0))
-		.floor()
-		.max(8.0) as usize;
-	let (layout, seg) = layout::wrap(&base, |v| match b.ctx_text(v) {
-		Some([old, new]) if split => model::wrap_rows(old, cols).max(model::wrap_rows(new, cols)),
-		Some([_, new]) => model::wrap_rows(new, cols),
-		None => model::vis_rows(doc, v, cols),
-	});
-	b.data.layout = layout;
-	b.data.seg = seg;
-	b.data.cols = cols;
-}
-
 /// Puts `comments` under their lines ([`Vis::Note`] rows, [`NoteRow`]):
 /// each under the last row showing a line up to the one it ends on now
 /// ([`Target::locate`]; a folded gap holding it, when hidden), its text
 /// wrapped to the available width.
+///
+/// `plugins`' notes (each with its plugin) go after them, under exactly the
+/// line they name; one whose line does not show is left out.
 fn place_notes<'a>(
 	b: &mut Body,
 	doc: &DiffDoc,
 	comments: impl Iterator<Item = &'a Comment>,
+	plugins: &[(&Arc<str>, &Note)],
 	width: u32,
 ) {
-	let known = model::known_lines(doc);
-	let cols = note_cols(b, width, b.data.split);
+	let cols = note_cols(b, width, b.rows.split);
 	let mut inserts = Vec::new();
+	let mut comments = comments.filter(|c| c.lines.is_some()).peekable();
+	let known = if comments.peek().is_some() {
+		model::known_lines(doc)
+	} else {
+		<[BTreeMap<_, _>; 2]>::default()
+	};
 	for c in comments {
 		let Some(lines) = &c.lines else { continue };
-		let now = lines.locate(|no| side_text(b.sides.as_ref(), &known, lines.side, no));
+		let now = lines.locate(|no| side_text(b.rows.sides.as_ref(), &known, lines.side, no));
 		let (start, end) = now.unwrap_or((lines.start, lines.end));
-		let after = b
-			.data
-			.layout
-			.vis
-			.iter()
-			.rposition(|&v| model::side_line(doc, v, lines.side).is_some_and(|no| no <= end))
-			.unwrap_or(0);
+		let after = model::row_of(doc, &b.rows.layout, lines.side, end);
 		let text = model::wrap_note(&c.text, cols);
 		let rows = u32::try_from(text.len() + 1).unwrap_or(u32::MAX);
-		inserts.push(layout::Insert { after, note: b.data.notes.len(), rows });
-		b.data.notes.push(NoteRow {
-			id: c.id,
-			lines: (start, end),
+		inserts.push(layout::Insert { after, note: b.notes.len(), rows });
+		b.notes.push(NoteRow {
+			kind: NoteKind::Review {
+				id:       c.id,
+				lines:    (start, end),
+				at:       c.at,
+				outdated: now.is_none(),
+			},
 			text,
-			at: c.at,
-			outdated: now.is_none(),
+		});
+	}
+	let anchors =
+		model::note_anchors(doc, &b.rows.layout, plugins.iter().map(|(_, n)| (n.side, n.line)));
+	for &(owner, n) in plugins {
+		let side = usize::from(n.side == reviews::Side::New);
+		let Some(&Some(after)) = anchors[side].get(&n.line) else {
+			continue;
+		};
+		// The leading glyph and its gap take three cells.
+		let text = model::wrap_note(&n.text, cols - 3);
+		let heading = (n.from.is_some() || n.title.is_some()).then(|| NoteHeading {
+			title: n.title.clone(),
+			lines: Target::lines_label(n.from.unwrap_or(n.line), n.line),
+		});
+		let rows = u32::try_from(text.len() + usize::from(heading.is_some())).unwrap_or(u32::MAX);
+		inserts.push(layout::Insert { after, note: b.notes.len(), rows });
+		b.notes.push(NoteRow {
+			kind: NoteKind::Plugin {
+				owner: Arc::clone(owner),
+				id: Rc::from(n.id.as_str()),
+				tone: n.tone,
+				heading,
+			},
+			text,
 		});
 	}
 	inserts.sort_by_key(|i| i.after);
-	(b.data.layout, b.data.seg) = layout::annotate(&b.data.layout, &b.data.seg, &inserts);
+	(b.rows.layout, b.rows.seg) = layout::annotate(&b.rows.layout, &b.rows.seg, &inserts);
 }
 
 /// The text of line `no` on `side`: from the whole `sides` once they
@@ -1290,79 +1320,11 @@ fn side_text<'a>(
 	reason = "px widths and a clamped column count"
 )]
 fn note_cols(b: &Body, width: u32, split: bool) -> usize {
-	let gw = (b.layout_digits() as f32).mul_add(b.data.cw, 14.0 * b.data.pad);
+	let gw = (b.rows.digits() as f32).mul_add(b.rows.cw, 14.0 * b.rows.pad);
 	let gutters = if split { gw } else { gw * 2.0 };
-	let left = 20.0f32.mul_add(b.data.pad, gutters);
-	let text = 40.0f32.mul_add(-b.data.pad, width as f32 - left);
-	(text / b.data.cw.max(1.0)).floor().max(16.0) as usize
-}
-
-impl Body {
-	/// The byte range of `text` visual row `idx` shows (all of it without
-	/// wrap); a wrapped row's hanging indent goes on `cell` (`--kd-hang`,
-	/// cells).
-	fn span(
-		&self,
-		ui: &mut Document,
-		cell: NodeId,
-		text: &str,
-		idx: usize,
-	) -> std::ops::Range<usize> {
-		match self.data.seg.get(idx) {
-			Some(&seg) if self.data.cols > 0 => {
-				let (range, indent) = model::segment(text, self.data.cols, seg as usize);
-				if indent > 0 {
-					ui.style(cell).var("--kd-hang", indent);
-				} else {
-					ui.style(cell).clear_var("--kd-hang");
-				}
-				range
-			},
-			_ => {
-				ui.style(cell).clear_var("--kd-hang");
-				0..text.len()
-			},
-		}
-	}
-
-	/// Digits of the largest line number shown (at least 3; the sides'
-	/// lengths while unchanged lines can be revealed).
-	fn layout_digits(&self) -> usize {
-		let most = match self.doc_ref() {
-			Some(doc) => doc
-				.rows
-				.iter()
-				.rev()
-				.find_map(|r| {
-					let o = r.old.as_ref().map_or_default(|l| l.no);
-					let n = r.new.as_ref().map_or_default(|l| l.no);
-					(o > 0 || n > 0).then_some(o.max(n) as usize)
-				})
-				.unwrap_or(0)
-				.max(
-					self
-						.sides
-						.as_ref()
-						.filter(|_| !self.regions.is_empty())
-						.map_or_default(|[old, new]| old.len().max(new.len())),
-				),
-			None => self.data.stream.as_ref().map_or_default(Lines::len),
-		};
-		most.to_string().len().max(3)
-	}
-
-	/// The old and new text of revealed context row `v` (`None` for other
-	/// rows).
-	fn ctx_text(&self, v: Vis) -> Option<[&str; 2]> {
-		let Vis::Ctx { old, new } = v else {
-			return None;
-		};
-		let [o, n] = self.sides.as_ref()?;
-		fn line(side: &Lines, no: u32) -> &str {
-			side.get((no as usize).saturating_sub(1)).unwrap_or("")
-		}
-		Some([line(o, old), line(n, new)])
-	}
+	let left = 20.0f32.mul_add(b.rows.pad, gutters);
+	let text = 40.0f32.mul_add(-b.rows.pad, width as f32 - left);
+	(text / b.rows.cw.max(1.0)).floor().max(16.0) as usize
 }
 
 /// Block `id`'s loading skeleton, or the binary / error / empty card, or a
@@ -1372,7 +1334,7 @@ fn state(app: &mut Tern, id: u64, show: Option<&Show>) {
 		return;
 	};
 	let n = diff.n;
-	let revision = diff.body.data.revision;
+	let revision = diff.body.rows.revision;
 	let open_here = matches!(show, Some(Show::Binary))
 		&& Origin::block(app, id).as_ref().is_some_and(menus::here);
 	let mut media_host = None;
@@ -1444,13 +1406,13 @@ fn cols(app: &mut Tern, id: u64) {
 	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
-	let data = &diff.body.data;
-	let lines = data.stream.as_ref().map_or_default(Lines::len);
+	let Body { rows, source, .. } = &diff.body;
+	let lines = rows.stream.as_ref().map_or_default(Lines::len);
 	let cols = super::child(ui, diff.n.view(ui), "kd-cols");
 	ui!(patch ui, cols =>
 		<div>
-		match data.source.as_ref() {
-			Some(Show::Diff(doc)) if data.split => {
+		match source.as_ref() {
+			Some(Show::Diff(doc)) if rows.split => {
 				<div class="kd-w">
 					<div class="kd-col o">
 						<span class="pm">"−"</span>
@@ -1537,7 +1499,7 @@ fn seek(app: &mut Tern, id: u64) {
 		return;
 	};
 	// A provisional stream keeps the seek for the diff that follows.
-	if b.data.layout.is_empty() || b.data.stream.is_some() {
+	if b.rows.layout.is_empty() || b.rows.stream.is_some() {
 		return;
 	}
 	let Some(row) = git::repo_mut(app, id)
@@ -1550,7 +1512,7 @@ fn seek(app: &mut Tern, id: u64) {
 		return;
 	};
 	let vis = if b.doc_ref().is_some() {
-		b.data.layout.at(row)
+		b.rows.layout.at(row)
 	} else {
 		0
 	};
@@ -1562,7 +1524,7 @@ fn seek(app: &mut Tern, id: u64) {
 /// text and change span are patched under the surviving nodes rather than
 /// cleared and rebuilt each time.
 pub fn file_counts(app: &mut Tern, id: u64) {
-	if surface(app, id).is_some_and(|d| matches!(d.body.data.source, Some(Show::File(_)))) {
+	if surface(app, id).is_some_and(|d| matches!(d.body.source, Some(Show::File(_)))) {
 		cols(app, id);
 	}
 }
@@ -1573,7 +1535,7 @@ pub fn scroll_to_vis(app: &mut Tern, id: u64, vis: usize) {
 	let Some(diff) = surface(app, id) else {
 		return;
 	};
-	let (scroll, rh) = (diff.n.scroll, diff.body.data.rh);
+	let (scroll, rh) = (diff.n.scroll, diff.body.rows.rh);
 	app.ui.after_layout(scroll, move |doc| {
 		if !doc.contains(scroll) || rh <= 0.0 {
 			return;
@@ -1593,7 +1555,7 @@ pub fn scroll_to_vis(app: &mut Tern, id: u64, vis: usize) {
 
 /// Block `id`'s scroller moved: moves the minimap's thumb.
 pub fn scrolled(app: &mut Tern, id: u64) {
-	if surface(app, id).is_none_or(|d| d.body.data.rh <= 0.0) {
+	if surface(app, id).is_none_or(|d| d.body.rows.rh <= 0.0) {
 		return;
 	}
 	minimap::view(app, id);
@@ -1636,7 +1598,7 @@ pub(super) fn selected(app: &Tern, id: u64) -> BTreeMap<usize, Picked> {
 		let Some(runs) = app.ui.state::<Runs>(slot) else {
 			continue;
 		};
-		let Some(&vis) = diff.body.data.layout.vis.get(idx) else {
+		let Some(&vis) = diff.body.rows.layout.vis.get(idx) else {
 			continue;
 		};
 		let Some(row) = vis.row() else {
@@ -1666,17 +1628,17 @@ fn covered(ui: &Document, node: NodeId) -> bool {
 pub(super) fn top_hunk<'a>(ui: &Document, diff: &'a super::Diff) -> Option<(u64, &'a Hunk)> {
 	let b = &diff.body;
 	let doc = b.doc_ref()?;
-	if b.data.rh <= 0.0 || b.data.layout.is_empty() || doc.hunks.is_empty() {
+	if b.rows.rh <= 0.0 || b.rows.layout.is_empty() || doc.hunks.is_empty() {
 		return None;
 	}
 	let top = ui.node(diff.n.scroll).scroll[1];
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a row index")]
-	let at = ((top / b.data.rh).max(0.0) as usize).min(b.data.layout.len() - 1);
+	let at = ((top / b.rows.rh).max(0.0) as usize).min(b.rows.layout.len() - 1);
 	let hunk = doc
 		.hunks
-		.partition_point(|h| b.data.layout.at(h.row) <= at)
+		.partition_point(|h| b.rows.layout.at(h.row) <= at)
 		.saturating_sub(1);
-	Some((b.data.revision, doc.hunks.get(hunk)?))
+	Some((b.rows.revision, doc.hunks.get(hunk)?))
 }
 
 /// Re-wraps block `id`'s rows when the scroller's width changed.
@@ -1686,24 +1648,11 @@ pub fn refit(app: &mut Tern, id: u64) {
 	};
 	if diff
 		.body
-		.data
 		.width
 		.is_some_and(|w| w != wrap_width(app.ui.client_size(diff.n.scroll)))
 	{
 		sync(app, id);
 	}
-}
-
-/// Mounted geometry/scroll snapshot held on `.kd-scroll` so synchronous wheel
-/// and pointer handlers know wrap/pick state without `&mut Tern`.
-#[derive(Clone, Copy, Default)]
-struct ScrollData {
-	pick:    bool,
-	wrapped: bool,
-	wide:    usize,
-	cw:      f32,
-	pad:     f32,
-	kx:      f32,
 }
 
 /// One binding pass borrows the open file and visits only rows requested
@@ -1733,7 +1682,7 @@ fn fill(app: &mut Tern, id: u64) {
 	let mut pattern: Option<Rc<str>> = None;
 	ui.bind_item_rows(n.space, |ui, idx, _, old| {
 		let slot = old.unwrap_or_else(|| ui.create(Tag::Div));
-		let vis = b.data.layout.vis[idx];
+		let vis = b.rows.layout.vis[idx];
 		let row = vis.row();
 		let change = row
 			.zip(b.doc_ref())
@@ -1747,15 +1696,15 @@ fn fill(app: &mut Tern, id: u64) {
 		let commenting = draft
 			.zip(b.doc_ref())
 			.is_some_and(|((side, start, end), doc)| model::on_lines(doc, vis, side, start, end));
-		let seg = b.data.seg.get(idx).copied().unwrap_or_default();
+		let seg = b.rows.seg.get(idx).copied().unwrap_or_default();
 		let note = match vis {
-			Vis::Note { note, .. } => Some(b.data.notes[note].id),
+			Vis::Note { note, .. } => Some(&b.notes[note].kind),
 			_ => None,
 		};
 		let mut node = NodeId::default();
 		ui!(patch ui, slot =>
 			<div class="kd-slot">
-				for _ in [()], key = (b.data.revision, vis, seg, note, b.data.split) {
+				for _ in [()], key = (b.rows.revision, vis, seg, note.map(NoteKind::key), b.rows.split) {
 					<div ref={&mut node} class="kd-r" class:wc={seg > 0}
 						class:pickable={change} class:pk={picked} class:hit={hit.is_some()}
 						class:cur={current} class:kc={cursor == Some(idx)} class:cm={commenting}/>
@@ -1767,127 +1716,28 @@ fn fill(app: &mut Tern, id: u64) {
 		let query = hit.map_or("", |(_, s)| s.query.as_str());
 		let pattern =
 			(!query.is_empty()).then(|| Rc::clone(pattern.get_or_insert_with(|| Rc::from(query))));
-		let content = (b.data.shape, syntax(b, vis), pattern, review, scroll.pick);
-		ui.memo::<RowData, _>(node, content, |ui, node| {
-			let mut row = Row { idx, node, runs: Runs::default(), kx: scroll.kx, review };
-			match vis {
-				Vis::Hunk { row, hunk } => hunk_row(ui, b, node, row, hunk, scroll.pick),
-				Vis::Line { row: r, side } => unified_row(ui, b, &mut row, r, side, query),
-				Vis::Pair { row: r } => split_row(ui, b, &mut row, r, query),
-				Vis::File { line } => file_row(ui, b, &mut row, line),
-				Vis::Gap { .. } => gap_row(ui, b.data.revision, node, vis),
-				Vis::Ctx { old, new } => ctx_row(ui, b, &mut row, old, new),
-				Vis::Note { note, line } => note_row(ui, b, node, note, line),
+		let content = (b.rows.shape, b.rows.lit(vis), pattern, review, scroll.pick);
+		ui.memo::<Rows, _>(node, content, |ui, node| {
+			let look = Look { query, comments: review, stage: scroll.pick, kx: scroll.kx };
+			b.rows.paint(ui, slot, node, idx, look);
+			if let Vis::Note { note, line } = vis {
+				note_row(ui, b, node, note, line);
 			}
-			ui.set_state(slot, row.runs);
 		});
 		slot
 	});
 	scrolled(app, id);
 }
 
-/// Which sides have their syntax spans (or need none). The two streams
-/// can land in different batches, including on a split row.
-fn syntax(b: &Body, vis: Vis) -> (bool, bool) {
-	let Some(hl) = &b.data.hl else {
-		return (true, true);
-	};
-	let side = |row: usize, new: bool| {
-		b.doc_ref().is_none_or(|doc| {
-			let r = &doc.rows[row];
-			let line = if new { r.new.as_ref() } else { r.old.as_ref() };
-			line.is_none_or(|l| hl.row_spans(row, l, new).is_some())
-		})
-	};
-	let ctx = |no: u32, new: bool| hl.line_spans(no as usize - 1, new).is_some();
-	match vis {
-		Vis::Line { row, side: Side::Old } => (side(row, false), true),
-		Vis::Line { row, .. } => (true, side(row, true)),
-		Vis::Pair { row } => (side(row, false), side(row, true)),
-		Vis::File { line } => (true, hl.line_spans(line, true).is_some()),
-		Vis::Ctx { old, new } if hl.whole() => (!b.data.split || ctx(old, false), ctx(new, true)),
-		Vis::Hunk { .. } | Vis::Gap { .. } | Vis::Note { .. } | Vis::Ctx { .. } => (true, true),
-	}
-}
-
-/// Temporary projection of one demanded row; only its text runs need to
-/// survive the call (selection and synchronous horizontal scrolling).
-struct Row {
-	idx:    usize,
-	node:   NodeId,
-	runs:   Runs,
-	kx:     f32,
-	review: bool,
-}
-
-fn comment_button(ui: &mut Document, parent: NodeId, b: &Body, row: &Row, old: bool) -> NodeId {
-	let title = tr!("git.diff_body.comment_on_this_line");
-	ui!(retain ui, parent =>
-		<button class="icon-btn kd-ca" tabindex="-1" aria-label={title.clone()} title={title}
-			on:click={RowsAction::Comment { shape: b.data.shape, idx: row.idx, old }}>
-			<i:plus/>
-		</button>
-	)
-}
-
-/// A gap row of block `id` ([`Vis::Gap`]): unchanged lines folded away, with
-/// buttons that reveal [`STEP`] of them down from the lines above,
-/// up from the lines below, or all (one button when that is few).
-fn gap_row(ui: &mut Document, revision: u64, node: NodeId, gap: Vis) {
-	let Vis::Gap { old, new, len, above, below } = gap else {
-		return;
-	};
-	let lines = tr!("git.diff_body.count_plural_one_unchanged_line_other", count = len as usize);
-	let last = len - 1;
-	let span = if old == new {
-		tr!("git.diff_body.lines_new_value", new = new, value = new + last)
-	} else {
-		tr!(
-			"git.diff_body.old_lines_old_value_new_lines",
-			old = old,
-			value = old + last,
-			new = new,
-			value4 = new + last
-		)
-	};
-	let (start, end) = (new, new + len);
-	let mut buttons: Vec<(Expand, String)> = Vec::new();
-	if len <= STEP {
-		buttons.push((Expand::All, tr!("git.diff_body.expand_count", count = len as usize)));
-	} else {
-		if above {
-			buttons.push((Expand::Down, tr!("git.diff_body.expand_down_step_lines", step = STEP)));
-		}
-		if below {
-			buttons.push((Expand::Up, tr!("git.diff_body.expand_up_step_lines", step = STEP)));
-		}
-		buttons.push((Expand::All, tr!("git.diff_body.expand_all_len_lines", len = len)));
-	}
-	ui!(patch ui, node =>
-		<div class="gp">
-			<span class="kd-w">
-				<span class="kd-gx">
-					for (how, label) in buttons, key = how as u8 {
-						<IconButton class="kd-xb" icon={match how {
-							Expand::Up => Icon::ChevUp,
-							Expand::Down => Icon::Chev,
-							Expand::All => Icon::Unfold,
-						}} label={label}
-							on:click={RowsAction::ExpandGap { revision, run: start..end, how }}/>
-					}
-				</span>
-				<span class="kd-gl" title={span}>{lines}</span>
-			</span>
-		</div>
-	);
-}
-
-/// Row `line` of comment `note` under its lines in review `id`: its
-/// header (the lines, when, Ask agent, Edit and Delete), else a row of its
-/// text.
+/// Row `line` of note `note` under its lines. A review's comment: its header
+/// (the lines, when, Ask agent, Edit and Delete), else a row of its text.
 fn note_row(ui: &mut Document, b: &Body, node: NodeId, note: usize, line: u32) {
-	let Some(n) = b.data.notes.get(note) else {
+	let Some(n) = b.notes.get(note) else {
 		return;
+	};
+	let NoteKind::Review { id: comment, lines, at, outdated } = n.kind else {
+		let click = RowsAction::PluginNote { shape: b.rows.shape, note };
+		return plugin_note_row(ui, node, n, line as usize, click);
 	};
 	ui.add_class(node, "nt");
 	ui.toggle_class(node, "top", line == 0);
@@ -1906,9 +1756,8 @@ fn note_row(ui: &mut Document, b: &Body, node: NodeId, note: usize, line: u32) {
 		);
 		return;
 	}
-	let (comment, outdated) = (n.id, n.outdated);
-	let lines_lbl = Target::lines_label(n.lines.0, n.lines.1);
-	let date_str = fmt::short_date(n.at, fmt::now());
+	let lines_lbl = Target::lines_label(lines.0, lines.1);
+	let date_str = fmt::short_date(at, fmt::now());
 	ui!(patch ui, node =>
 		<div>
 		<span class="kd-w">
@@ -1934,309 +1783,66 @@ fn note_row(ui: &mut Document, b: &Body, node: NodeId, note: usize, line: u32) {
 	);
 }
 
-/// A revealed unchanged line (old line `old`, new line `new`): unified,
-/// one row with both numbers; split, both halves.
-fn ctx_row(ui: &mut Document, b: &Body, slot: &mut Row, old: u32, new: u32) {
-	let Some([old_text, new_text]) = b.ctx_text(Vis::Ctx { old, new }) else {
-		return;
-	};
-	let mut c_old = NodeId::default();
-	let mut c_new = NodeId::default();
-	let split = b.data.split;
-	ui!(patch ui, slot.node =>
-		<div class="xc" class:sp={split} class:ctx={!split}>
-			if split {
-				<div class="kd-h o ctx">
-					<span class="kd-w">
-						<span class="kd-g">{old}</span>
-						<span class="kd-pm"/>
-						<span ref={&mut c_old} class="kd-c"/>
-					</span>
-					if slot.review {
-						{|ui, parent| comment_button(ui, parent, b, slot, true)}
-					}
-				</div>
-				<div class="kd-h n ctx">
-					<span class="kd-w">
-						<span class="kd-g">{new}</span>
-						<span class="kd-pm"/>
-						<span ref={&mut c_new} class="kd-c"/>
-					</span>
-					if slot.review {
-						{|ui, parent| comment_button(ui, parent, b, slot, false)}
-					}
-				</div>
-			} else {
-				<span class="kd-w">
-					<span class="kd-g o">{old}</span>
-					<span class="kd-g n">{new}</span>
-					<span class="kd-pm"/>
-					<span ref={&mut c_new} class="kd-c"/>
-				</span>
-				if slot.review {
-					{|ui, parent| comment_button(ui, parent, b, slot, false)}
-				}
-			}
-		</div>
-	);
-	if split {
-		ctx_code(ui, b, slot, c_old, old, old_text, false);
-	}
-	ctx_code(ui, b, slot, c_new, new, new_text, true);
-}
-
-/// Fills `cell` of a revealed context row with line `no` of the old
-/// (`new == false`) or new side, reading `text`.
-fn ctx_code(
+/// Row `line` of a plugin's note reading `text`. Its first row is the button,
+/// named by the whole text; the rows under it click as it does.
+fn plugin_note_row(
 	ui: &mut Document,
-	b: &Body,
-	slot: &mut Row,
-	cell: NodeId,
-	no: u32,
-	text: &str,
-	new: bool,
+	node: NodeId,
+	note: &NoteRow,
+	line: usize,
+	click: RowsAction,
 ) {
-	let tokens = b
-		.data
-		.hl
-		.as_ref()
-		.and_then(|h| h.line_spans(no as usize - 1, new));
-	let span = b.span(ui, cell, text, slot.idx);
-	let run = code(ui, cell, text, span, tokens, None, "", slot.kx);
-	if new {
-		slot.runs.new = Some(run);
-	} else {
-		slot.runs.old = Some(run);
-	}
-}
-
-/// A `@@` hunk header, whose action names the actual source row.
-fn hunk_row(ui: &mut Document, b: &Body, node: NodeId, row: usize, hunk: usize, pick: bool) {
-	let Some(doc) = b.doc_ref() else {
+	let NoteKind::Plugin { tone, heading, .. } = &note.kind else {
 		return;
 	};
-	let Some(h) = doc.hunks.get(hunk) else {
-		return;
-	};
-	let (range, context) = patch_view::hunk_header(&h.header);
-	let revision = b.data.revision;
-	let stage = pick && matches!(doc.request.scope, Scope::Staged | Scope::Unstaged);
-	let staged = doc.request.scope == Scope::Staged;
-	let (label, action) = if staged {
-		(tr!("git.diff_body.unstage_hunk"), RowAction::Unstage)
-	} else {
-		(tr!("git.diff_body.stage_hunk"), RowAction::Stage)
-	};
-	let action_title = tr!(
-		"git.diff_body.label_lines_value_value3",
-		label = &label,
-		value = h.new_start,
-		value3 = h.new_start + h.new_lines.saturating_sub(1)
-	);
-	ui!(patch ui, node =>
-		<div class="hk">
-		<span class="kd-w">
-			<span class="kd-hh">{range}</span>
-			<span class="kd-hx">{context}</span>
-			<span class="spacer"/>
-			<span class="kd-hacts">
-				if stage {
-					if !staged {
-						<button class="kd-hb bad" title={tr!("git.diff_body.discard_this_hunk_from_the_working")}
-							on:click={RowsAction::ApplyHunk { revision, header: row, action: RowAction::Discard }}>
-							{tr!("git.diff_body.discard")}
-						</button>
-					}
-					<button class="kd-hb" class:un={staged} title={action_title}
-						on:click={RowsAction::ApplyHunk { revision, header: row, action }}>
-						{label}
-					</button>
-				}
-			</span>
-		</span>
-		</div>
-	);
-}
-
-/// A unified row: two gutters, the marker, the line.
-fn unified_row(ui: &mut Document, b: &Body, slot: &mut Row, row: usize, side: Side, query: &str) {
-	let Some(doc) = b.doc_ref() else {
-		return;
-	};
-	let r = &doc.rows[row];
-	let (line, class, pm) = match side {
-		Side::Old => (r.old.as_ref(), "del", "−"),
-		Side::New => (r.new.as_ref(), "add", "+"),
-		Side::Both => (r.new.as_ref(), "ctx", ""),
-	};
-	let Some(line) = line else {
-		return;
-	};
-	let old_no = r.old.as_ref().filter(|_| side != Side::New).map(|l| l.no);
-	let new_no = r.new.as_ref().filter(|_| side != Side::Old).map(|l| l.no);
-	let mut c = NodeId::default();
-	ui!(patch ui, slot.node =>
-		<div class={class}>
-			<span class="kd-w">
-				<span class="kd-g o">{old_no}</span>
-				<span class="kd-g n">{new_no}</span>
-				<span class="kd-pm">{pm}</span>
-				<span ref={&mut c} class="kd-c"/>
-			</span>
-			if slot.review {
-				{|ui, parent| comment_button(ui, parent, b, slot, side == Side::Old)}
+	ui.add_class(node, "kd-ap");
+	let row = line
+		.checked_sub(usize::from(heading.is_some()))
+		.map_or("", |line| note.text[line].as_str());
+	let label = (line == 0 && (heading.is_some() || note.text.len() > 1)).then(|| {
+		let mut label = String::new();
+		if let Some(heading) = heading {
+			if let Some(title) = &heading.title {
+				label.push_str(title);
+				label.push_str(", ");
 			}
-		</div>
-	);
-	let tokens = b
-		.data
-		.hl
-		.as_ref()
-		.and_then(|h| h.row_spans(row, line, side != Side::Old));
-	let mark = line.mark.filter(|_| r.kind == RowKind::Changed);
-	let span = b.span(ui, c, &line.text, slot.idx);
-	let t = code(ui, c, &line.text, span, tokens, mark, query, slot.kx);
-	if side == Side::Old {
-		slot.runs.old = Some(t);
-	} else {
-		slot.runs.new = Some(t);
-	}
-}
-
-/// A split row: old half and new half, the missing side hatched.
-fn split_row(ui: &mut Document, b: &Body, slot: &mut Row, row: usize, query: &str) {
-	let Some(doc) = b.doc_ref() else {
-		return;
-	};
-	let r = &doc.rows[row];
-	let mut old_cell = None;
-	let mut new_cell = None;
-	let context = r.kind == RowKind::Context;
-	ui!(patch ui, slot.node =>
-		<div class="sp">
-			<div class="kd-h o" class:ctx={context && r.old.is_some()}
-				class:del={!context && r.old.is_some()} class:none={r.old.is_none()}>
-				if let Some(line) = &r.old {
-					<span class="kd-w">
-						<span class="kd-g">{line.no}</span>
-						<span class="kd-pm">{if context { "" } else { "−" }}</span>
-						<span ref={&mut old_cell} class="kd-c"/>
-					</span>
-					if slot.review {
-						{|ui, parent| comment_button(ui, parent, b, slot, true)}
-					}
-				}
-			</div>
-			<div class="kd-h n" class:ctx={context && r.new.is_some()}
-				class:add={!context && r.new.is_some()} class:none={r.new.is_none()}>
-				if let Some(line) = &r.new {
-					<span class="kd-w">
-						<span class="kd-g">{line.no}</span>
-						<span class="kd-pm">{if context { "" } else { "+" }}</span>
-						<span ref={&mut new_cell} class="kd-c"/>
-					</span>
-					if slot.review {
-						{|ui, parent| comment_button(ui, parent, b, slot, false)}
-					}
-				}
-			</div>
-		</div>
-	);
-	for (new, line, cell) in [(false, &r.old, old_cell), (true, &r.new, new_cell)] {
-		if let (Some(line), Some(c)) = (line, cell) {
-			let tokens = b.data.hl.as_ref().and_then(|h| h.row_spans(row, line, new));
-			let mark = line.mark.filter(|_| r.kind == RowKind::Changed);
-			let span = b.span(ui, c, &line.text, slot.idx);
-			let t = code(ui, c, &line.text, span, tokens, mark, query, slot.kx);
-			if new {
-				slot.runs.new = Some(t);
-			} else {
-				slot.runs.old = Some(t);
+			label.push_str(&heading.lines);
+		}
+		for row in &note.text {
+			if !label.is_empty() {
+				label.push(' ');
 			}
+			label.push_str(row);
 		}
-	}
-}
-
-/// A streaming diff's new-side line (the provisional file view).
-fn file_row(ui: &mut Document, b: &Body, slot: &mut Row, line: usize) {
-	let Some(text) = b.data.stream.as_ref().and_then(|lines| lines.get(line)) else {
-		return;
-	};
-	let mut c = NodeId::default();
-	ui!(patch ui, slot.node =>
-		<div class="fl">
-			<span class="kd-w">
-				<span class="kd-g">{line + 1}</span>
-				<span class="kd-fm"/>
-				<span ref={&mut c} class="kd-c"/>
-			</span>
-		</div>
-	);
-	let tokens = b.data.hl.as_ref().and_then(|h| h.line_spans(line, true));
-	slot.runs.new = Some(code(ui, c, text, 0..text.len(), tokens, None, "", slot.kx));
-}
-
-/// Patch the run in its cell, retaining spans by their byte offset. Plain
-/// lines need neither a cut list nor an extra span.
-#[expect(clippy::too_many_arguments, reason = "one row's rendering inputs")]
-fn code(
-	ui: &mut Document,
-	cell: NodeId,
-	text: &str,
-	span: std::ops::Range<usize>,
-	tokens: Option<&Spans>,
-	mark: Option<(usize, usize)>,
-	query: &str,
-	kx: f32,
-) -> NodeId {
-	let tokens = tokens.map_or(&[][..], Vec::as_slice);
-	let hits = model::find_ranges(text, query);
-	let plain = span.is_empty() || (tokens.is_empty() && hits.is_empty() && mark.is_none());
-	let mut cuts = Vec::new();
-	if !plain {
-		cuts.extend([span.start, span.end]);
-		cuts.extend(tokens.iter().flat_map(|(_, r)| [r.start, r.end]));
-		if let Some((a, z)) = mark {
-			cuts.extend([a, z]);
-		}
-		cuts.extend(hits.iter().flat_map(|&(a, z)| [a, z]));
-		cuts.retain(|&c| (span.start..=span.end).contains(&c) && text.is_char_boundary(c));
-		cuts.sort_unstable();
-		cuts.dedup();
-	}
-	let mut tok = 0;
-	let pieces = cuts.array_windows().map(|&[a, z]| {
-		while tok < tokens.len() && tokens[tok].1.end <= a {
-			tok += 1;
-		}
-		let class = tokens
-			.get(tok)
-			.filter(|(_, r)| r.start <= a)
-			.map_or("", |(t, _)| t.class());
-		let marked = mark.is_some_and(|(ma, mz)| a >= ma && z <= mz && ma < mz);
-		let hit = hits.iter().any(|&(ha, hz)| a >= ha && z <= hz);
-		(a, &text[a..z], class, marked, hit)
+		label
 	});
-	let mut run = NodeId::default();
-	ui!(patch ui, cell =>
-		<span>
-			<span ref={&mut run} class="kd-t">
-				if plain {
-					{&text[span]}
-				} else {
-					for (a, piece, class, marked, hit) in pieces, key = a {
-						<span class={class} class:mk={marked} class:fh={hit}>{piece}</span>
+	let icon = match tone {
+		Tone::Info => Icon::Message,
+		Tone::Warning => Icon::Warn,
+		Tone::Error => Icon::XCircle,
+	};
+	ui!(patch ui, node =>
+		<div>
+			<span class="kd-nl"/>
+			if line == 0 {
+				<button class="kd-ap-text" type="button" aria-label={label}
+					class:warn={*tone == Tone::Warning} class:bad={*tone == Tone::Error}
+					on:click={click}>
+					<i:{icon} aria-hidden="true"/>
+					if let Some(heading) = heading {
+						if let Some(title) = &heading.title {
+							<span class="kd-ap-title">{title}</span>
+						}
+						<span class="kd-ap-lines">{&heading.lines}</span>
+					} else {
+						<span>{row}</span>
 					}
-				}
-			</span>
-		</span>
+				</button>
+			} else {
+				<div class="kd-ap-text cont" aria-hidden="true" on:click={click}><span>{row}</span></div>
+			}
+		</div>
 	);
-	if kx > 0.0 {
-		ui.style(run).set(P::Transform, Transform::translate_x(-kx));
-	} else {
-		ui.style(run).clear(P::Transform);
-	}
-	run
 }
 
 // ---------------------------------------------------------------- input
@@ -2247,11 +1853,11 @@ fn row_at(app: &mut Tern, id: u64, y: f32) -> Option<usize> {
 	let rect = app.ui.rect_now(scroll).raw();
 	let top = app.ui.node(scroll).scroll[1];
 	let b = &surface(app, id)?.body;
-	if b.data.rh <= 0.0 || b.data.layout.is_empty() {
+	if b.rows.rh <= 0.0 || b.rows.layout.is_empty() {
 		return None;
 	}
-	let at = ((y - rect.y + top) / b.data.rh).floor();
-	(at >= 0.0).then(|| (at as usize).min(b.data.layout.len() - 1))
+	let at = ((y - rect.y + top) / b.rows.rh).floor();
+	(at >= 0.0).then(|| (at as usize).min(b.rows.layout.len() - 1))
 }
 
 /// The diff row of block `id` under viewport `y` and whether it is a
@@ -2259,16 +1865,17 @@ fn row_at(app: &mut Tern, id: u64, y: f32) -> Option<usize> {
 fn diff_row_at(app: &mut Tern, id: u64, y: f32) -> Option<(usize, bool)> {
 	let idx = row_at(app, id, y)?;
 	let b = &surface(app, id)?.body;
-	let row = b.data.layout.vis[idx].row()?;
+	let row = b.rows.layout.vis[idx].row()?;
 	let doc = b.doc_ref()?;
 	Some((row, model::is_change(doc.rows[row].kind)))
 }
 
 /// A press in block `id`'s rows: gutter presses pick (and start a drag
 /// pick), right-clicks open the rows menu, and a review line's comment
-/// button opens its composer. The saved comment's menu handles its own click.
+/// button opens its composer. The saved comment's menu and plugins' notes
+/// handle their own clicks.
 pub fn press(doc: &mut Document, id: u64, ev: &mut Event) {
-	if doc.closest(ev.target, ".kd-nb").is_some() {
+	if doc.closest(ev.target, ".kd-nb,.kd-ap-text").is_some() {
 		return;
 	}
 	if ev.button == PointerButton::Primary && doc.closest(ev.target, ".kd-ca").is_some() {
@@ -2359,7 +1966,7 @@ pub(super) fn comment_target(app: &Tern, id: u64, at: Option<(usize, bool)>) -> 
 	let picked = &open.rows;
 	let (idx, old) = match at {
 		Some((idx, old)) => {
-			let row = b.data.layout.vis.get(idx).copied().and_then(Vis::row);
+			let row = b.rows.layout.vis.get(idx).copied().and_then(Vis::row);
 			if row.is_some_and(|row| picked.contains(&row)) {
 				return picked_target(doc, picked);
 			}
@@ -2371,7 +1978,7 @@ pub(super) fn comment_target(app: &Tern, id: u64, at: Option<(usize, bool)>) -> 
 			(b.cursor.as_ref().filter(|c| c.owner == owner)?.vis, false)
 		},
 	};
-	line_target(b, doc, *b.data.layout.vis.get(idx)?, old)
+	line_target(b, doc, *b.rows.layout.vis.get(idx)?, old)
 }
 
 /// The rows of the hunks of block `id`'s diff holding any of lines
@@ -2448,7 +2055,7 @@ fn line_target(b: &Body, doc: &DiffDoc, vis: Vis, old: bool) -> Option<Target> {
 			}
 		},
 		Vis::Ctx { old: o, new: n } => {
-			let [old_text, new_text] = b.ctx_text(vis)?;
+			let [old_text, new_text] = b.rows.ctx_text(vis)?;
 			let (side, no, text) = if old {
 				(reviews::Side::Old, o, old_text)
 			} else {
@@ -2519,59 +2126,10 @@ pub fn release(doc: &mut Document, id: u64, _: &mut Event) {
 	});
 }
 
-/// Sideways wheel (or Shift+wheel) scrolls block `id`'s long lines (not
-/// while they wrap). A sideways scroll the lines cannot take (at either
-/// end) is left alone, so it can become a back / forward swipe.
-pub fn wheel(doc: &mut Document, space: NodeId, ev: &mut Event) {
-	let scroll = ev.current;
-	let Some(state) = doc.state::<ScrollData>(scroll).copied() else {
-		return;
-	};
-	if state.wrapped {
-		return;
-	}
-	let Vec2 { x: dx, y: dy } = ev.delta;
-	let sideways = dx != 0.0;
-	let dx = if ev.mods.shift && dx == 0.0 { dy } else { dx };
-	if dx == 0.0 || (dx.abs() < dy.abs() && !ev.mods.shift) {
-		return;
-	}
-	let Some(cell) = doc
-		.children(space)
-		.iter()
-		.find_map(|&s| doc.state::<Runs>(s).and_then(|n| n.old.or(n.new)))
-		.and_then(|t| doc.parent(t))
-	else {
-		return;
-	};
-	let width = doc.rect_now(cell).raw().w;
-	let max = ((state.wide as f32).mul_add(state.cw, 24.0 * state.pad) - width).max(0.0);
-	let kx = (state.kx + dx).clamp(0.0, max);
-	if (kx - state.kx).abs() < 0.5 {
-		if !sideways {
-			ev.prevent();
-		}
-		return;
-	}
-	ev.prevent();
-	if let Some(state_mut) = doc.state_mut::<ScrollData>(scroll) {
-		state_mut.kx = kx;
-	}
-	for i in 0..doc.children(space).len() {
-		let slot = doc.children(space)[i];
-		let Some(runs) = doc.state::<Runs>(slot).copied() else {
-			continue;
-		};
-		for t in runs.old.into_iter().chain(runs.new) {
-			doc.style(t).set(P::Transform, Transform::translate_x(-kx));
-		}
-	}
-}
-
 /// Reveals what `how` names of block `id`'s folded run `run` (new lines).
 pub(super) fn expand_gap(app: &mut Tern, id: u64, run: std::ops::Range<u32>, how: Expand) {
 	if let Some(diff) = surface_mut(app, id)
-		&& diff.body.fold.reveal.expand(run, how)
+		&& diff.body.rows.reveal.expand(run, how)
 	{
 		diff.body.fold.changed = true;
 		app.render();
@@ -2585,7 +2143,7 @@ pub fn expand_context(app: &mut Tern, id: u64) {
 		return;
 	};
 	if let Some(b) = surface_mut(app, id).map(|d| &mut d.body)
-		&& b.fold.reveal.around(&b.regions, hunk)
+		&& b.rows.reveal.around(&b.rows.regions, hunk)
 	{
 		b.fold.changed = true;
 		app.render();
@@ -2597,13 +2155,13 @@ pub fn expand_context(app: &mut Tern, id: u64) {
 pub fn toggle_all_context(app: &mut Tern, id: u64) {
 	let changed = surface_mut(app, id).is_some_and(|d| {
 		let b = &mut d.body;
-		if b.regions.is_empty() {
+		if b.rows.regions.is_empty() {
 			return false;
 		}
-		if b.fold.reveal.hides(&b.regions) {
-			b.fold.reveal.all(&b.regions);
+		if b.rows.reveal.hides(&b.rows.regions) {
+			b.rows.reveal.all(&b.rows.regions);
 		} else {
-			b.fold.reveal.clear();
+			b.rows.reveal.clear();
 		}
 		b.fold.changed = true;
 		true
@@ -2619,18 +2177,18 @@ fn apply_hunk(app: &mut Tern, id: u64, revision: u64, header: usize, action: Row
 	let Some(b) = surface(app, id).map(|d| &d.body) else {
 		return;
 	};
-	let Some(Show::Diff(doc)) = &b.data.source else {
+	let Some(Show::Diff(doc)) = &b.source else {
 		return;
 	};
 	// A deferred action must not stage the same numeric row of a new
 	// document. Expanding gaps and wrapping never renumber source rows.
-	if b.data.revision != revision
+	if b.rows.revision != revision
 		|| !super::open(app, id)
-			.is_some_and(|o| o.mode == OpenMode::Diff && o.diff().is_some_and(|d| Rc::ptr_eq(d, doc)))
+			.is_some_and(|o| o.mode == OpenMode::Diff && o.diff().is_some_and(|d| Arc::ptr_eq(d, doc)))
 	{
 		return;
 	}
-	let doc = Rc::clone(doc);
+	let doc = Arc::clone(doc);
 	let mut rows = model::hunk_rows(&doc, header)
 		.filter(|&r| model::is_change(doc.rows[r].kind))
 		.peekable();
@@ -2656,4 +2214,102 @@ fn apply_hunk(app: &mut Tern, id: u64, revision: u64, header: usize, action: Row
 		touch::haptic(app, Haptic::Light);
 	}
 	app.render();
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+	use std::{fmt::Write, fs, time::Instant};
+
+	use stencil_git::{fixture, repos::Place};
+
+	use super::*;
+	use crate::{
+		session::{Session, git::annotations::Set},
+		settings::Settings,
+	};
+
+	#[test]
+	fn plugin_notes_keep_code_in_place_and_retarget_an_in_flight_scroll() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = fixture::repo(dir.path()).unwrap();
+		let path = "src/graph.rs";
+		let mut text = String::new();
+		for i in 1..=240 {
+			writeln!(text, "// Replacement {i}").unwrap();
+		}
+		fs::write(root.join(path), text).unwrap();
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, root.clone(), true));
+		app.session.set_wake(Wake::Noop);
+		app.ui.set_viewport(1000.0, 620.0, 1.0);
+		let id = app.session.review_git(Place::local(root), None);
+
+		let start = Instant::now();
+		loop {
+			app.poll();
+			app.render();
+			app.ui.update(0.0);
+			if surface(&app, id).is_some_and(|d| d.body.rows.layout.len() > 200) {
+				break;
+			}
+			assert!(start.elapsed() < Duration::from_secs(10), "diff did not load");
+			std::thread::sleep(Duration::from_millis(5));
+		}
+
+		let diff = surface(&app, id).unwrap();
+		let (scroll, rows) = (diff.n.scroll, &diff.body.rows);
+		let stride = rows.rh;
+		let top_row = RowAnchor::at(rows, 95).unwrap();
+		let dest_row = RowAnchor::at(rows, 170).unwrap();
+		let top = (top_row.at as f32).mul_add(stride, 2.0);
+		let dest = (dest_row.at as f32).mul_add(stride, 5.0);
+		let doc = diff.body.doc_ref().unwrap();
+		let line_between = rows.layout.vis[120..170]
+			.iter()
+			.find_map(|&vis| model::side_line(doc, vis, reviews::Side::New))
+			.unwrap();
+		let note = |id: &str, line| Note {
+			id: id.to_owned(),
+			side: reviews::Side::New,
+			line,
+			from: None,
+			title: None,
+			text: String::from("Check this change."),
+			tone: Tone::Info,
+		};
+		let set = Set {
+			notes: BTreeMap::from([(path.to_owned(), vec![
+				note("above", 1),
+				note("between", line_between),
+			])]),
+			..Set::default()
+		};
+		app.ui.scroll_to(scroll, 0.0, top, ScrollBehavior::Instant);
+		app.ui.scroll_to(scroll, 0.0, dest, ScrollBehavior::Smooth);
+		app.ui.update(0.0);
+		assert_eq!(app.ui.scroll_target(scroll).unwrap()[1], dest);
+		app.session
+			.pane_mut(id)
+			.unwrap()
+			.git_annotations
+			.set("test", set);
+		app.session.version += 1;
+		app.render();
+
+		assert!((app.ui.node(scroll).scroll[1] - (top + stride)).abs() < 0.5);
+		assert!((app.ui.scroll_target(scroll).unwrap()[1] - (dest + 2.0 * stride)).abs() < 0.5);
+		app.ui.update(1000.0);
+		let rows = &surface(&app, id).unwrap().body.rows;
+		let y = dest_row.locate(rows).unwrap() as f32 * stride;
+		assert!((app.ui.node(scroll).scroll[1] - (y + 5.0)).abs() < 0.5);
+
+		app.session
+			.pane_mut(id)
+			.unwrap()
+			.git_annotations
+			.remove("test");
+		app.session.version += 1;
+		app.render();
+		assert!((app.ui.node(scroll).scroll[1] - dest).abs() < 0.5);
+	}
 }

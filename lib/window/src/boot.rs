@@ -214,13 +214,16 @@ fn publish<T, W>(
 /// boot and the platform's launch instead of preceding them. The first frame
 /// waits for it, so the thread runs in [`Qos::Interactive`]. On Linux the
 /// shaders it compiles are kept in the cache folder of the app `name`s
-/// (its display name) unless the app keeps them elsewhere.
+/// (its display name) unless the app keeps them elsewhere, and the heap
+/// returns what the driver's compiles free
+/// ([`stencil_os::memory::keep_heap_trimmed`]).
 ///
 /// # Errors
 /// The thread could not be spawned.
 pub fn open_gpu(name: &'static str, app: fn() -> GpuOptions) -> std::io::Result<GpuOpening> {
 	#[cfg(not(target_os = "linux"))]
 	let _ = name;
+	stencil_os::memory::keep_heap_trimmed();
 	open_selected_gpu(app, move |options| {
 		#[cfg(target_os = "linux")]
 		{
@@ -459,6 +462,10 @@ fn run_window<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'stat
 	// Wait for its display choice only, not device opening or shader warmup.
 	#[cfg(target_os = "linux")]
 	gpu.warming.display.wait();
+	// The driver's exit handlers must not run while a background thread still
+	// uses, or destroys, the closed windows' device.
+	#[cfg(target_os = "linux")]
+	stencil_platform::before_exit(stencil_ui::gfx::finish_device_uses);
 	stencil_platform::run(platform, Launch {
 		name,
 		display,

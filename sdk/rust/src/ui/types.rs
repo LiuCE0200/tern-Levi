@@ -537,6 +537,16 @@ string_enum!(
 );
 
 string_enum!(
+	/// What tapping a picker row does on a phone.
+	PickerTap {
+		/// Select and activate the row (default).
+		Activate = "activate",
+		/// Select without activating, including on a second tap.
+		Select = "select",
+	}
+);
+
+string_enum!(
 	/// Where a picker's preview sits.
 	PickerPreview {
 		/// Beside the list.
@@ -1070,7 +1080,8 @@ string_enum!(
 string_enum!(
 	/// Where a `scroll` keeps to while its content grows.
 	Stick {
-		/// The end, until the user scrolls up from it.
+		/// The end, until the user scrolls up from it or opens a fold that
+		/// runs past it.
 		End = "end",
 	}
 );

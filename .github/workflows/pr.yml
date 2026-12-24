@@ -1,7 +1,7 @@
 name: Pull request
 
 # PR code (including build scripts and the justfile) runs only on fresh
-# GitHub-hosted machines. No stencil-ci image, shared build caches or outputs
+# GitHub-hosted machines. No Namespace runners, shared build caches or outputs
 # consumed by releases. Keep GitHub's fork approval policy on all external
 # contributors: a PR can propose a different workflow, too.
 on: pull_request
@@ -71,6 +71,17 @@ jobs:
                  export -f python3
               fi
               just "$RECIPE"
+
+         - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+           if: matrix.recipe == 'fmt-check'
+           with:
+              bun-version: 1.4.5
+
+         - name: Lint the stylesheets and the TypeScript SDK
+           if: matrix.recipe == 'fmt-check'
+           run: |
+              bun install --frozen-lockfile
+              bun run lint
 
          - name: Test
            if: matrix.recipe == 'clippy'

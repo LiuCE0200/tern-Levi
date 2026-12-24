@@ -2,14 +2,16 @@
 //! ([`Renderer::draw`](crate::Renderer::draw),
 //! [`Renderer::present`](crate::Renderer::present)) and, when enabled, the
 //! GPU time of each presented frame from the device's timestamps
-//! ([`gpu::Stopwatch`]). Apple GPUs sample only at pass boundaries, so the
-//! frame's first render pass stamps the start and the present pass the end.
+//! ([`gpu::Stopwatch`]). The frame starts with a stamp-only pass of its own
+//! ([`GpuTimer::start_pass`]), submitted before every other pass of the
+//! frame, and the present pass ends the lap (Apple GPUs sample only at pass
+//! boundaries).
 //!
 //! A frame whose passes went to the GPU ahead of its present
 //! ([`Renderer::submit_drawn`](crate::Renderer::submit_drawn)) is timed in
 //! two laps: its drawing, closed by a pass that only stamps at the end of
 //! that submission ([`GpuTimer::split`]), then its present pass. One lap
-//! from the first pass to the present would count the GPU idling while the
+//! from the start pass to the present would count the GPU idling while the
 //! caller's thread did other work between the two submissions (often longer
 //! than the frame's GPU work).
 
@@ -17,6 +19,7 @@ use stencil_color::PremulRgba;
 
 use crate::{
 	Gpu,
+	canvas::Encoding,
 	gpu::{self, Format, Lap, Load, PassDesc, Store, TextureDesc, Uses},
 };
 
@@ -25,51 +28,57 @@ use crate::{
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameTimings {
 	/// Waiting for the next drawable (swapchain back-pressure).
-	pub acquire_ms:   f64,
+	pub acquire_ms:      f64,
 	/// Planning the frame (wall time) outside the fragment canvases: the
 	/// serial prepass (glyph rasterization, content hashes), then the root
 	/// canvas with its instance data upload.
-	pub plan_ms:      f64,
+	pub plan_ms:         f64,
 	/// Rendering the fragment canvases planned this frame (wall time): each
 	/// planned, uploaded and encoded, possibly on planning threads (which
 	/// finish a command buffer each).
-	pub fragments_ms: f64,
+	pub fragments_ms:    f64,
 	/// Recording the root canvas's passes and the drawable pass (wall time).
 	/// A frame shown ahead (Android, macOS) is submitted on the renderer's
 	/// courier thread, which this leaves out.
-	pub encode_ms:    f64,
+	pub encode_ms:       f64,
 	/// Submitting the frame's commands and presenting its drawable (includes
 	/// the Core Animation commit during live resize). For a frame shown
 	/// ahead, which the courier thread submits and presents: handing it
 	/// over, and what this thread waited since the last present for the
 	/// frame before to be shown (a GPU more than a frame behind).
-	pub present_ms:   f64,
+	pub present_ms:      f64,
 	/// Render passes encoded, including the final pass into the drawable.
-	pub passes:       u32,
+	pub passes:          u32,
+	/// Of [`Self::passes`], those of filters: the blurs of backdrops, layer
+	/// filters, filter graphs and generated textures.
+	pub filter_passes:   u32,
+	/// Of [`Self::passes`], those that gather what backdrops read and shade
+	/// glass. The rest draw content, composite layers or present.
+	pub backdrop_passes: u32,
 	/// Instanced draw calls encoded into the frame's passes (clears and the
 	/// blit to the drawable excluded).
-	pub draws:        u32,
+	pub draws:           u32,
 	/// Offscreen targets created (texture allocations) while planning.
-	pub created:      u32,
+	pub created:         u32,
 	/// Backdrop-filter results recomputed (the rest were reused).
-	pub backdrops:    u32,
+	pub backdrops:       u32,
 	/// This frame redrew the root canvas in full (resize, scale, caches reset,
 	/// ...).
-	pub full_redraw:  bool,
+	pub full_redraw:     bool,
 	/// Offscreen side renders (`render_to_texture` / `render_to_image`) since
 	/// the previous frame.
-	pub side_renders: u32,
+	pub side_renders:    u32,
 	/// Render targets those side renders created.
-	pub side_created: u32,
+	pub side_created:    u32,
 	/// Fragment canvases rendered this frame: planned again, or replaying
 	/// their last plan ([`Self::replayed`]).
-	pub canvases:     u32,
+	pub canvases:        u32,
 	/// Of [`Self::canvases`], those that replayed their last plan, patched
 	/// for what they composite or their slots, instead of planning again.
-	pub replayed:     u32,
+	pub replayed:        u32,
 	/// The window did not need a new drawable; the previous frame stays on
 	/// screen ([`Renderer::present`](crate::Renderer::present)).
-	pub unchanged:    bool,
+	pub unchanged:       bool,
 }
 
 /// Frames timed at once; a frame is skipped when every slot is busy.
@@ -96,7 +105,7 @@ pub struct GpuTimer {
 	done:    Vec<f64>,
 }
 
-/// The lap of slot `slot` from the frame's first pass to its present pass,
+/// The lap of slot `slot` from the frame's start pass to its present pass,
 /// or to the end of its drawing when that went to the GPU ahead.
 const fn draw_lap(slot: usize) -> u32 {
 	2 * slot as u32
@@ -144,10 +153,9 @@ impl GpuTimer {
 
 	/// Ends this frame's drawing lap at the end of `commands`, the last
 	/// recorder of a submission that goes to the GPU ahead of the frame's
-	/// present (whose pass then takes a lap of its own), when an earlier pass
-	/// of it took the start timestamp (`stamped`).
-	pub fn split(&mut self, commands: &mut gpu::Commands, stamped: bool) {
-		let Some(slot) = self.cur.filter(|_| stamped && !self.split) else {
+	/// present (whose pass then takes a lap of its own).
+	pub fn split(&mut self, commands: &mut gpu::Commands) {
+		let Some(slot) = self.cur.filter(|_| !self.split) else {
 			return;
 		};
 		// A pass drawing nothing: every backend stamps it, Metal with a blit
@@ -165,18 +173,27 @@ impl GpuTimer {
 		self.split = true;
 	}
 
-	/// The frame's start timestamp, for its first render pass: owned, so
-	/// the canvas encoding it may be on a planning worker.
-	pub fn first_stamp(&self) -> Option<Stamp> {
-		self
-			.cur
-			.map(|slot| Stamp { watch: self.watch.clone(), lap: draw_lap(slot) })
+	/// The pass starting this frame's lap, to submit before every other pass
+	/// of the frame (`encoding` is the frame's): one texel, never read.
+	pub fn start_pass(&self, device: &gpu::Device, encoding: Encoding) -> Option<gpu::Commands> {
+		let slot = self.cur?;
+		let mut commands = encoding.commands(device);
+		drop(commands.pass(&PassDesc {
+			store: Store::Discard,
+			stamp: Some(gpu::Stamp {
+				watch: &self.watch,
+				lap:   draw_lap(slot),
+				begin: true,
+				end:   false,
+			}),
+			..PassDesc::new("stencil gpu timer start", &self.mark, Load::Clear(PremulRgba([0.0; 4])))
+		}));
+		Some(commands)
 	}
 
-	/// The stamp of the frame's present pass: the end of its lap, also the
-	/// start when `first` because no earlier pass took it, or both ends of
-	/// a lap of its own when the frame's drawing was [split](Self::split).
-	pub fn last_pass(&self, first: bool) -> Option<gpu::Stamp<'_>> {
+	/// The stamp of the frame's present pass: the end of its lap, or both
+	/// ends of a lap of its own when the frame's drawing was [split](Self::split).
+	pub fn last_pass(&self) -> Option<gpu::Stamp<'_>> {
 		self.cur.map(|slot| gpu::Stamp {
 			watch: &self.watch,
 			lap:   if self.split {
@@ -184,7 +201,7 @@ impl GpuTimer {
 			} else {
 				draw_lap(slot)
 			},
-			begin: first || self.split,
+			begin: self.split,
 			end:   true,
 		})
 	}
@@ -228,25 +245,12 @@ impl GpuTimer {
 	}
 }
 
-/// The start timestamp of a timed frame ([`GpuTimer::first_stamp`]).
-#[derive(Clone, Debug)]
-pub struct Stamp {
-	watch: gpu::Stopwatch,
-	lap:   u32,
-}
-
-impl Stamp {
-	/// The stamp of the render pass that starts the frame.
-	pub const fn writes(&self) -> gpu::Stamp<'_> {
-		gpu::Stamp { watch: &self.watch, lap: self.lap, begin: true, end: false }
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::{GpuTimer, frame_time};
 	use crate::{
 		Gpu,
+		canvas::Encoding,
 		gpu::{Format, Lap, Load, PassDesc, TextureDesc, Uses},
 	};
 
@@ -280,20 +284,19 @@ mod tests {
 				.texture(&TextureDesc::new("target", Format::Rgba8, [64, 64], Uses::TARGET));
 		let load = Load::Load;
 		timer.select();
-		let first = timer.first_stamp().unwrap();
+		let lead = timer.start_pass(&gpu.device, Encoding::Here).unwrap();
 		let mut commands = gpu.device.commands();
-		drop(commands.pass(&PassDesc {
-			stamp: Some(first.writes()),
-			..PassDesc::new("drawing", &target, load)
-		}));
-		timer.split(&mut commands, true);
-		gpu.device.submit([commands], None);
+		drop(commands.pass(&PassDesc::new("drawing", &target, load)));
+		timer.split(&mut commands);
+		gpu.device.submit([lead, commands], None);
 		std::thread::sleep(wait);
 		let mut commands = gpu.device.commands();
-		drop(commands.pass(&PassDesc {
-			stamp: timer.last_pass(false),
-			..PassDesc::new("present", &target, load)
-		}));
+		drop(
+			commands.pass(&PassDesc {
+				stamp: timer.last_pass(),
+				..PassDesc::new("present", &target, load)
+			}),
+		);
 		gpu.device.submit([commands], None);
 		timer.submitted();
 		gpu.device.wait();

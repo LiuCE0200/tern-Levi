@@ -356,8 +356,8 @@ pub(super) fn mount(app: &mut Tern) {
 					<div class="pk-keys" aria-hidden="true">
 						<span><Kbd key="←"/><Kbd key="→"/>{tr!("blocks.park.column")}</span>
 						<span><Kbd key="↑"/><Kbd key="↓"/>{tr!("blocks.park.card")}</span>
-						<span><Kbd key="⏎"/>{tr!("blocks.park.deal_into_this_tab")}</span>
-						<span><Kbd key="⌫"/>{tr!("blocks.park.close_pane")}</span>
+						<span><Kbd key={stencil_kit::named_chord(&["enter"])}/>{tr!("blocks.park.deal_into_this_tab")}</span>
+						<span><Kbd key={stencil_kit::named_chord(&["backspace"])}/>{tr!("blocks.park.close_pane")}</span>
 						<span><Kbd key="esc"/>{tr!("blocks.park.put_away")}</span>
 					</div>
 					<div class="pk-look" aria-hidden="true"/>

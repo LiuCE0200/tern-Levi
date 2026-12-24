@@ -613,6 +613,37 @@ fn cards_show_whatever_the_main_agent_does_and_fold_only_once_quiet() {
 }
 
 #[test]
+fn an_inspector_folds_live_cards_but_the_keyboard_still_opens_them() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	p.view.compact_tray(&mut p.app.ui, true);
+	p.sync();
+	assert!(off(&p));
+	assert!(!dots(&p).is_empty());
+	bump(&mut p, 1);
+	assert_eq!(tier(&p), "tier-full");
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	key(&mut p, Key::Escape);
+	assert!(off(&p));
+	p.view.compact_tray(&mut p.app.ui, false);
+	p.sync();
+	assert_eq!(tier(&p), "tier-full");
+}
+
+#[test]
+fn a_job_keeps_its_controls_in_the_tray_while_agents_are_in_the_inspector() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	p.view.compact_tray(&mut p.app.ui, true);
+	for status in ["queued", "running", "failed", "done", "running", "stopped"] {
+		p.frame(json!([["set", "a", {"item":"job", "status":status}]]));
+		p.sync();
+		later(&mut p, tray::CARDS_OUT_MS.max(tray::CARDS_IN_MS) + 10.0);
+		assert_eq!(off(&p), matches!(status, "done" | "stopped"), "{status}");
+	}
+}
+
+#[test]
 fn the_cards_wait_for_the_tray_to_settle() {
 	let mut p = pane_with(json!({"role": "omp.tray", "quiet": true}), &FOUR);
 	room(&mut p, 400.0);

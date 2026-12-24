@@ -1,8 +1,8 @@
 //! The keymap: which keys run which [`Action`], in four layers: the
 //! defaults ([`DEFAULTS`], then the editor's own tables), the preset of
 //! `settings.json`'s `keymap` (another terminal's defaults, [`presets`]),
-//! plugin shortcuts on free keys, then the user's
-//! `keybinds` ([`crate::settings::Settings::keybinds`]).
+//! plugin shortcuts (global on free keys, block-scoped ahead of global), then
+//! the user's `keybinds` ([`crate::settings::Settings::keybinds`]).
 //!
 //! A binding maps keys to actions in priority order; a press runs the first
 //! that applies where focus is (`keys::resolve`), else it goes on to the
@@ -27,7 +27,8 @@
 //! and goes on as usual, so a tap never holds a key back. Taps go only with
 //! taps: `cmd>t` does not parse, nor is a tap the prefix.
 //!
-//! Each layer takes its keys from the ones under it: an entry replaces
+//! A single chord bound only to block-scoped commands keeps the actions
+//! under it as fallbacks. Otherwise an entry replaces
 //! every binding of its keys and of the sequences it starts or begins,
 //! and its first keys become the ones menus and tooltips show. A preset
 //! keeps the editor's chords on the keys it takes, ahead of its own
@@ -150,6 +151,7 @@ pub use self::{
 use super::commands::Command;
 use crate::{
 	layout::Dir,
+	plugins::PluginKeys,
 	settings::{Binding, DEFAULT_PREFIX, Settings},
 };
 
@@ -546,7 +548,8 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("pc:ctrl+shift+f1", Action::Run(Command::ShowCommands)),
 	// A browser block with tabs takes Chrome's tab keys, ahead of Tern's on
 	// the same chords; one without keeps them Tern's (a new tab, closing
-	// the block, the previous tab).
+	// the block, the previous tab). ⌃Tab stays the program's elsewhere:
+	// recording it for Next tab keeps the browser's ahead ([`bind`]).
 	("apple:cmd+t", Action::Browser(BrowserKey::NewTab)),
 	("pc:ctrl+t", Action::Browser(BrowserKey::NewTab)),
 	("apple:cmd+t", Action::Run(Command::WorkspaceSymbols)),
@@ -566,6 +569,11 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("cmd>cmd", Action::Run(Command::Carly)),
 	("apple:ctrl+cmd+k", Action::Run(Command::SwitchSession)),
 	("pc:ctrl+shift+space", Action::Run(Command::SwitchSession)),
+	// Files keeps ⇧⌘N for New Folder when focused. On PCs Ctrl+Shift+N
+	// opens a window and Ctrl+Alt+Shift+N a note, and Ctrl+Alt+N is AltGr+N,
+	// which types ń or ñ: a function key, beside kitty's Ctrl+Shift+F2 and F5.
+	("apple:shift+cmd+n", Action::Run(Command::NewSession)),
+	("pc:ctrl+shift+f9", Action::Run(Command::NewSession)),
 	("apple:ctrl+alt+cmd+k", Action::Run(Command::FindPane)),
 	("pc:ctrl+alt+shift+space", Action::Run(Command::FindPane)),
 	("apple:ctrl+alt+cmd+r", Action::Run(Command::ShowRunning)),
@@ -978,6 +986,8 @@ type Layer = Vec<(Vec<Shortcut>, Vec<Action>)>;
 /// ([`Keymap::over`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Under {
+	/// Everything, after the block-scoped actions.
+	Front,
 	/// Nothing (`keybinds`).
 	Dropped,
 	/// The editor's and the blocks' own chords (a browser block's ⌘[ ⌘]
@@ -998,12 +1008,16 @@ pub struct Keymap {
 	/// Every bound sequence's chords before its last: keys that wait for
 	/// the next.
 	prefixes: HashSet<Vec<Shortcut>>,
+	/// The chords the user gave plugin commands of a built-in block.
+	recorded: Vec<(Shortcut, Action)>,
+	/// The plugin commands of a built-in block ([`native_scope`]), by name.
+	native:   HashSet<String>,
 }
 
 impl Keymap {
 	/// The preset and `plugin` shortcuts, without user overrides:
 	/// what the Keyboard page resets to.
-	pub fn defaults(settings: &Settings, plugin: &[(String, String)]) -> Self {
+	pub fn defaults(settings: &Settings, plugin: &PluginKeys) -> Self {
 		Self::layered(settings.keyboard(), settings, plugin, &BTreeMap::new()).0
 	}
 
@@ -1011,40 +1025,77 @@ impl Keymap {
 	/// (chord, action name; [`plugin_layer`]) and `keybinds` over them, and
 	/// a message for each `keybinds` entry (or action name) that does not
 	/// parse or was left out.
-	pub fn new(settings: &Settings, plugin: &[(String, String)]) -> (Self, Vec<String>) {
+	pub fn new(settings: &Settings, plugin: &PluginKeys) -> (Self, Vec<String>) {
 		let _span = tracing::trace_span!("keymap_build").entered();
 		Self::on(settings.keyboard(), settings, plugin)
 	}
 
 	/// [`Keymap::new`] for the modifiers `keyboard` reports.
-	fn on(
-		keyboard: Keyboard,
-		settings: &Settings,
-		plugin: &[(String, String)],
-	) -> (Self, Vec<String>) {
+	fn on(keyboard: Keyboard, settings: &Settings, plugin: &PluginKeys) -> (Self, Vec<String>) {
 		Self::layered(keyboard, settings, plugin, &settings.keybinds)
 	}
 
 	fn layered(
 		keyboard: Keyboard,
 		settings: &Settings,
-		plugin: &[(String, String)],
+		plugin: &PluginKeys,
 		keybinds: &BTreeMap<String, Binding>,
 	) -> (Self, Vec<String>) {
 		let mut errors = Vec::new();
 		let mut map = Self::preset(keyboard, settings, &mut errors);
-		if !plugin.is_empty() {
-			let plugins = plugin_layer(keyboard, &map, plugin);
-			map.over(plugins, Under::Dropped);
+		map.native = plugin
+			.scopes
+			.iter()
+			.filter(|(_, block)| native_scope(block))
+			.map(|(name, _)| name.clone())
+			.collect();
+		if !plugin.binds.is_empty() {
+			map.over(plugin_layer(keyboard, &map, plugin), Under::Dropped);
+			if !plugin.scopes.is_empty() {
+				map.over(scoped_layer(keyboard, &map, plugin), Under::Front);
+			}
 		}
 		if !keybinds.is_empty() {
-			map.over(user_layer(keyboard, keybinds, &mut errors), Under::Dropped);
+			let user = user_layer(&map, plugin, keybinds, &mut errors);
+			map.recorded = user
+				.iter()
+				.filter_map(|(keys, actions)| {
+					Some((<&[Shortcut; 1]>::try_from(&**keys).ok()?, actions))
+				})
+				.flat_map(|([chord], actions)| actions.iter().map(move |a| (chord, a)))
+				.filter(|(_, action)| map.native_action(action))
+				.map(|(chord, action)| (chord.clone(), action.clone()))
+				.collect();
+			let (scoped, plain): (Layer, Layer) = user.into_iter().partition(|(keys, actions)| {
+				keys.len() == 1
+					&& !actions.is_empty()
+					&& actions.iter().all(|a| scoped_action(plugin, a))
+			});
+			map.over(plain, Under::Dropped);
+			map.over(scoped, Under::Front);
 		}
 		// A plugin sequence can introduce a prefix just like a user's can.
-		if !plugin.is_empty() || !keybinds.is_empty() {
+		if !plugin.binds.is_empty() || !keybinds.is_empty() {
 			map.send_prefixes();
 		}
 		(map, errors)
+	}
+
+	/// Whether the user gave any chord to a plugin's command of a built-in
+	/// block.
+	pub const fn has_recorded(&self) -> bool {
+		!self.recorded.is_empty()
+	}
+
+	/// Whether `action` is a plugin's command of a built-in block.
+	pub fn native_action(&self, action: &Action) -> bool {
+		matches!(action, Action::Plugin(name) if self.native.contains(name.as_ref()))
+	}
+
+	/// Whether the user gave `chord` to `action`, a plugin's command of a
+	/// built-in block: it comes before the block's own keys.
+	pub fn recorded(&self, chord: &Shortcut, action: &Action) -> bool {
+		self.recorded.iter().any(|(c, a)| c == chord && a == action)
 	}
 
 	/// tmux's `send-prefix` for every key that starts sequences: pressed
@@ -1156,10 +1207,29 @@ impl Keymap {
 		map
 	}
 
-	/// Lays `layer` over the bindings: each of its entries replaces every
-	/// binding of its keys and of the sequences they start, and, when it
-	/// runs anything, of the chords that start it.
+	/// Lays `layer` over the bindings. `Front` keeps every fallback;
+	/// other layers replace conflicting chords and sequences.
 	fn over(&mut self, mut layer: Layer, under: Under) {
+		if layer.is_empty() {
+			return;
+		}
+		if under == Under::Front {
+			layer.retain_mut(|(keys, actions)| {
+				// A press may try a physical key before its character.
+				let mut matched = false;
+				for (other, below) in &mut self.binds {
+					if other.len() == keys.len() && takes(keys, false, other) {
+						below.retain(|a| !actions.contains(a));
+						below.splice(..0, actions.iter().cloned());
+						matched = true;
+					}
+				}
+				!matched
+			});
+			if layer.is_empty() {
+				return;
+			}
+		}
 		let mut lower = std::mem::take(&mut self.binds);
 		if under == Under::EditorKept {
 			for (keys, actions) in &mut layer {
@@ -1187,11 +1257,13 @@ impl Keymap {
 				*actions = kept;
 			}
 		}
-		lower.retain(|(below, _)| {
-			!layer
-				.iter()
-				.any(|(keys, a)| takes(keys, !a.is_empty(), below))
-		});
+		if under != Under::Front {
+			lower.retain(|(below, _)| {
+				!layer
+					.iter()
+					.any(|(keys, a)| takes(keys, !a.is_empty(), below))
+			});
+		}
 		layer.append(&mut lower);
 		self.binds = layer;
 		self.index = self
@@ -1227,6 +1299,16 @@ impl Keymap {
 	/// the next key.
 	pub fn starts(&self, keys: &[Shortcut]) -> bool {
 		self.prefixes.contains(keys)
+	}
+
+	/// A scoped shortcut must leave every sequence intact, including
+	/// prefixes on a physical key that also matches its character.
+	pub(super) fn scoped_chord(&self, keys: &[Shortcut]) -> bool {
+		keys.len() == 1
+			&& !self
+				.prefixes
+				.iter()
+				.any(|prefix| takes(keys, false, prefix))
 	}
 
 	/// Every bound key with its actions, in display order.
@@ -1383,20 +1465,97 @@ fn layer(rows: impl Iterator<Item = (Vec<Shortcut>, Action)>) -> Layer {
 	layer
 }
 
+/// Whether `block`, the scope of a plugin command, names a built-in pane
+/// kind. Plugin blocks always hold a `.` (`<plugin>.<block>`).
+pub fn native_scope(block: &str) -> bool {
+	matches!(block, "git" | "file")
+}
+
+fn scoped_action(plugin: &PluginKeys, action: &Action) -> bool {
+	matches!(action, Action::Plugin(name) if plugin.scopes.contains_key(name.as_ref()))
+}
+
+fn plugin_binding(
+	keyboard: Keyboard,
+	spelled: &str,
+	name: &str,
+) -> Option<(Vec<Shortcut>, Action)> {
+	let keys = keybind_keys(keyboard, spelled)
+		.inspect_err(|err| tracing::warn!(keys = spelled, %err, "plugin bind left out"))
+		.ok()?;
+	let action = name
+		.parse::<Action>()
+		.inspect_err(|err| tracing::warn!(keys = spelled, %err, "plugin bind left out"))
+		.ok()?;
+	Some((keys, action))
+}
+
+fn scoped_layer(keyboard: Keyboard, map: &Keymap, plugin: &PluginKeys) -> Layer {
+	layer(plugin.binds.iter().filter_map(|(spelled, name)| {
+		let scope = plugin.scopes.get(name)?;
+		let (keys, action) = plugin_binding(keyboard, spelled, name)?;
+		if keys.len() > 1 {
+			tracing::warn!(
+				keys = spelled,
+				action = name,
+				"scoped plugin bind left out: a block-scoped bind is one chord"
+			);
+			return None;
+		}
+		if !map.scoped_chord(&keys) {
+			tracing::warn!(
+				keys = spelled,
+				action = name,
+				"scoped plugin bind left out: it starts a bound sequence"
+			);
+			return None;
+		}
+		if native_scope(scope) {
+			// The pane's own single keys and typing never reach the keymap,
+			// so a default without ⌘ (Ctrl on PCs) could take them. Its own
+			// ⌘ keys outside the keymap (rendered Markdown's ⌘⌥0) come first
+			// while the key is dispatched (`keys::KeyContext::yields`).
+			if !keys.iter().all(|chord| chord.mods.primary) {
+				tracing::warn!(
+					keys = spelled,
+					action = name,
+					"scoped plugin bind left out: a key in a built-in pane needs cmd (ctrl on PC \
+					 keyboards)"
+				);
+				return None;
+			}
+			let taken = map.binds().iter().any(|(below, actions)| {
+				actions.iter().any(|a| !matches!(a, Action::Plugin(_))) && takes(&keys, true, below)
+			});
+			// The text system's keys come after the keymap, which has none of
+			// them (Ctrl+← on PCs).
+			let edits = keys
+				.iter()
+				.any(|chord| stencil_platform::edits_text(chord.key, chord.mods, keyboard.keymap()));
+			if taken || edits {
+				tracing::warn!(
+					keys = spelled,
+					action = name,
+					"scoped plugin bind left out: Tern binds these keys"
+				);
+				return None;
+			}
+		}
+		Some((keys, action))
+	}))
+}
+
 /// The plugins' binds (chord, action name) as a layer over `preset` (the
 /// defaults and the preset): a row is left out, with a warning, when its
 /// keys or action do not parse, when the preset already binds its keys, or
 /// when they start or are started by one of its sequences. Plugins only
 /// add keys; the user's `keybinds` go over them.
-fn plugin_layer(keyboard: Keyboard, preset: &Keymap, binds: &[(String, String)]) -> Layer {
-	let rows = binds.iter().filter_map(|(spelled, name)| {
-		let keys = keybind_keys(keyboard, spelled)
-			.inspect_err(|err| tracing::warn!(keys = spelled, %err, "plugin bind left out"))
-			.ok()?;
-		let action = name
-			.parse::<Action>()
-			.inspect_err(|err| tracing::warn!(keys = spelled, %err, "plugin bind left out"))
-			.ok()?;
+fn plugin_layer(keyboard: Keyboard, preset: &Keymap, plugin: &PluginKeys) -> Layer {
+	let rows = plugin.binds.iter().filter_map(|(spelled, name)| {
+		if plugin.scopes.contains_key(name) {
+			return None;
+		}
+		let (keys, action) = plugin_binding(keyboard, spelled, name)?;
 		let taken = preset
 			.binds()
 			.iter()
@@ -1414,26 +1573,48 @@ fn plugin_layer(keyboard: Keyboard, preset: &Keymap, binds: &[(String, String)])
 	layer(rows)
 }
 
+/// Takes the actions that run in a plugin's block off the chord the user
+/// `spelled`, with a message in `errors` for each.
+fn remove_scoped(
+	plugin: &PluginKeys,
+	spelled: &str,
+	actions: &mut Vec<Action>,
+	errors: &mut Vec<String>,
+) {
+	actions.retain(|action| {
+		if !scoped_action(plugin, action) {
+			return true;
+		}
+		errors.push(tr!(
+			"stage.keymap.scoped_needs_one_chord",
+			spelled = spelled,
+			name = action.to_string().as_str(),
+		));
+		false
+	});
+}
+
 /// `keybinds` as a layer, with a message in `errors` for each entry or
 /// action left out: keys or names that do not parse, editor chords on a
 /// sequence (the views run them, a press at a time), and a chord bound
 /// beside sequences it starts.
 fn user_layer(
-	keyboard: Keyboard,
+	map: &Keymap,
+	plugin: &PluginKeys,
 	keybinds: &BTreeMap<String, Binding>,
 	errors: &mut Vec<String>,
 ) -> Layer {
 	let mut layer = Layer::new();
 	let mut names: Vec<&str> = Vec::new();
 	for (spelled, binding) in keybinds {
-		let keys = match keybind_keys(keyboard, spelled) {
+		let keys = match keybind_keys(map.keyboard, spelled) {
 			Ok(keys) => keys,
 			Err(err) => {
 				errors.push(format!("`{spelled}`: {err}"));
 				continue;
 			},
 		};
-		let actions = binding
+		let mut actions: Vec<Action> = binding
 			.actions()
 			.iter()
 			.filter(|name| name.as_str() != "unbind")
@@ -1453,21 +1634,43 @@ fn user_layer(
 				Some(action)
 			})
 			.collect();
+		// An absent plugin must not take a key or suppress a shorter
+		// binding as the prefix of an unavailable sequence.
+		if !actions.is_empty()
+			&& actions
+				.iter()
+				.all(|a| matches!(a, Action::Plugin(name) if !plugin.actions.contains(name.as_ref())))
+		{
+			continue;
+		}
+		if actions.iter().any(|a| scoped_action(plugin, a)) && !map.scoped_chord(&keys) {
+			remove_scoped(plugin, spelled, &mut actions, errors);
+			if actions.is_empty() {
+				continue;
+			}
+		}
 		layer.push((keys, actions));
 		names.push(spelled);
 	}
 	let starts: Vec<bool> = layer
 		.iter()
 		.map(|(keys, actions)| {
+			let scoped = actions.iter().any(|a| scoped_action(plugin, a));
 			!actions.is_empty()
-				&& layer
-					.iter()
-					.any(|(k, a)| !a.is_empty() && k.len() > keys.len() && k.starts_with(keys))
+				&& layer.iter().any(|(k, a)| {
+					!a.is_empty()
+						&& k.len() > keys.len()
+						&& (k.starts_with(keys) || (scoped && takes(keys, false, k)))
+				})
 		})
 		.collect();
 	let mut kept = Layer::new();
-	for ((entry, starts), spelled) in layer.into_iter().zip(starts).zip(names) {
+	for ((mut entry, starts), spelled) in layer.into_iter().zip(starts).zip(names) {
 		if starts {
+			remove_scoped(plugin, spelled, &mut entry.1, errors);
+			if entry.1.is_empty() {
+				continue;
+			}
 			errors.push(tr!(
 				"stage.keymap.starts_sequences_so_it_waits_for_their",
 				spelled = AsRef::<str>::as_ref(&spelled),
@@ -1666,11 +1869,15 @@ fn caps_on(keyboard: Keyboard, keys: &[Shortcut]) -> Vec<Cow<'static, str>> {
 }
 
 /// Whether `keyboard` labels keys by name as PCs do (`Ctrl`, `Shift`,
-/// `+`-joined) rather than in macOS's glyphs (`⌃⇧T`): Windows and Linux. A
-/// Mac with Ctrl and ⌘ swapped reads keys as PCs do but labels them as
-/// macOS does, which reports and draws its Ctrl key as ⌘ everywhere.
-const fn names_keys(keyboard: Keyboard) -> bool {
-	matches!(keyboard, Keyboard::Windows | Keyboard::Linux)
+/// `+`-joined) rather than in macOS's glyphs (`⌃⇧T`). Web input follows
+/// the browser, not the daemon. A Mac with Ctrl and ⌘ swapped still draws
+/// its Ctrl key as ⌘.
+pub(super) fn names_keys(keyboard: Keyboard) -> bool {
+	match keyboard {
+		Keyboard::Windows | Keyboard::Linux => true,
+		Keyboard::Apple | Keyboard::Swapped => false,
+		Keyboard::Web => stencil_kit::shortcut_keymap() == stencil_ui::Keymap::Pc,
+	}
 }
 
 /// `shortcut` as keycaps on `keyboard`: macOS's glyphs in its order on
@@ -1692,10 +1899,10 @@ fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<Cow<'static, str>>
 		.or_else(|| caps.pop())
 		.unwrap_or(Cow::Borrowed("?"));
 	let m = shortcut.mods;
-	let win = if matches!(keyboard, Keyboard::Linux) {
-		"Super"
-	} else {
+	let win = if keyboard == Keyboard::Windows {
 		"Win"
+	} else {
+		"Super"
 	};
 	caps.clear();
 	caps.extend(
@@ -1721,17 +1928,21 @@ fn modifier_caps_on(keyboard: Keyboard, mods: Modifiers) -> Vec<Cow<'static, str
 	caps
 }
 
-/// The key prose names for command `command`: `usual` (a chord spelled as
-/// keybinds are, `cmd+t`) when the keymap in effect runs the command by it,
-/// else the first key it shows ([`shown_label`]), else "no key".
+/// The key prose names for command `command` ([`action_label`]).
 pub fn command_label(command: Command, usual: &str) -> String {
+	action_label(&Action::Run(command), usual)
+}
+
+/// The key prose names for `action`: `usual` (a chord spelled as keybinds
+/// are, `cmd+t`) when the keymap in effect runs the action by it, else the
+/// first key it shows ([`shown_label`]), else "no key".
+pub fn action_label(action: &Action, usual: &str) -> String {
 	let keymap = current();
-	let action = Action::Run(command);
 	let usual: Option<Shortcut> = usual.parse().ok();
 	let keys = keymap
-		.keys(&action)
+		.keys(action)
 		.find(|keys| usual.as_ref().is_some_and(|u| *keys == [u.clone()]))
-		.or_else(|| keymap.keys(&action).next());
+		.or_else(|| keymap.keys(action).next());
 	keys.map_or_else(|| String::from("no key"), |keys| label(&caps(keys)))
 }
 
@@ -1772,22 +1983,12 @@ pub fn shown_caps(action: &Action) -> Vec<Cow<'static, str>> {
 /// keyboards (`⌃⇧T`), `+`-joined on PCs (`Ctrl+Shift+T`), a sequence's
 /// chords spaced (`⌃B %`).
 pub fn label(caps: &[Cow<'static, str>]) -> String {
-	let pc = names_keys(keyboard());
-	let mut label = String::new();
-	let mut joined = false;
-	for cap in caps {
-		if cap == Kbds::THEN {
-			label.push(' ');
-			joined = false;
-			continue;
-		}
-		if pc && joined {
-			label.push('+');
-		}
-		label.push_str(cap);
-		joined = true;
-	}
-	label
+	let map = if names_keys(keyboard()) {
+		stencil_ui::Keymap::Pc
+	} else {
+		stencil_ui::Keymap::Apple
+	};
+	stencil_kit::caps_label(caps, map)
 }
 
 /// [`shown_caps`] as one [`label`]; empty when no key runs `action`.
@@ -1798,14 +1999,14 @@ pub fn shown_label(action: &Action) -> String {
 thread_local! {
 	/// The keymap in effect on this (the UI) thread.
 	static CURRENT: RefCell<Rc<Keymap>> =
-		RefCell::new(Rc::new(Keymap::defaults(&Settings::default(), &[])));
+		RefCell::new(Rc::new(Keymap::defaults(&Settings::default(), &PluginKeys::default())));
 	/// The plugins' binds the keymap in effect layers ([`apply`]), which
 	/// editing `keybinds` measures against.
-	static PLUGIN: RefCell<Rc<[(String, String)]>> = RefCell::new(Rc::from([]));
+	static PLUGIN: RefCell<Rc<PluginKeys>> = RefCell::default();
 }
 
 /// The plugins' binds in effect.
-fn plugin_binds() -> Rc<[(String, String)]> {
+fn plugin_binds() -> Rc<PluginKeys> {
 	PLUGIN.with(|p| Rc::clone(&p.borrow()))
 }
 
@@ -1814,33 +2015,98 @@ pub fn current() -> Rc<Keymap> {
 	CURRENT.with(|k| Rc::clone(&k.borrow()))
 }
 
+/// Identity of an immutable keymap for retained shortcut hints. A weak
+/// reference prevents address reuse without keeping the bindings themselves.
+#[derive(Clone, Default)]
+pub(super) struct Revision(std::rc::Weak<Keymap>);
+
+impl PartialEq for Revision {
+	fn eq(&self, other: &Self) -> bool {
+		self.0.ptr_eq(&other.0)
+	}
+}
+
+/// The bindings currently in effect, for comparison across renders.
+pub(super) fn revision() -> Revision {
+	CURRENT.with(|k| Revision(Rc::downgrade(&k.borrow())))
+}
+
 /// Puts the defaults with `settings`' preset, the plugins' binds `plugin`
 /// and `keybinds` over them in effect; returns the `keybinds` entries that
 /// do not parse or were left out ([`Keymap::new`]).
-pub fn apply(settings: &Settings, plugin: &[(String, String)]) -> Vec<String> {
+pub fn apply(settings: &Settings, plugin: &PluginKeys) -> Vec<String> {
 	let (keymap, errors) = Keymap::new(settings, plugin);
 	CURRENT.with(|k| *k.borrow_mut() = Rc::new(keymap));
-	PLUGIN.with(|p| *p.borrow_mut() = Rc::from(plugin));
+	PLUGIN.with(|p| *p.borrow_mut() = Rc::new(plugin.clone()));
 	errors
 }
 
-/// Binds `keys` to `action` alone in `settings`' `keybinds`, as recording
-/// them on the preferences page does; returns what else they ran, and what
-/// the sequences they start or the chord starting them ran, now unbound.
+/// Binds `keys` to `action` (keeping fallbacks for a scoped command, and a
+/// block's own tab navigation ahead of Tern's: [`keeps_block_tabs`]),
+/// as recording them on the preferences page does;
+/// returns what else they ran, and what the sequences they start or the chord
+/// starting them ran, now unbound.
 pub fn bind(settings: &mut Settings, keys: &[Shortcut], action: &Action) -> Vec<Action> {
-	let now = Keymap::new(settings, &plugin_binds()).0;
+	let plugin = plugin_binds();
+	if scoped_action(&plugin, action) {
+		let keyboard = settings.keyboard();
+		let mut actions = vec![action.clone()];
+		if let Some((_, binding)) = settings
+			.keybinds
+			.iter()
+			.find(|(spelled, _)| keybind_keys(keyboard, spelled).is_ok_and(|other| other == keys))
+		{
+			actions.extend(
+				binding
+					.actions()
+					.iter()
+					.filter_map(|name| name.parse::<Action>().ok())
+					.filter(|a| a != action),
+			);
+		}
+		rebind(settings, keys, actions);
+		return Vec::new();
+	}
+	let now = Keymap::new(settings, &plugin).0;
+	let mut kept: Vec<Action> = Vec::new();
 	let mut taken: Vec<Action> = Vec::new();
 	for (other, actions) in now.binds() {
 		if takes(keys, true, other) {
+			let same = other.len() == keys.len();
 			for a in actions {
-				if a != action && !taken.contains(a) {
+				if a == action || kept.contains(a) || taken.contains(a) {
+					continue;
+				}
+				if same && keeps_block_tabs(a, action) {
+					kept.push(a.clone());
+				} else {
 					taken.push(a.clone());
 				}
 			}
 		}
 	}
-	rebind(settings, keys, vec![action.clone()]);
+	kept.push(action.clone());
+	rebind(settings, keys, kept);
 	taken
+}
+
+/// Recording the matching session command adds a fallback rather than
+/// taking a browser or SQL editor's tab navigation away. Unrelated
+/// rebindings still replace the chord.
+fn keeps_block_tabs(below: &Action, action: &Action) -> bool {
+	use sqlite::execute::Key as Sql;
+	match action {
+		Action::Run(Command::NextTab) => matches!(
+			below,
+			Action::Browser(BrowserKey::NextTab) | Action::Sqlite(SqliteChord::Execute(Sql::NextTab))
+		),
+		Action::Run(Command::PrevTab) => matches!(
+			below,
+			Action::Browser(BrowserKey::PrevTab)
+				| Action::Sqlite(SqliteChord::Execute(Sql::PreviousTab))
+		),
+		_ => false,
+	}
 }
 
 /// Takes `action` off `keys` in `settings`' `keybinds`; they keep running
@@ -1977,7 +2243,7 @@ mod tests {
 
 	#[test]
 	fn every_default_names_an_action_and_every_action_prints_its_name() {
-		let (map, errors) = Keymap::on(Keyboard::Apple, &Settings::default(), &[]);
+		let (map, errors) = Keymap::on(Keyboard::Apple, &Settings::default(), &PluginKeys::default());
 		assert!(errors.is_empty());
 		for (_, actions) in map.binds() {
 			for action in actions {
@@ -1993,7 +2259,7 @@ mod tests {
 	fn clear_all_keeps_only_the_essentials_and_undoes_by_restoring_keybinds() {
 		let mut settings = Settings::default();
 		clear_all(&mut settings);
-		let map = Keymap::new(&settings, &[]).0;
+		let map = Keymap::new(&settings, &PluginKeys::default()).0;
 		assert!(
 			map.binds()
 				.iter()
@@ -2007,7 +2273,7 @@ mod tests {
 		);
 		assert!(map.keys(&Action::Run(Command::FocusFiles)).next().is_none());
 		settings.keybinds.clear();
-		let back = Keymap::new(&settings, &[]).0;
+		let back = Keymap::new(&settings, &PluginKeys::default()).0;
 		assert!(
 			back
 				.keys(&Action::Run(Command::FocusFiles))
@@ -2021,12 +2287,12 @@ mod tests {
 		// They apply only in a board block outside its fields, so ⌘Z undoes
 		// a board change there and reopens a note or undoes text elsewhere.
 		for keyboard in [Keyboard::Apple, Keyboard::Windows] {
-			let (map, _) = Keymap::on(keyboard, &Settings::default(), &[]);
+			let (map, _) = Keymap::on(keyboard, &Settings::default(), &PluginKeys::default());
 			let undo = if keyboard.is_pc() { "ctrl+z" } else { "cmd+z" };
 			let undo = keybind_keys(keyboard, undo).expect("parses");
 			assert_eq!(map.get(&undo).first(), Some(&Action::Board(BoardChord::Undo)));
 		}
-		let (map, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &[]);
+		let (map, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &PluginKeys::default());
 		let actions = map.get(&keys("cmd+z"));
 		assert!(actions.contains(&Action::Run(Command::ReopenNote)), "{actions:?}");
 		assert_eq!(map.get(&keys("j")).first(), Some(&Action::Board(BoardChord::Down)));
@@ -2042,7 +2308,7 @@ mod tests {
 	/// blocks' chords (they apply only inside such a block, never where a
 	/// program runs).
 	fn first_on(keyboard: Keyboard, press: &KeyPress) -> Option<Action> {
-		let (map, _) = Keymap::on(keyboard, &Settings::default(), &[]);
+		let (map, _) = Keymap::on(keyboard, &Settings::default(), &PluginKeys::default());
 		Shortcut::pressed(press).find_map(|chord| {
 			map.get(&[chord])
 				.iter()
@@ -2153,7 +2419,7 @@ mod tests {
 
 	#[test]
 	fn kitty_chords_match_the_keys_own_character_on_pcs() {
-		let (map, _) = Keymap::on(Keyboard::Linux, &Settings::default(), &[]);
+		let (map, _) = Keymap::on(Keyboard::Linux, &Settings::default(), &PluginKeys::default());
 		let cs = |key| pc(&map, key, true, true, false, false);
 		assert_eq!(cs(Key::Char('t')), run(Command::NewTab));
 		assert_eq!(cs(Key::Char('T')), run(Command::NewTab));
@@ -2251,7 +2517,7 @@ mod tests {
 	fn pc_ctrl_chords_reach_programs_and_ctrl_shift_runs_tern() {
 		// A Mac with Ctrl and ⌘ swapped reports them as PC hosts do.
 		for keyboard in [Keyboard::Windows, Keyboard::Swapped] {
-			let (map, errors) = Keymap::on(keyboard, &Settings::default(), &[]);
+			let (map, errors) = Keymap::on(keyboard, &Settings::default(), &PluginKeys::default());
 			assert!(errors.is_empty(), "{errors:?}");
 			let ctrl = |key| pc(&map, key, false, true, false, false);
 			let ctrl_shift = |key| pc(&map, key, true, true, false, false);
@@ -2286,7 +2552,7 @@ mod tests {
 		let (map, errors) = Keymap::on(
 			Keyboard::Windows,
 			&user(&[("ctrl+d", one("split_right")), ("super+t", one("new_tab"))]),
-			&[],
+			&PluginKeys::default(),
 		);
 		assert!(errors.is_empty(), "{errors:?}");
 		assert_eq!(pc(&map, Key::Char('d'), false, true, false, false), run(Command::SplitRight));
@@ -2299,7 +2565,7 @@ mod tests {
 
 	#[test]
 	fn pc_chords_show_as_pc_keys() {
-		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &[]);
+		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &PluginKeys::default());
 		let shown = |action: Action| {
 			let first = map.keys(&action).next();
 			caps_on(Keyboard::Windows, first.expect("bound"))
@@ -2318,9 +2584,19 @@ mod tests {
 	}
 
 	#[test]
+	fn web_shortcut_labels_follow_the_viewer_without_changing_the_binding() {
+		let chord = keys("cmd+enter");
+		let caps = caps_on(Keyboard::Web, &chord);
+		match stencil_kit::shortcut_keymap() {
+			stencil_ui::Keymap::Apple => assert_eq!(caps, ["⌘", "↵"]),
+			stencil_ui::Keymap::Pc => assert_eq!(caps, ["Ctrl", "Enter"]),
+		}
+	}
+
+	#[test]
 	fn a_swapped_mac_shows_its_pc_chords_in_macos_glyphs() {
 		// The Ctrl key reaches Tern (and every menu macOS draws) as ⌘.
-		let (map, _) = Keymap::on(Keyboard::Swapped, &Settings::default(), &[]);
+		let (map, _) = Keymap::on(Keyboard::Swapped, &Settings::default(), &PluginKeys::default());
 		let first = map
 			.keys(&Action::Run(Command::NewTab))
 			.next()
@@ -2332,7 +2608,7 @@ mod tests {
 
 	#[test]
 	fn hint_chords_show_as_ctrl_chords_on_pcs() {
-		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &[]);
+		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &PluginKeys::default());
 		// The many-PiPs note's stash-all chord and the closed-note toast's undo.
 		for command in [Command::PipStashAll, Command::ReopenNote, Command::AddRemoteHost] {
 			let action = Action::Run(command);
@@ -2355,7 +2631,7 @@ mod tests {
 
 	#[test]
 	fn shared_keys_list_their_actions_in_priority_order() {
-		let (map, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &[]);
+		let (map, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &PluginKeys::default());
 		assert_eq!(map.get(&keys("cmd+d")), [
 			Action::Canvas(CanvasChord::Run(stencil_canvas::editor::Command::Duplicate)),
 			Action::Code(CodeChord::AddNext),
@@ -2400,7 +2676,8 @@ mod tests {
 		// splits, keeps the blocks' own first.
 		let canvas = |c| Action::Canvas(CanvasChord::Run(c));
 		for p in [KeymapPreset::Tern, KeymapPreset::Ghostty] {
-			let (map, _) = Keymap::on(Keyboard::Apple, &preset(p, DEFAULT_PREFIX), &[]);
+			let (map, _) =
+				Keymap::on(Keyboard::Apple, &preset(p, DEFAULT_PREFIX), &PluginKeys::default());
 			assert_eq!(map.get(&keys("cmd+[")), [
 				canvas(stencil_canvas::editor::Command::SendToBack),
 				back.clone(),
@@ -2416,7 +2693,7 @@ mod tests {
 		}
 		// PCs take Chrome's Alt+← Alt+→ (also a git block's back and forward,
 		// and a board's card moves); Ctrl+Shift+[ ] stay the block keys.
-		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &[]);
+		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &PluginKeys::default());
 		let pc_keys = |spelled: &str| keybind_keys(Keyboard::Windows, spelled).expect(spelled);
 		let alt_left = pc_keys("alt+left");
 		assert!(runs(map.get(&alt_left), &back), "{:?}", map.get(&alt_left));
@@ -2434,7 +2711,7 @@ mod tests {
 		let (map, errors) = Keymap::on(
 			Keyboard::Apple,
 			&user(&[("ctrl+v", Binding::Many(Vec::new())), ("ctrl+shift+v", one("unbind"))]),
-			&[],
+			&PluginKeys::default(),
 		);
 		assert!(errors.is_empty(), "{errors:?}");
 		assert!(map.unbinds(&keys("ctrl+v")));
@@ -2453,7 +2730,7 @@ mod tests {
 				("shift+cmd+t", one("unbind")),
 				("cmd+t", Binding::Many(Vec::new())),
 			]),
-			&[],
+			&PluginKeys::default(),
 		);
 		assert!(errors.is_empty(), "{errors:?}");
 		assert_eq!(map.get(&keys("ctrl+a")), [Action::Edit(EditCommand::SelectAll)]);
@@ -2489,9 +2766,10 @@ mod tests {
 	fn plugin_binds_take_free_keys_under_the_users_keybinds() {
 		let say_hi = Action::Plugin(Rc::from("plugin.hello.say_hi"));
 		let row = |keys: &str| (keys.to_owned(), String::from("plugin.hello.say_hi"));
-		let binds = [row("ctrl+alt+shift+h"), row("cmd+t")];
+		let binds =
+			PluginKeys { binds: vec![row("ctrl+alt+shift+h"), row("cmd+t")], ..PluginKeys::default() };
 		let free = keybind_keys(Keyboard::Apple, "ctrl+alt+shift+h").expect("parses");
-		let (defaults, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &[]);
+		let (defaults, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &PluginKeys::default());
 		assert!(defaults.get(&free).is_empty(), "the chord is free by default");
 
 		let (map, errors) = Keymap::on(Keyboard::Apple, &Settings::default(), &binds);
@@ -2511,6 +2789,190 @@ mod tests {
 	}
 
 	#[test]
+	fn scoped_plugin_shortcuts_keep_fallbacks_unless_the_user_replaces_the_chord() {
+		let name = "plugin.probe.next";
+		let action = Action::Plugin(name.into());
+		let mut plugin = PluginKeys {
+			binds: vec![
+				("j".into(), name.into()),
+				("j".into(), "plugin.probe.global".into()),
+				("g>g".into(), name.into()),
+				("ctrl+b".into(), name.into()),
+			],
+			..PluginKeys::default()
+		};
+		plugin.actions.insert(name.into());
+		plugin.scopes.insert(name.into(), "probe.view".into());
+		let settings = preset(KeymapPreset::Tmux, "ctrl+b");
+		let (defaults, _) = Keymap::on(Keyboard::Apple, &settings, &PluginKeys::default());
+		let (map, _) = Keymap::on(Keyboard::Apple, &settings, &plugin);
+		let j = keys("j");
+		assert!(!defaults.get(&j).is_empty());
+		assert_eq!(map.get(&j).split_first(), Some((&action, defaults.get(&j))));
+		assert!(!map.get(&keys("g>g")).contains(&action));
+		assert!(map.starts(&keys("ctrl+b")));
+		assert!(!map.get(&keys("ctrl+b")).contains(&action));
+
+		let mut settings = settings;
+		settings
+			.keybinds
+			.insert("j".into(), Binding::Many(Vec::new()));
+		settings.keybinds.insert("n".into(), one(name));
+		let (map, errors) = Keymap::on(Keyboard::Apple, &settings, &plugin);
+		assert!(errors.is_empty(), "{errors:?}");
+		assert!(map.unbinds(&j));
+		let n = keys("n");
+		assert!(!defaults.get(&n).is_empty());
+		assert_eq!(map.get(&n).split_first(), Some((&action, defaults.get(&n))));
+	}
+
+	#[test]
+	fn a_plugin_default_in_a_built_in_block_never_takes_text_editing_keys() {
+		let name = "plugin.probe.next";
+		let action = Action::Plugin(name.into());
+		let settings = Settings::default();
+		let primary = Modifiers { primary: true, ..Modifiers::default() };
+		for (keyboard, held) in
+			[(Keyboard::Apple, "cmd"), (Keyboard::Windows, "ctrl"), (Keyboard::Linux, "ctrl")]
+		{
+			let bound = |chord: &str| {
+				let mut plugin = PluginKeys::default();
+				plugin.actions.insert(name.into());
+				plugin.scopes.insert(name.into(), "file".into());
+				plugin.binds = vec![(chord.into(), name.into())];
+				Keymap::on(keyboard, &settings, &plugin).0
+			};
+			for (key, spelled) in [
+				(Key::Left, "left"),
+				(Key::Right, "right"),
+				(Key::Up, "up"),
+				(Key::Down, "down"),
+				(Key::Backspace, "backspace"),
+				(Key::Delete, "delete"),
+			] {
+				for shift in [false, true] {
+					let mods = Modifiers { shift, ..primary };
+					let chord = format!("{held}+{}{spelled}", if shift { "shift+" } else { "" });
+					let map = bound(&chord);
+					let runs = Shortcut::pressed(&KeyPress::new(key, mods))
+						.any(|pressed| map.get(&[pressed]).contains(&action));
+					assert!(!runs, "{keyboard:?}: {chord}");
+				}
+			}
+			let free = bound(&format!("{held}+alt+shift+z"));
+			let mods = Modifiers { shift: true, alt: true, ..primary };
+			assert!(
+				Shortcut::pressed(&KeyPress::new(Key::Char('z'), mods))
+					.any(|pressed| free.get(&[pressed]).contains(&action)),
+				"{keyboard:?}: a free chord stays"
+			);
+		}
+	}
+
+	#[test]
+	fn a_plugin_default_in_a_built_in_block_never_takes_terns_keys() {
+		let name = "plugin.probe.next";
+		let action = Action::Plugin(name.into());
+		let settings = Settings::default();
+		let plain = Keymap::on(Keyboard::Apple, &settings, &PluginKeys::default()).0;
+		for scope in ["git", "file"] {
+			let mut plugin = PluginKeys::default();
+			plugin.actions.insert(name.into());
+			plugin.scopes.insert(name.into(), scope.into());
+			for chord in [
+				"j",
+				"n",
+				"alt+j",
+				"ctrl+k",
+				"cmd+a",
+				"cmd+c",
+				"cmd+v",
+				"cmd+x",
+				"cmd+z",
+				"cmd+s",
+				"cmd+f",
+				"cmd+left",
+				"cmd+backspace",
+			] {
+				plugin.binds = vec![(chord.into(), name.into())];
+				let map = Keymap::on(Keyboard::Apple, &settings, &plugin).0;
+				assert_eq!(map.get(&keys(chord)), plain.get(&keys(chord)), "{scope}: {chord}");
+			}
+			plugin.binds = vec![("cmd+alt+shift+j".into(), name.into())];
+			let map = Keymap::on(Keyboard::Apple, &settings, &plugin).0;
+			assert_eq!(map.get(&keys("cmd+alt+shift+j")), std::slice::from_ref(&action));
+
+			let recorded = user(&[("n", one(name))]);
+			let map = Keymap::on(Keyboard::Apple, &recorded, &plugin).0;
+			assert_eq!(map.get(&keys("n")).first(), Some(&action), "the user's choice wins");
+		}
+	}
+
+	#[test]
+	fn scoped_user_shortcuts_cannot_start_or_consume_sequences() {
+		let name = "plugin.probe.next";
+		let mut plugin = PluginKeys::default();
+		plugin.actions.insert(name.into());
+		plugin.scopes.insert(name.into(), "probe.view".into());
+		let mut settings = preset(KeymapPreset::Tmux, "ctrl+b");
+		settings.keybinds = user(&[
+			("ctrl+b", one(name)),
+			("j>k", one(name)),
+			("ctrl+g", one(name)),
+			("ctrl+g>g", one("split_right")),
+			("n>n", Binding::Many(vec![name.into(), "new_tab".into()])),
+		])
+		.keybinds;
+		let (map, errors) = Keymap::on(Keyboard::Apple, &settings, &plugin);
+		assert!(map.starts(&keys("ctrl+b")));
+		assert!(map.get(&keys("ctrl+b")).is_empty());
+		assert!(!map.starts(&keys("j")));
+		assert!(!map.unbinds(&keys("j>k")));
+		assert_eq!(map.get(&keys("ctrl+g>g")), [Action::Run(Command::SplitRight)]);
+		assert_eq!(map.get(&keys("n>n")), [Action::Run(Command::NewTab)]);
+		for chord in ["ctrl+b", "j>k", "ctrl+g", "n>n"] {
+			assert!(errors.iter().any(|e| e.contains(chord) && e.contains(name)), "{errors:?}");
+		}
+	}
+
+	#[test]
+	fn missing_plugin_shortcuts_leave_preset_chords_and_sequences_alone() {
+		let plugin = PluginKeys::default();
+		let mut settings = preset(KeymapPreset::Tmux, "ctrl+b");
+		let (before, _) = Keymap::on(Keyboard::Apple, &settings, &plugin);
+		settings
+			.keybinds
+			.insert("j".into(), one("plugin.gone.next"));
+		settings
+			.keybinds
+			.insert("ctrl+b".into(), one("plugin.gone.next"));
+		let (map, errors) = Keymap::on(Keyboard::Apple, &settings, &plugin);
+		assert!(errors.is_empty(), "{errors:?}");
+		assert_eq!(map.get(&keys("j")), before.get(&keys("j")));
+		assert!(map.starts(&keys("ctrl+b")));
+	}
+
+	#[test]
+	fn recording_a_scoped_plugin_shortcut_keeps_preset_and_user_fallbacks() {
+		let name = "plugin.probe.next";
+		let action = Action::Plugin(name.into());
+		let mut plugin = PluginKeys::default();
+		plugin.actions.insert(name.into());
+		plugin.scopes.insert(name.into(), "probe.view".into());
+		let mut settings = user(&[("j", one("split_right"))]);
+		let _ = apply(&settings, &plugin);
+		for chord in ["n", "j"] {
+			let keys = keys(chord);
+			let before = current();
+			assert!(!before.get(&keys).is_empty());
+			assert!(bind(&mut settings, &keys, &action).is_empty());
+			let _ = apply(&settings, &plugin);
+			assert_eq!(current().get(&keys).split_first(), Some((&action, before.get(&keys))));
+		}
+		let _ = apply(&Settings::default(), &PluginKeys::default());
+	}
+
+	#[test]
 	fn bad_entries_are_reported_and_the_rest_still_bind() {
 		let (map, errors) = Keymap::on(
 			Keyboard::Apple,
@@ -2518,7 +2980,7 @@ mod tests {
 				("hyper+a", one("new_tab")),
 				("ctrl+b", Binding::Many(vec!["nope".to_owned(), "new_tab".to_owned()])),
 			]),
-			&[],
+			&PluginKeys::default(),
 		);
 		assert_eq!(errors, [
 			"`ctrl+b`: unknown action `nope`",
@@ -2549,7 +3011,7 @@ mod tests {
 		// Recording takes the keys over and says from what.
 		assert_eq!(bind(&mut settings, &keys("shift+cmd+d"), &new_tab), std::slice::from_ref(&down));
 		assert_eq!(settings.keybinds.get("shift+cmd+d"), Some(&one("new_tab")));
-		let map = Keymap::new(&settings, &[]).0;
+		let map = Keymap::new(&settings, &PluginKeys::default()).0;
 		assert_eq!(map.keys(&split).count(), 0);
 		assert_eq!(map.keys(&down).count(), 0);
 		// Put back by hand, a default key's entry goes: spelling does not matter.
@@ -2566,6 +3028,33 @@ mod tests {
 		assert!(settings.keybinds.is_empty(), "{:?}", settings.keybinds);
 	}
 
+	/// Recording ⌃Tab for Next tab keeps a browser block's own ⌃Tab ahead of
+	/// it, as a preset does; a command that is no tab command takes the key
+	/// from both, and an entry written by hand runs just what it names.
+	#[test]
+	fn recording_a_tab_command_keeps_the_browsers_tab_key_ahead() {
+		let keyboard = Settings::default().keyboard();
+		let ctrl_tab = keybind_keys(keyboard, "ctrl+tab").expect("ctrl+tab");
+		let next = Action::Run(Command::NextTab);
+		let browser = Action::Browser(BrowserKey::NextTab);
+		let mut settings = Settings::default();
+		assert!(bind(&mut settings, &ctrl_tab, &next).is_empty());
+		let map = Keymap::new(&settings, &PluginKeys::default()).0;
+		let sql = Action::Sqlite(SqliteChord::Execute(sqlite::execute::Key::NextTab));
+		assert_eq!(map.get(&ctrl_tab), [browser.clone(), sql.clone(), next.clone()]);
+		let split = Action::Run(Command::SplitRight);
+		assert_eq!(bind(&mut settings, &ctrl_tab, &split), [browser, sql, next.clone()]);
+		let map = Keymap::new(&settings, &PluginKeys::default()).0;
+		assert_eq!(map.get(&ctrl_tab), [split]);
+		let by_hand = user(&[("ctrl+tab", one("next_tab"))]);
+		assert_eq!(
+			Keymap::new(&by_hand, &PluginKeys::default())
+				.0
+				.get(&ctrl_tab),
+			[next]
+		);
+	}
+
 	#[test]
 	fn a_chord_on_a_digit_takes_the_same_chord_on_its_key() {
 		// Ctrl+Shift+1 and Alt+2 pick tabs by digit and by the digit row's
@@ -2573,7 +3062,7 @@ mod tests {
 		// spelling must take both or the tab still answers.
 		let new_tab = Action::Run(Command::NewTab);
 		let settings = user(&[("ctrl+shift+1", one("new_tab")), ("alt+digit_2", one("new_tab"))]);
-		let (map, errors) = Keymap::on(Keyboard::Linux, &settings, &[]);
+		let (map, errors) = Keymap::on(Keyboard::Linux, &settings, &PluginKeys::default());
 		assert!(errors.is_empty(), "{errors:?}");
 		let ctrl_shift = Modifiers { primary: true, shift: true, ..Modifiers::default() };
 		let alt = Modifiers { alt: true, ..Modifiers::default() };
@@ -2702,6 +3191,8 @@ mod tests {
 				| Command::PromptDown
 				| Command::ReplyStart
 				| Command::OpenScrollback
+				| Command::CopyCommand
+				| Command::CopyCommandOutput
 				| Command::FoldOutput
 				| Command::Clear
 				| Command::Restart,
@@ -2727,8 +3218,9 @@ mod tests {
 
 	#[test]
 	fn every_action_a_mac_key_runs_shows_a_pc_chord_that_runs_it() {
-		let (apple, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &[]);
-		let (map, errors) = Keymap::on(Keyboard::Windows, &Settings::default(), &[]);
+		let (apple, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &PluginKeys::default());
+		let (map, errors) =
+			Keymap::on(Keyboard::Windows, &Settings::default(), &PluginKeys::default());
 		assert!(errors.is_empty(), "{errors:?}");
 		// `text:` defaults are Terminal.app's ⌘ line editing; on PCs the
 		// program reads its own Ctrl+A, Ctrl+E and Ctrl+U.
@@ -2751,9 +3243,27 @@ mod tests {
 		assert!(wrong.is_empty(), "{wrong:#?}");
 	}
 
+	/// New session's PC key runs nothing else in any preset, and leaves
+	/// Ctrl+Alt+N, as Windows reports AltGr+N (ń, ñ), to typing.
+	#[test]
+	fn new_sessions_pc_key_is_its_own_and_leaves_altgr_n_to_typing() {
+		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
+			let chord = |spelled: &str| keybind_keys(keyboard, spelled).expect(spelled);
+			for p in KeymapPreset::ALL {
+				let (map, _) = Keymap::on(keyboard, &preset(p, DEFAULT_PREFIX), &PluginKeys::default());
+				assert_eq!(
+					map.get(&chord("ctrl+shift+f9")),
+					[Action::Run(Command::NewSession)],
+					"{p:?} on {keyboard:?}"
+				);
+				assert!(map.get(&chord("ctrl+alt+n")).is_empty(), "{p:?} on {keyboard:?}");
+			}
+		}
+	}
+
 	#[test]
 	fn pc_chords_of_their_own_follow_windows_terminal_vs_code_and_kitty() {
-		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &[]);
+		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &PluginKeys::default());
 		let get = |keys: &str| {
 			map.get(&keybind_keys(Keyboard::Windows, keys).expect(keys))
 				.to_vec()
@@ -2770,6 +3280,9 @@ mod tests {
 		assert_eq!(ctrl_shift(Key::Char('~')), run(Command::NewShellBlock));
 		assert_eq!(ctrl(f("f12")), run(Command::OpenFile));
 		assert_eq!(ctrl_shift(Key::Space), run(Command::SwitchSession));
+		// ⇧⌘N would land on New window's Ctrl+Shift+N.
+		assert_eq!(get("ctrl+shift+f9"), [Action::Run(Command::NewSession)]);
+		assert_eq!(get("ctrl+shift+n"), [Action::Run(Command::NewWindow)]);
 		assert_eq!(ctrl_shift(Key::Char('J')), run(Command::SwitchHost));
 		assert_eq!(ctrl_shift(Key::Char('Y')), run(Command::AddRemoteHost));
 		assert_eq!(ctrl_shift(Key::Char('M')), run(Command::Theme));
@@ -2814,7 +3327,7 @@ mod tests {
 			Action::Code(CodeChord::UseSelection),
 			Action::Sqlite(SqliteChord::Sheet(crate::session::sqlite::Sheet::Cell)),
 		]);
-		let (apple, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &[]);
+		let (apple, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &PluginKeys::default());
 		assert_eq!(apple.get(&keys("cmd+e")).first(), Some(&Action::Run(Command::ToggleSource)));
 		// Ctrl+S saves a file block, as the notebook's and SQLite's own
 		// Ctrl+S save theirs; Ctrl+Shift+S pastes the selection in a terminal.
@@ -2892,14 +3405,20 @@ mod tests {
 		{
 			let taps = keybind_keys(keyboard, spelled).expect(spelled);
 			assert_eq!(taps, keys("cmd>cmd"));
-			assert_eq!(Keymap::on(keyboard, &Settings::default(), &[]).0.get(&taps), carly);
+			assert_eq!(
+				Keymap::on(keyboard, &Settings::default(), &PluginKeys::default())
+					.0
+					.get(&taps),
+				carly
+			);
 			assert_eq!(keybind_name(keyboard, &taps), spelled);
 			assert_eq!(caps_on(keyboard, &taps), [cap, Kbds::THEN, cap]);
 		}
 		assert_eq!(keybind_keys(Keyboard::Apple, "cmd>t"), Err(KeysError::Mixed));
 		assert_eq!(keybind_keys(Keyboard::Apple, "ctrl+b>shift"), Err(KeysError::Mixed));
 		// A tap is no prefix: tmux falls back to ⌃B.
-		let (map, errors) = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Tmux, "ctrl"), &[]);
+		let (map, errors) =
+			Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Tmux, "ctrl"), &PluginKeys::default());
 		assert!(map.starts(&keys("ctrl+b")));
 		assert_eq!(errors.len(), 1);
 	}
@@ -2908,7 +3427,8 @@ mod tests {
 	fn every_preset_parses_on_both_keyboards_and_never_binds_a_prefix() {
 		for keyboard in [Keyboard::Apple, Keyboard::Windows, Keyboard::Linux] {
 			for p in KeymapPreset::ALL {
-				let (map, errors) = Keymap::on(keyboard, &preset(p, DEFAULT_PREFIX), &[]);
+				let (map, errors) =
+					Keymap::on(keyboard, &preset(p, DEFAULT_PREFIX), &PluginKeys::default());
 				assert!(errors.is_empty(), "{p:?}: {errors:?}");
 				for (keys, actions) in map.binds() {
 					assert!(
@@ -2922,7 +3442,12 @@ mod tests {
 
 	#[test]
 	fn a_preset_takes_its_keys_and_leaves_the_editors_chords_ahead() {
-		let kitty = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Kitty, DEFAULT_PREFIX), &[]).0;
+		let kitty = Keymap::on(
+			Keyboard::Apple,
+			&preset(KeymapPreset::Kitty, DEFAULT_PREFIX),
+			&PluginKeys::default(),
+		)
+		.0;
 		// A browser block with tabs keeps closing its own on ⌘W.
 		assert_eq!(kitty.get(&keys("cmd+w")), [
 			Action::Browser(BrowserKey::CloseTab),
@@ -2951,8 +3476,12 @@ mod tests {
 				.get(&keys("cmd+d"))
 				.contains(&Action::Run(Command::SplitRight))
 		);
-		let ghostty =
-			Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX), &[]).0;
+		let ghostty = Keymap::on(
+			Keyboard::Apple,
+			&preset(KeymapPreset::Ghostty, DEFAULT_PREFIX),
+			&PluginKeys::default(),
+		)
+		.0;
 		assert_eq!(ghostty.get(&keys("cmd+k")), [Action::Run(Command::Clear)]);
 		assert_eq!(ghostty.get(&keys("cmd+digit_9")), [Action::LastTab]);
 		assert_eq!(ghostty.get(&keys("cmd+d")), [
@@ -2963,12 +3492,21 @@ mod tests {
 		]);
 		// cmux over Ghostty: ⌘N is a workspace (tab) before Tern's own New
 		// Window, ⌘K still clears.
-		let cmux = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Cmux, DEFAULT_PREFIX), &[]).0;
+		let cmux = Keymap::on(
+			Keyboard::Apple,
+			&preset(KeymapPreset::Cmux, DEFAULT_PREFIX),
+			&PluginKeys::default(),
+		)
+		.0;
 		assert_eq!(cmux.get(&keys("cmd+n")).first(), Some(&Action::Run(Command::NewTab)));
 		assert_eq!(cmux.get(&keys("cmd+k")), [Action::Run(Command::Clear)]);
 		// Ghostty's Linux keys on PCs, not its macOS ones moved to Ctrl+Shift.
-		let linux =
-			Keymap::on(Keyboard::Linux, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX), &[]).0;
+		let linux = Keymap::on(
+			Keyboard::Linux,
+			&preset(KeymapPreset::Ghostty, DEFAULT_PREFIX),
+			&PluginKeys::default(),
+		)
+		.0;
 		let get = |spelled: &str| {
 			linux
 				.get(&keybind_keys(Keyboard::Linux, spelled).expect(spelled))
@@ -2981,7 +3519,9 @@ mod tests {
 
 	#[test]
 	fn tmux_binds_its_table_behind_the_prefix_it_is_given() {
-		let map = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Tmux, "ctrl+a"), &[]).0;
+		let map =
+			Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Tmux, "ctrl+a"), &PluginKeys::default())
+				.0;
 		assert!(map.starts(&keys("ctrl+a")));
 		assert!(!map.starts(&keys("ctrl+b")));
 		assert_eq!(map.get(&keys("ctrl+a>%")), [Action::Run(Command::SplitRight)]);
@@ -2999,14 +3539,25 @@ mod tests {
 		);
 		// A prefix without a control byte has no send-prefix; a bad one falls
 		// back to ⌃B and says so.
-		let alt = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Tmux, "alt+a"), &[]).0;
+		let alt =
+			Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Tmux, "alt+a"), &PluginKeys::default())
+				.0;
 		assert!(alt.starts(&keys("alt+a")));
 		assert_eq!(alt.get(&keys("alt+a>alt+a")), []);
-		let (bad, errors) = Keymap::on(Keyboard::Apple, &preset(KeymapPreset::Tmux, "ctrl+b>c"), &[]);
+		let (bad, errors) = Keymap::on(
+			Keyboard::Apple,
+			&preset(KeymapPreset::Tmux, "ctrl+b>c"),
+			&PluginKeys::default(),
+		);
 		assert!(bad.starts(&keys("ctrl+b")));
 		assert_eq!(errors, ["`keymap_prefix`: `ctrl+b>c` is a sequence"]);
 		// On PCs the prefix is spelled as keybinds are: Ctrl is the Ctrl key.
-		let pc = Keymap::on(Keyboard::Windows, &preset(KeymapPreset::Tmux, "ctrl+a"), &[]).0;
+		let pc = Keymap::on(
+			Keyboard::Windows,
+			&preset(KeymapPreset::Tmux, "ctrl+a"),
+			&PluginKeys::default(),
+		)
+		.0;
 		assert_eq!(pc.get(&keybind_keys(Keyboard::Windows, "ctrl+a>%").expect("parses")), [
 			Action::Run(Command::SplitRight)
 		]);
@@ -3018,7 +3569,7 @@ mod tests {
 		// Sequences of the user's own, without tmux's table.
 		let settings = user(&[("ctrl+a>c", one("new_tab")), ("ctrl+space>x", one("close_pane"))]);
 		for keyboard in [Keyboard::Apple, Keyboard::Windows, Keyboard::Linux] {
-			let (map, errors) = Keymap::on(keyboard, &settings, &[]);
+			let (map, errors) = Keymap::on(keyboard, &settings, &PluginKeys::default());
 			assert!(errors.is_empty(), "{errors:?}");
 			let get = |spelled: &str| {
 				map.get(&keybind_keys(keyboard, spelled).expect(spelled))
@@ -3037,19 +3588,22 @@ mod tests {
 			("ctrl+b>ctrl+b", Binding::Many(Vec::new())),
 			("alt+a>c", one("new_tab")),
 		]);
-		let map = Keymap::on(Keyboard::Apple, &settings, &[]).0;
+		let map = Keymap::on(Keyboard::Apple, &settings, &PluginKeys::default()).0;
 		assert_eq!(map.get(&keys("ctrl+a>ctrl+a")), [Action::LastTab]);
 		assert_eq!(map.get(&keys("ctrl+b>ctrl+b")), []);
 		assert_eq!(map.get(&keys("alt+a>alt+a")), []);
 		// The defaults the Keyboard page resets to send it too.
 		let tmux = preset(KeymapPreset::Tmux, "ctrl+a");
 		let twice = keybind_keys(tmux.keyboard(), "ctrl+a>ctrl+a").expect("parses");
-		assert_eq!(Keymap::defaults(&tmux, &[]).get(&twice), send(0x01));
+		assert_eq!(Keymap::defaults(&tmux, &PluginKeys::default()).get(&twice), send(0x01));
 
 		// A plugin's sequence adds the same send-prefix binding to both
 		// maps. A user override of the pair changes only the live map.
 		let settings = user(&[("ctrl+^>ctrl+^", one("last_tab"))]);
-		let plugin = [("ctrl+^>c".into(), "plugin.hello.say_hi".into())];
+		let plugin = PluginKeys {
+			binds: vec![("ctrl+^>c".into(), "plugin.hello.say_hi".into())],
+			..PluginKeys::default()
+		};
 		let twice = keybind_keys(settings.keyboard(), "ctrl+^>ctrl+^").expect("parses");
 		assert_eq!(Keymap::defaults(&settings, &plugin).get(&twice), send(0x1e));
 		assert_eq!(Keymap::new(&settings, &plugin).0.get(&twice), [Action::LastTab]);
@@ -3066,7 +3620,7 @@ mod tests {
 			("ctrl+g>g", one("goto_directory")),
 		])
 		.keybinds;
-		let (map, errors) = Keymap::on(Keyboard::Apple, &settings, &[]);
+		let (map, errors) = Keymap::on(Keyboard::Apple, &settings, &PluginKeys::default());
 		assert_eq!(errors, [
 			"`ctrl+k>c`: `editor.toggle_comment` runs on one chord, not a sequence",
 			"`ctrl+g`: starts sequences, so it waits for their next key",
@@ -3093,7 +3647,12 @@ mod tests {
 		assert_eq!(settings.keybinds.get("ctrl+b"), Some(&one("palette")));
 		reset(&mut settings, &new_tab);
 		assert!(settings.keybinds.is_empty(), "{:?}", settings.keybinds);
-		assert_eq!(Keymap::new(&settings, &[]).0.get(&keys("ctrl+b>c")), [new_tab]);
+		assert_eq!(
+			Keymap::new(&settings, &PluginKeys::default())
+				.0
+				.get(&keys("ctrl+b>c")),
+			[new_tab]
+		);
 		// A recorded sequence over a default chord takes the chord.
 		let split = Action::Run(Command::SplitRight);
 		assert_eq!(bind(&mut settings, &keys("cmd+d>d"), &split), [
@@ -3102,7 +3661,11 @@ mod tests {
 			Action::Markdown(MarkdownChord::Duplicate),
 		]);
 		assert_eq!(settings.keybinds.get("cmd+d>d"), Some(&one("split_right")));
-		assert!(Keymap::new(&settings, &[]).0.starts(&keys("cmd+d")));
+		assert!(
+			Keymap::new(&settings, &PluginKeys::default())
+				.0
+				.starts(&keys("cmd+d"))
+		);
 	}
 
 	#[test]
@@ -3110,8 +3673,18 @@ mod tests {
 		let paste = [Action::Run(Command::Paste), Action::Edit(EditCommand::Paste)];
 		let copy = [Action::Run(Command::Copy), Action::Edit(EditCommand::Copy)];
 		for keyboard in [Keyboard::Apple, Keyboard::Windows, Keyboard::Linux] {
-			let kitty = Keymap::on(keyboard, &preset(KeymapPreset::Kitty, DEFAULT_PREFIX), &[]).0;
-			let ghostty = Keymap::on(keyboard, &preset(KeymapPreset::Ghostty, DEFAULT_PREFIX), &[]).0;
+			let kitty = Keymap::on(
+				keyboard,
+				&preset(KeymapPreset::Kitty, DEFAULT_PREFIX),
+				&PluginKeys::default(),
+			)
+			.0;
+			let ghostty = Keymap::on(
+				keyboard,
+				&preset(KeymapPreset::Ghostty, DEFAULT_PREFIX),
+				&PluginKeys::default(),
+			)
+			.0;
 			let get = |map: &Keymap, spelled: &str| {
 				map.get(&keybind_keys(keyboard, spelled).expect(spelled))
 					.to_vec()

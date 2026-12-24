@@ -205,6 +205,10 @@ pub(super) const MAX_PROCS: usize = 4;
 #[cfg(hosts)]
 pub(super) const MAX_OMP_POSTS: usize = 64;
 
+/// Most `omp usage` runs one client may have going: each is a process.
+#[cfg(hosts)]
+pub(super) const MAX_OMP_USAGES: usize = 2;
+
 /// A client's process session: the sampler, and the last sample sent.
 #[cfg(hosts)]
 pub(super) struct ProcsFeed {
@@ -408,6 +412,7 @@ pub(super) fn git_json(
 		Event::Done { op, .. } => Event::Done { op: op.clone(), result: Err(error) },
 		Event::Diff(_) | Event::DiffStream(_) => Event::Failed { what: "diff".into(), error },
 		Event::File(_) => Event::Failed { what: "file".into(), error },
+		Event::WholeSides(_) => Event::Failed { what: "whole sides".into(), error },
 		Event::Snapshot(_) => Event::Failed { what: "snapshot".into(), error },
 		Event::StageUnits(_) => {
 			Event::StageUnits(Err(String::from("Too many changes to judge at once")))
@@ -433,6 +438,8 @@ pub(super) struct Errands {
 	/// Omp posts in flight, across its omp sessions ([`MAX_OMP_POSTS`] at
 	/// most).
 	posts:   AtomicUsize,
+	/// `omp usage` runs ([`MAX_OMP_USAGES`] at most).
+	usages:  AtomicUsize,
 	/// The connection went: errands still running answer nobody.
 	gone:    AtomicBool,
 }
@@ -447,6 +454,8 @@ pub(super) enum Errand {
 	Create,
 	/// An omp post.
 	Post,
+	/// An `omp usage` run.
+	Usage,
 }
 
 #[cfg(hosts)]
@@ -457,6 +466,7 @@ impl Errands {
 			Errand::Find => (&self.finds, MAX_GIT_FINDS),
 			Errand::Create => (&self.creates, MAX_GIT_CREATES),
 			Errand::Post => (&self.posts, MAX_OMP_POSTS),
+			Errand::Usage => (&self.usages, MAX_OMP_USAGES),
 		}
 	}
 
@@ -1199,10 +1209,11 @@ impl Daemon {
 	/// ([`crate::daemon::omp::OmpRequest`] JSON): `Post` goes to the daemon's
 	/// shared omp gateway on a thread of its own, which answers under its ticket
 	/// (at most [`MAX_OMP_POSTS`] in flight per client: more are refused),
+	/// `Usage` runs `omp usage --json` the same way ([`MAX_OMP_USAGES`]),
 	/// `Cancel` drops a ticket's answer and `Close` drops every answer the
 	/// session has in flight.
 	pub(super) fn omp_request(&mut self, from: u64, id: u64, json: &str) {
-		use crate::daemon::omp::{OmpFailure, OmpReply, OmpRequest};
+		use crate::daemon::omp::{OmpFailure, OmpRequest};
 
 		let request = match serde_json::from_str::<OmpRequest>(json) {
 			Ok(request) => request,
@@ -1222,38 +1233,17 @@ impl Daemon {
 					.omp
 					.get_or_insert_with(|| stencil_git::omp::Omp::new(launcher))
 					.clone();
-				let Some(client) = self.clients.get_mut(&from) else {
-					return;
-				};
-				let refuse = |tx: &Outbox, why: String| {
-					let result = Err(OmpFailure::Refused(why));
-					send_omp(tx, id, &OmpReply::Posted { ticket, result });
-				};
-				let Some(running) = client.sessions.errands.start(Errand::Post) else {
-					refuse(&client.conn.tx, String::from("Too many omp requests at once"));
-					return;
-				};
-				let posts = Arc::clone(client.sessions.omps.entry(id).or_default());
-				posts.tickets.lock().insert(ticket, false);
-				let tx = client.conn.tx.clone();
-				let thread_posts = Arc::clone(&posts);
-				let posted =
-					stencil_thread::Builder::new("tern-daemon-omp-post", stencil_thread::Qos::User)
-						.spawn(move || {
-							let result = omp
-								.post(&path, &body, Duration::from_millis(timeout_ms))
-								.map_err(OmpFailure::from);
-							let connected = running.end();
-							if thread_posts.answers(ticket) && connected {
-								send_omp(&tx, id, &OmpReply::Posted { ticket, result });
-							}
-						});
-				// A thread that never started dropped its errand.
-				if let Err(error) = posted {
-					posts.tickets.lock().remove(&ticket);
-					let result = Err(OmpFailure::Start(error.to_string()));
-					send_omp(&client.conn.tx, id, &OmpReply::Posted { ticket, result });
-				}
+				self.omp_errand(from, id, ticket, Errand::Post, move || {
+					omp.post(&path, &body, Duration::from_millis(timeout_ms))
+						.map_err(OmpFailure::from)
+				});
+			},
+			OmpRequest::Usage { ticket, fresh } => {
+				let launcher = self.agents.omp_launcher;
+				let version = self.clients.get(&from).map_or(0, |c| c.conn.version);
+				self.omp_errand(from, id, ticket, Errand::Usage, move || {
+					crate::usage::report(launcher, fresh).map_err(|failure| failure.for_level(version))
+				});
 			},
 			OmpRequest::Cancel { ticket } => {
 				let Some(client) = self.clients.get(&from) else {
@@ -1275,6 +1265,46 @@ impl Daemon {
 				self.carly_release(|holder| holder == (from, id), true);
 			},
 			OmpRequest::Agent(request) => self.carly_request(from, id, request),
+		}
+	}
+
+	/// Runs `work` on a thread of its own, its result answering `ticket` of
+	/// client `from`'s omp session `id`; refused past `errand`'s cap.
+	fn omp_errand(
+		&mut self,
+		from: u64,
+		id: u64,
+		ticket: u64,
+		errand: Errand,
+		work: impl FnOnce() -> Result<serde_json::Value, crate::daemon::omp::OmpFailure> + Send + 'static,
+	) {
+		use crate::daemon::omp::{OmpFailure, OmpReply};
+
+		let Some(client) = self.clients.get_mut(&from) else {
+			return;
+		};
+		let Some(running) = client.sessions.errands.start(errand) else {
+			let result = Err(OmpFailure::Refused(String::from("Too many omp requests at once")));
+			send_omp(&client.conn.tx, id, &OmpReply::Posted { ticket, result });
+			return;
+		};
+		let posts = Arc::clone(client.sessions.omps.entry(id).or_default());
+		posts.tickets.lock().insert(ticket, false);
+		let tx = client.conn.tx.clone();
+		let thread_posts = Arc::clone(&posts);
+		let started = stencil_thread::Builder::new("tern-daemon-omp-post", stencil_thread::Qos::User)
+			.spawn(move || {
+				let result = work();
+				let connected = running.end();
+				if thread_posts.answers(ticket) && connected {
+					send_omp(&tx, id, &OmpReply::Posted { ticket, result });
+				}
+			});
+		// A thread that never started dropped its errand.
+		if let Err(error) = started {
+			posts.tickets.lock().remove(&ticket);
+			let result = Err(OmpFailure::Start(error.to_string()));
+			send_omp(&client.conn.tx, id, &OmpReply::Posted { ticket, result });
 		}
 	}
 }

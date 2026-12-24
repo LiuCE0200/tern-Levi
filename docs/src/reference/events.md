@@ -308,14 +308,18 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `cwd` | `(ev, cx)` | `{pane: number, path: string}` |
 | `title` | `(ev, cx)` | `{pane: number, title: string}` |
 | `agent_state` | `(ev, cx)` | `{pane: number, old: string?, new: string}` |
+| `review_changed` | `(ev, cx)` | `{pane: number}` |
+| `git_changed` | `(ev, cx)` | `{repo: string}` |
 | `agent_finished` | `(ev, cx)` | `{pane: number, result: "done" \| "failed" \| "exited" \| "closed"}` |
 | `float_moved` | `(ev, cx)` | `{pane: number, tab: number, over: number, corner: string?, stashed: string?, docked: string?}` |
+| `split_resized` | `(ev, cx)` | `{tab: number, split: number, ratio: number}` |
+| `zoom_changed` | `(ev, cx)` | `{tab: number, zoomed: boolean}` |
 | `session_ended` | `(ev, cx)` | `{session: number, name: string, shown: boolean}` |
 | `budget` | `(ev, cx)` | `{hook: string, state: "paused" \| "resumed", ms: number?, paused_ms: number?}` |
 | `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, item?, value?, mods?, text?, title?, about?}` |
 | `canvas_resized` | `(ev, cx)` | `CanvasResized`: `{pane, owner, node, sizes}` |
 | `widget_action` | `(ev, cx) -> boolean?` | `{widget: string, row: string, act: string, value: number?}`; see [`widget_action`](#widget_action) |
-| `annotation` | `(ev, cx) -> boolean?` | `{pane: number, id: string, act: "click" \| "enter" \| "leave"}`; see [`annotation`](#annotation) |
+| `annotation` | `(ev, cx) -> boolean?` | `{pane: number, id: string, act: "click" \| "enter" \| "leave", path: string?}`; see [`annotation`](#annotation) |
 | `notification_action` | `(ev, cx)` | `{id: string, pane: number?}`; see [`notification_action`](#notification_action) |
 | `editor_hover` | `(ev, cx)` | `EditorHover`: `{pane, host, path, uri, language?, revision, byte, word, position, range}` with `ev:read()` and `ev:reply(markdown)`; see [`editor_hover`](#editor_hover) |
 | `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
@@ -406,6 +410,71 @@ since the last look fires with `old` nil. A closed agent fires
 | `old` | Its state at the last look (`nil`: new since) |
 | `new` | Its state now |
 
+### `review_changed`
+
+A review opened, or what it shows changed: its source, its side of the
+working tree, its open file, or the files marked reviewed. Read the new
+state with `cx.git:review`:
+
+```lua
+tern.on("review_changed", function(ev, cx)
+	local r = cx.git:review(ev.pane)
+	if r then
+		tern.log.info(r.source.kind, r.path, #r.viewed)
+	end
+end)
+```
+
+It fires after the change, and says only that something changed: several
+changes in a row may come as one event, and `cx.git:review` answers what the
+review shows by then. While a new source or repository is being read,
+`path` is `nil`; the event fires again once its first file opens.
+
+Moving the line cursor, picking lines, writing Tern's own comments and
+closing the review fire nothing (`pane_closed` tells of the last). Only
+reviews of local repositories fire it, those in hidden tabs included. The
+window compares reviews only while some plugin listens; what they show when
+it starts to is not a change.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The review's pane |
+
+### `git_changed`
+
+Something in a repository changed, whoever changed it: a file, the index, a
+branch, tag, stash or other ref, `HEAD`, a branch's upstream, or a merge,
+rebase, cherry-pick or revert that began or ended. A linked worktree that
+was added, removed or moved to another commit counts too. Read the new state
+through `cx.git`:
+
+```lua
+tern.on("git_changed", function(ev, cx)
+	cx.git:status(ev.repo):next(function(status, err)
+		if status then
+			tern.log.info(ev.repo, #status.unstaged)
+		end
+	end)
+end)
+```
+
+It covers the local repositories Tern already follows for a git view, and
+starts following none: it fires when Tern next reads the repository, once
+however much changed since. A repository's first read fires nothing, also
+when it was closed and opens again. Neither does a read that finds nothing
+new, nor loading more history, selecting a commit or opening a diff. The
+window compares repositories only while some plugin listens.
+
+A git view has to be on screen for changes to be told as they happen: a git
+block, or the Changes or Branches tab of the Files pane. While none shows
+the repository, a change may be told late, or not at all once the last git
+view of it closes. Read what you need once at the start instead of waiting
+for the first event.
+
+| Field | Meaning |
+| --- | --- |
+| `repo` | The repository's root: the `root` of `cx.git:repo` and the `repo` of `cx.git:review` |
+
 ### `agent_finished`
 
 An agent block's turn ended, or the agent did. A turn that ends while a
@@ -433,6 +502,39 @@ resizing one with its grips.
 | `corner` | The corner of `over` it snapped to: `"tl"`, `"tr"`, `"bl"` or `"br"`; `nil` when it docked |
 | `stashed` | `"left"` or `"right"` when it slid off that edge (it keeps `corner` to come back to); else `nil` |
 | `docked` | `"left"`, `"right"`, `"up"` or `"down"` when it docked into the tree on that side of `over` and no longer floats; else `nil` |
+
+### `split_resized`
+
+The user moved a split: dragged or double-clicked a tab divider, used a
+resize chord, Grow block, Shrink block, Size block, or Even out splits. It
+fires once the gesture ends (a drag on release), one event per split whose
+share changed, nested splits that gave way included; a drag that ends where
+it started fires nothing. `cx.layout:set_ratio`, `cx.layout:even`,
+`cx.layout:resize` and arranging calls don't fire it, so a plugin that lays
+out tabs can tell the user's hand from its own moves. It tells gestures and
+commands apart from direct `cx.layout` writes, not people from plugins: a
+plugin that runs Even out splits through `cx:command` hears it like a user
+gesture.
+
+| Field | Meaning |
+| --- | --- |
+| `tab` | The tab |
+| `split` | The split's `id`, as [`cx.session:layout`](api-window.md) gives it |
+| `ratio` | Its first side's share now, as `cx.session:layout` gives it |
+
+### `zoom_changed`
+
+A tab's focused block began or stopped filling the tab, whatever did it:
+the Zoom command, its chord or a double click on a block's header, a
+restored layout, or a block closing or moving that ended the zoom. It fires
+only when the zoom actually changed. Closing a zoomed tab in this window
+fires `tab_closed`, not `zoom_changed` (tabs dropped when another window
+takes over may fire neither).
+
+| Field | Meaning |
+| --- | --- |
+| `tab` | The tab |
+| `zoomed` | `true` when its focused block fills it now |
 
 ### `session_ended`
 
@@ -546,14 +648,18 @@ sliders their sliders.
 The reader acted on one of the plugin's notes
 ([`cx.session:annotate`](api-window.md#annotations)) in this window: a plain
 click on its text (one that selected nothing) or on its badge, or the
-pointer coming onto it or leaving it. Only that plugin's handlers run, in
-registration order; the first truthy return stops the rest.
+pointer coming onto it or leaving it. A click on a
+[`cx.git:annotate`](api-window.md#git-annotations) inline note, or Enter with
+a review's line cursor on it, also emits this event, as a `"click"` with
+`path`. Only the note owner's handlers run, in registration order; the first
+truthy return stops the rest.
 
 | Field | Meaning |
 | --- | --- |
 | `pane` | The pane the note is on |
 | `id` | The note's `id` |
 | `act` | `"click"`, `"enter"` or `"leave"` (the pointer moving from one note onto another delivers the first's `leave`, then the other's `enter`) |
+| `path` | The Git note's repository-relative path; absent for surface notes |
 
 ### `notification_action`
 

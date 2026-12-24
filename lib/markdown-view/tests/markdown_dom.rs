@@ -25,10 +25,14 @@ use std::{
 };
 
 use serde_json::Value;
+use stencil_color::Rgba;
+use stencil_diagram_view::figure::settle_figures;
 use stencil_markdown_view::{MarkdownAction, MarkdownHandle, MarkdownView};
 use stencil_ui::{
 	Document, InlineStyle, InputEvent, Key, Modifiers, NodeId, NodeKind, Pointer, PointerButton,
-	ScrollBlock, css, input::selection_text,
+	ScrollBlock, css,
+	gfx::{Gpu, Renderer},
+	input::selection_text,
 };
 
 /// A normalized DOM node.
@@ -578,6 +582,42 @@ fn readme_html_draws_as_github_draws_it() {
 }
 
 #[test]
+fn inference_tags_draw_pills_in_prose_and_code_spans() {
+	let (doc, md) = mount(
+		"Bare [INFERENCE].\n\nNoted [INFERENCE: jobs *agree*].\n\nCode `[INFERENCE]`.\n\nBoth \
+		 `[inference: jobs agree]`.\n\nNot `[INFERENCE] x`, `a[INFERENCE]` or `[INFERENCE: x] y`.",
+	);
+	let drawn: Vec<_> = elements(&doc, md)
+		.iter()
+		.map(|&(_, p)| {
+			let pills: Vec<_> = with_class(&doc, p, "md-pill")
+				.iter()
+				.map(|&pill| doc.text_content(pill))
+				.collect();
+			(doc.text_content(p), pills.join("|"))
+		})
+		.collect();
+	let want = [
+		("Bare inference.", "inference"),
+		("Noted inference jobs agree.", "inference jobs agree"),
+		("Code inference.", "inference"),
+		("Both inference jobs agree.", "inference jobs agree"),
+		("Not [INFERENCE] x, a[INFERENCE] or [INFERENCE: x] y.", ""),
+	]
+	.map(|(text, pills)| (text.to_owned(), pills.to_owned()));
+	assert_eq!(drawn, want);
+}
+
+#[test]
+fn a_note_broken_over_lines_stays_one_pill() {
+	let (doc, md) = mount("So **[INFERENCE: one  \n*two  \nthree*]** on.");
+	let pills = with_class(&doc, md, "md-pill");
+	assert_eq!(pills.len(), 1);
+	assert_eq!(doc.text_content(pills[0]), "inference one two three");
+	assert!(with_class(&doc, md, "br").is_empty());
+}
+
+#[test]
 fn extensions_render_their_documented_markup() {
 	let src = "\
 3. three\n4. four\n\n- loose one\n\n- loose two\n\nColor #1e90ff and `#ff000080`.\n\n![a \
@@ -747,6 +787,131 @@ fn diff_lines_drop_shared_indentation_and_unknown_numbers() {
 		.map(|f| doc.has_class(f, "nonum"))
 		.collect();
 	assert_eq!(nonum, [false, true]);
+}
+
+/// A diff's line numbers stay on one line however many digits they have, in
+/// both layouts, and side by side each half shows its own side's numbers.
+#[test]
+fn diff_line_numbers_of_any_width_stay_on_one_line() {
+	for (old, new) in [(8, 9), (998, 1365), (99_998, 100_002)] {
+		let src = format!("```diff a.rs\n@@ -{old},3 +{new},3 @@\n a();\n-b();\n+c();\n d();\n```");
+		for (width, layout) in [(400.0, "md-diff-unified"), (1200.0, "md-diff-split")] {
+			let (mut doc, md) = mount(&src);
+			doc.set_viewport(width, 600.0, 1.0);
+			doc.update(0.0);
+			let shown = with_class(&doc, md, layout)[0];
+			let numbers = with_class(&doc, shown, "md-dn");
+			let one_line = doc.rect(with_class(&doc, shown, "md-dt")[0]).raw().h;
+			assert!(one_line > 0.0, "{layout} is drawn at {width}px");
+			for &n in &numbers {
+				let text = doc.text_content(n);
+				assert_eq!(doc.rect(n).raw().h, one_line, "{text} in {layout}");
+			}
+			let texts: Vec<_> = numbers.iter().map(|&n| doc.text_content(n)).collect();
+			let expected = if layout == "md-diff-split" {
+				vec![old, new, old + 1, new + 1, old + 2, new + 2]
+			} else {
+				vec![new, old + 1, new + 1, new + 2]
+			};
+			let expected: Vec<_> = expected.iter().map(ToString::to_string).collect();
+			assert_eq!(texts, expected, "{layout}");
+		}
+	}
+}
+
+/// A diff of a file with a path colors both layouts' lines in its language:
+/// a token a changed word cuts keeps its color on both sides of the cut,
+/// a comment left open ends with its hunk, and no text changes.
+#[test]
+fn diffs_highlight_in_their_files_language() {
+	let src = "```diff\n+++ b/dir/a b.rs\n@@ -1,2 +1,2 @@\n-let s = \"one two\";\n+let s = \"one \
+	           six\";\n /* open\n@@ -40,1 +40,1 @@\n let y = 2;\n```\n\n```diff\n@@ -1 +1 @@\n-let \
+	           a;\n+let b;\n```";
+	let (mut doc, md) = mount_driver(src);
+	let texts = |doc: &Document| -> Vec<String> {
+		with_class(doc, md, "md-dt")
+			.into_iter()
+			.map(|n| doc.text_content(n))
+			.collect()
+	};
+	let plain = texts(&doc);
+	while stencil_highlight::settle() {
+		doc.update(0.0);
+		doc.run_callbacks();
+	}
+	assert_eq!(texts(&doc), plain, "colors change no text");
+	let diffs = with_class(&doc, md, "md-diff");
+	for layout in ["md-diff-unified", "md-diff-split"] {
+		let shown = with_class(&doc, diffs[0], layout)[0];
+		let strings: Vec<_> = with_class(&doc, shown, "md-dl")
+			.into_iter()
+			.filter(|&dl| !with_class(&doc, dl, "md-dw").is_empty())
+			.map(|dl| {
+				with_class(&doc, dl, "tk-string")
+					.into_iter()
+					.map(|n| doc.text_content(n))
+					.collect::<String>()
+			})
+			.collect();
+		assert_eq!(strings, ["one two", "one six"], "{layout}");
+		let changed: Vec<_> = with_class(&doc, shown, "md-dw")
+			.into_iter()
+			.map(|n| doc.text_content(n))
+			.collect();
+		assert_eq!(changed, ["two", "six"], "{layout}");
+		let after = *with_class(&doc, shown, "md-dt")
+			.last()
+			.expect("the last line");
+		assert!(with_class(&doc, after, "tk-comment").is_empty(), "{layout}: hunks lex apart");
+		assert!(!with_class(&doc, after, "tk-keyword").is_empty(), "{layout}");
+	}
+	assert!(
+		with_class(&doc, diffs[1], "tk-keyword").is_empty(),
+		"a diff without a path names no language"
+	);
+}
+
+/// Copies a drag across the diff in `src` drawn `width` wide, from the
+/// start of the first line's text in `layout` (`md-diff-unified` or
+/// `md-diff-split`) to the end of the last's.
+fn copied_diff(src: &str, width: f32, layout: &str) -> String {
+	let (mut doc, md) = mount_driver(src);
+	let errors = doc.add_sheet("select.css", ".md{user-select:text}");
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.set_viewport(width, 600.0, 1.0);
+	doc.update(0.0);
+	let shown = with_class(&doc, md, layout)[0];
+	let lines = with_class(&doc, shown, "md-dt");
+	let (first, last) = (doc.rect(lines[0]).raw(), doc.rect(lines[lines.len() - 1]).raw());
+	assert!(first.w > 0.0 && last.w > 0.0, "{layout} is drawn at {width}px");
+	let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+	let (x, y) = (first.x + 1.0, first.y + first.h / 2.0);
+	doc.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	let (x, y) = (last.x + last.w - 1.0, last.y + last.h / 2.0);
+	doc.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+	doc.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+	selection_text(&doc)
+}
+
+/// A drag across a diff's lines copies their code: no line numbers and no
+/// `+`/`-` signs, each line's indentation kept on its line and a blank line
+/// kept as one.
+#[test]
+fn selected_diff_lines_copy_without_numbers_or_signs() {
+	let src = "```diff a.rs\n@@ -1,4 +1,4 @@\n fn f() {\n-\told();\n+\tnew();\n \n }\n```";
+	assert_eq!(copied_diff(src, 400.0, "md-diff-unified"), "fn f() {\n\told();\n\tnew();\n\n}");
+}
+
+/// Side by side, each side of a row copies as a line of its own, a blank
+/// context line kept and a side without a line adding none.
+#[test]
+fn selected_split_diff_lines_copy_each_side_as_a_line() {
+	let src =
+		"```diff a.rs\n@@ -1,4 +1,5 @@\n a();\n-\told();\n+\tnew();\n \n+\tmore();\n b();\n```";
+	assert_eq!(
+		copied_diff(src, 1200.0, "md-diff-split"),
+		"a();\na();\n\told();\n\tnew();\n\n\n\tmore();\nb();\nb();"
+	);
 }
 
 #[test]
@@ -1012,6 +1177,61 @@ d(x,y) = d(y,x)
 	handle.set_streaming(false);
 	handle.set_source(&mut doc, &format!("{open}\n```"));
 	assert_eq!(with_class(&doc, handle.root, "sfig").len(), 1, "closed: a figure");
+}
+
+#[test]
+fn streamed_svg_keeps_its_ink_through_new_lines_cards_and_the_final_frame() {
+	let gpu = Gpu::new().expect("GPU");
+	let mut renderer = Renderer::new(&gpu);
+	let mut doc = Document::new();
+	setup(&mut doc);
+	let body = doc.body();
+	let mut source = String::from(
+		"::::cards\n:::card First\n  ```svg\n  <svg viewBox=\"0 0 80 40\"><rect x=\"5\" y=\"15\" \
+		 width=\"70\" height=\"10\" fill=\"lime\"/>",
+	);
+	let mut view = MarkdownView::default()
+		.streaming(true)
+		.source(&source)
+		.mount(&mut doc, body);
+	// Get the first line on screen. The next indented line forces Markdown
+	// to join slices instead of borrowing the entire SVG from its source.
+	for now in [0.0, 16.0] {
+		doc.update(now);
+		doc.scene(&gpu, &mut renderer);
+		settle_figures();
+	}
+	let mut now = 500.0;
+	for delta in [
+		"\n",
+		"  <line x1=\"5\" y1=\"30\"",
+		" x2=\"75\" y2=\"30\" stroke=\"blue\" stroke-width=\"4\"/>",
+		"\n  <rect width=\"50\"",
+		" height=\"10\"/>",
+		"\n</svg>\n```\n:::\n:::card Second\n```svg\n<svg viewBox=\"0 0 80 40\">",
+		"<rect wid",
+		"th=\"40\" height=\"40\"/>",
+		"</svg>\n```\n:::\n::::",
+		"",
+	] {
+		source.push_str(delta);
+		view.set_streaming(!delta.is_empty());
+		view.set_source(&mut doc, &source);
+		// Check the first paint after each append, not a settled capture.
+		now += 100.0;
+		doc.update(now);
+		let first = with_class(&doc, view.root, "md-card")[0];
+		let center = doc
+			.rect(with_class(&doc, first, "sfig-body")[0])
+			.raw()
+			.center();
+		doc.scene(&gpu, &mut renderer);
+		let (scene, fonts) = doc.last_frame();
+		let image = renderer.render_to_image(&gpu, scene, fonts, 800, 600, 1.0, Rgba::WHITE);
+		let pixel = image.pixel(center.x as u32, center.y as u32);
+		assert!(pixel.0[1] > 240 && pixel.0[0] < 15, "after {delta:?}: {pixel:?}");
+		settle_figures();
+	}
 }
 
 #[test]

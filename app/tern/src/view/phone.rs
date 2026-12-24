@@ -1750,8 +1750,7 @@ fn show_tab(app: &mut Tern, index: usize) {
 fn new_tab_in(app: &mut Tern, id: u64) {
 	close(app);
 	app.session.switch_space(id);
-	app.session.new_tab();
-	app.render();
+	Command::NewTab.run(app);
 }
 
 /// Opens the drawer, or closes it when open.

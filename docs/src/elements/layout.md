@@ -702,17 +702,17 @@ it under Tern's thin overlay scrollbar. A `max.h` on any other node clips what r
 
 Two behaviours make it a message scroller too. `stick = "end"` keeps it at its end while content grows, whether
 children arrive or the last one streams (a `text` [append](text.md#text-kinds-and-text-ops)), until the user scrolls
-up; then a floating **↓ N new** pill counts the children that arrived out of sight and jumps back, following the end
-again. `variant = "fade"` fades the edges where content continues and counts what is left below on a **N more ↓**
-chip.
+up or opens a fold that runs past the end; then a floating **↓ N new** pill counts the children that arrived out of
+sight and jumps back, following the end again. `variant = "fade"` fades the edges where content continues and counts
+what is left below on a **N more ↓** chip.
 
 **Build it:** `tern.ui.node("scroll", { stick = "end", max = { h = "14lines" } }, children)` (no dedicated builder).
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `variant` | `"bar"` \| `"fade"` | `"bar"` | The look (below). Other values read as `bar` |
-| `stick` | `"end"` | none | Keep to the end while content grows, until the user scrolls up from it; then show the **↓ N new** pill |
-| `pinned` | boolean | `true` with `stick` | Whether a stuck view follows its end. The user's scrolling changes it locally; a value that changes from the one last drawn wins (`false` opens a log at its start, still offering the pill) |
+| `stick` | `"end"` | none | Keep to the end while content grows, until the user scrolls up from it or opens a fold in it; then show the **↓ N new** pill. After a fold has settled with the end in view, the view keeps to the end again |
+| `pinned` | boolean | `true` with `stick` | Whether a stuck view follows its end. The user's scrolling, or opening a fold, changes it locally; a value that changes from the one last drawn wins (`false` opens a log at its start, still offering the pill) |
 | `bar` | `"auto"` \| `"always"` | `"auto"` | When the thumb shows: while the user scrolls (not for a `scroll` op), as the pointer comes in and once when there first is something to scroll, or always while there is something to scroll |
 | `gap` | `"none"` \| `"xs"` \| `"sm"` \| `"md"` \| `"lg"` | `"none"` | Space between the children, as a [`col`](#col)'s |
 | `noun` | string or `{ string, string }` | none | What the counts name: `"line"` (plural with an `s`) or `{ "entry", "entries" }`: "4 more lines", "2 new entries". Without it: "4 more", "2 new" |
@@ -729,10 +729,11 @@ flex props.
 
 `stick = "end"` works with either variant. While pinned, the view takes every new child and every growth of the last
 one (streamed `text` appends) without moving off its end. Scrolling up lets go; scrolling back to the end, a click on
-the pill, or the program's `scroll` op to `"end"` pins it again. While let go, the pill reads **↓ N new** with the
-number of children that arrived below and have not been in view yet (it goes down as the user scrolls over them), or
-shows a round arrow alone when nothing new came; the bottom edge fades under it. With `fade`, the pill stands in for
-the chip.
+the pill, or the program's `scroll` op to `"end"` pins it again. A fold the user opens also lets go, so its heading
+stays where it was clicked; once the fold has settled, the view is pinned again if the end is in view. A fold the
+program opens does not let go. While let go, the pill reads **↓ N new** with the number of children that arrived below
+and have not been in view yet (it goes down as the user scrolls over them), or shows a round arrow alone when nothing
+new came; the bottom edge fades under it. With `fade`, the pill stands in for the chip.
 
 ```lua
 local ui = tern.ui

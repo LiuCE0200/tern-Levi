@@ -3,9 +3,12 @@
 //! shown until a window installs its own, and `NSImage`s from RGBA
 //! [`Image`]s.
 
-#[cfg(feature = "tray")]
-use std::cell::RefCell;
-use std::{cell::OnceCell, ffi::CString, mem::ManuallyDrop};
+use std::{
+	cell::{OnceCell, RefCell},
+	ffi::CString,
+	mem::ManuallyDrop,
+	rc::Rc,
+};
 
 use objc2::{
 	AnyThread, ClassType, MainThreadMarker, MainThreadOnly,
@@ -15,15 +18,17 @@ use objc2::{
 };
 use objc2_app_kit::{
 	NSApplication, NSBitmapFormat, NSBitmapImageRep, NSColorSpace, NSControlStateValueOff,
-	NSControlStateValueOn, NSDeviceRGBColorSpace, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem,
+	NSControlStateValueOn, NSDeviceRGBColorSpace, NSEvent, NSEventModifierFlags, NSImage, NSMenu,
+	NSMenuItem,
 };
 use objc2_foundation::{NSObjectProtocol, NSProcessInfo, NSSize, NSString};
 
 #[cfg(feature = "share")]
 use super::share;
-use super::view::StencilView;
+use super::{input::key_event, view::StencilView};
 use crate::{
-	Image, Keymap, Menu, Role,
+	Accelerator, Event, Image, Keymap, Menu, Role,
+	input::latin_key,
 	menu::{self, Branch, BranchKind, Command, Entry, Item, Target},
 };
 
@@ -56,6 +61,8 @@ pub struct Built {
 	help:     Option<Retained<NSMenu>>,
 	/// Its Services menu ([`BranchKind::Services`]).
 	services: Option<Retained<NSMenu>>,
+	/// The shortcuts the app gave its items.
+	keys:     Rc<[Accelerator]>,
 }
 
 impl Built {
@@ -63,8 +70,13 @@ impl Built {
 	/// without one).
 	pub fn new(mtm: MainThreadMarker, menu: &Menu, view: Option<&StencilView>, mode: Mode) -> Self {
 		let entries = menu::resolve(menu, Target::Mac, &app_name());
-		let mut built =
-			Self { menu: new_menu(mtm, ""), windows: None, help: None, services: None };
+		let mut built = Self {
+			menu:     new_menu(mtm, ""),
+			windows:  None,
+			help:     None,
+			services: None,
+			keys:     menu::accelerators(&entries).into(),
+		};
 		let root = built.menu.clone();
 		built.fill(mtm, &root, &entries, view, mode);
 		built
@@ -80,6 +92,7 @@ impl Built {
 		if let Some(services) = &self.services {
 			app.setServicesMenu(Some(services));
 		}
+		BAR_KEYS.set(Rc::clone(&self.keys));
 	}
 
 	/// Whether it is the application's menu bar.
@@ -142,6 +155,9 @@ thread_local! {
 	/// with it.
 	static STANDARD: ManuallyDrop<OnceCell<Built>> = const { ManuallyDrop::new(OnceCell::new()) };
 
+	/// The shortcuts the app gave the items of the installed menu bar.
+	static BAR_KEYS: RefCell<Rc<[Accelerator]>> = RefCell::new(Rc::default());
+
 	/// The Dock menu.
 	#[cfg(feature = "tray")]
 	static DOCK: ManuallyDrop<RefCell<Option<DockMenu>>> =
@@ -164,6 +180,29 @@ pub fn install_standard(mtm: MainThreadMarker) {
 			.get_or_init(|| Built::new(mtm, &Menu::standard(), None, Mode::Direct))
 			.install(mtm);
 	});
+}
+
+/// Performs the menu bar item whose key equivalent key-down `event` is,
+/// unless the app gave an item those keys itself; whether one took it.
+///
+/// What is left are the system's items (Window › Move & Resize) and the
+/// shortcuts the user set in System Settings, which the app cannot know.
+/// AppKit matches them, as only it tells the 🌐 key from the function flag
+/// every arrow key carries.
+pub fn perform_system_key(mtm: MainThreadMarker, event: &NSEvent) -> bool {
+	let Event::Key { key, code, mods, .. } = key_event(event, true) else {
+		return false;
+	};
+	let key = latin_key(key, code);
+	let own = BAR_KEYS.with_borrow(|keys| {
+		keys
+			.iter()
+			.any(|keys| keys.matches(key, mods, Keymap::Apple))
+	});
+	!own
+		&& NSApplication::sharedApplication(mtm)
+			.mainMenu()
+			.is_some_and(|bar| bar.performKeyEquivalent(event))
 }
 
 /// Sets (`Some`) the Dock menu on behalf of `view`, or clears it (`None`)

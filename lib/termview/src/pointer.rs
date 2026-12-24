@@ -136,12 +136,13 @@ const fn mouse_button(button: PointerButton) -> MouseButton {
 /// Press on the grid: focuses it; reports the press to a program tracking
 /// the mouse (unless shift is held), opens a URL on ⌘-click, else the
 /// primary button selects (double-click: word, triple: line, shift:
-/// extend), the secondary opens the context menu (on Windows, pastes
-/// unless Shift is down or there's a selection or link), the middle button
+/// extend), the secondary opens the context menu (on Windows, pastes when
+/// there is no selection or link or opens the context menu per
+/// [`Options::right_click`]; Shift always opens the menu), the middle button
 /// pastes the primary selection and the Back side button goes back
-/// ([`TermAction::Back`]). On surface content the secondary opens the
-/// context menu, the middle button pastes and Back goes back too (a node
-/// with its own `menu` actions stopped the press before it got here).
+/// ([`TermAction::Back`]). On surface content the secondary opens the context
+/// menu, the middle button pastes and Back goes back too (a node with its own
+/// `menu` actions stopped the press before it got here).
 pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	// A native field embedded in a surface owns its text and gestures.
 	let focus = doc.input().press_focus();
@@ -321,6 +322,16 @@ pub fn secondary(ev: &Event) -> bool {
 			&& ev.mods.secondary)
 }
 
+/// Context menu payload for a secondary press at grid range `at`.
+fn grid_menu(screen: &stencil_term::Screen, at: (i64, u16)) -> Pressed {
+	let selected = screen.selection_text().is_some_and(|t| !t.is_empty());
+	Pressed::Menu {
+		selected,
+		link: screen.url_at_range(at.0, at.1),
+		selection_url: screen.selection_url(),
+	}
+}
+
 /// [`pointerdown`] on a borrowed grid; `plain`: [`TermPolicy::plain_links`].
 fn grid_press(
 	ui: &mut Document,
@@ -356,15 +367,22 @@ fn grid_press(
 	{
 		grid.mouse.marker = Some(at.0);
 	}
-	// Windows Terminal's right-click paste, including CLI programs that
-	// track the mouse. Shift+right-click still opens the terminal menu.
+	// On Windows, a plain right-click over cells either pastes from the
+	// clipboard (matching Windows Terminal, unless there's a selection or
+	// link) or opens the context menu, ahead of terminal mouse reporting.
+	// Shift+right-click always opens the context menu.
 	if grid.options.keyboard == Keyboard::Windows
 		&& ev.button == PointerButton::Secondary
 		&& ev.mods == Modifiers::default()
-		&& !term.screen().has_selection()
-		&& term.screen().url_at_range(at.0, at.1).is_none()
 	{
-		return Pressed::Paste;
+		match grid.options.right_click {
+			RightClick::Paste => {
+				if !term.screen().has_selection() && term.screen().url_at_range(at.0, at.1).is_none() {
+					return Pressed::Paste;
+				}
+			},
+			RightClick::Menu => return grid_menu(term.screen(), at),
+		}
 	}
 	if reporting
 		&& !ev.mods.shift
@@ -386,13 +404,7 @@ fn grid_press(
 		}
 	}
 	if secondary(ev) {
-		let screen = term.screen();
-		let selected = screen.selection_text().is_some_and(|t| !t.is_empty());
-		return Pressed::Menu {
-			selected,
-			link: screen.url_at_range(at.0, at.1),
-			selection_url: screen.selection_url(),
-		};
+		return grid_menu(term.screen(), at);
 	}
 	match ev.button {
 		PointerButton::Primary => {},
@@ -620,7 +632,7 @@ fn link_title(url: &str, plain: bool) -> String {
 	if plain {
 		return url.to_owned();
 	}
-	match Keymap::HOST {
+	match stencil_kit::shortcut_keymap() {
 		Keymap::Apple => stencil_i18n::tr!("link.open_command", url = url),
 		Keymap::Pc => stencil_i18n::tr!("link.open_control", url = url),
 	}

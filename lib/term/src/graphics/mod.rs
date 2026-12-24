@@ -1054,6 +1054,9 @@ impl Graphics {
 			self.loading.completed = false;
 			return false;
 		}
+		// A file or shared memory object may run past the image: macOS rounds
+		// an object up to whole pages.
+		self.loading.buf.truncate(self.loading.data_size);
 		true
 	}
 
@@ -3257,6 +3260,21 @@ mod tests {
 		assert_eq!(image.pixels.as_slice(), data);
 		assert_eq!(image.pixels.as_ptr(), buffer, "the buffer never moved");
 		assert_eq!(image.pixels.capacity(), data.len(), "the buffer never grew");
+	}
+
+	// macOS rounds a shared memory object up to whole pages.
+	#[cfg(unix)]
+	#[test]
+	fn shared_memory_padding_is_not_part_of_the_image() {
+		let mut game = Graphics::new();
+		let data = rgba(2, 2);
+		let mut object = data.clone();
+		object.resize(data.len() + 100, 0);
+		let name = format!("/stencil-pad-{}", std::process::id());
+		media::write_shm(&name, &object).expect("a shared memory object");
+		let outcome = send(&mut game, &ctx(), "a=t,t=s,f=32,i=1,s=2,v=2", name.as_bytes());
+		assert_eq!(reply(&outcome), "\u{1b}_Gi=1;OK\u{1b}\\");
+		assert_eq!(pixels(&game, 1), data);
 	}
 
 	#[test]

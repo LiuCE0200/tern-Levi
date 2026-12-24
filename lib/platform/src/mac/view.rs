@@ -58,7 +58,7 @@ use super::{
 use crate::Tray;
 use crate::{
 	App, Chrome, Cursor, DRect, DSize, DVec2, Decorations, DragData, DragOps, DropOp, EditCommand,
-	Event, FrameTime, Image, Key, Menu, Modifiers, Pointer, PointerButton, Vec2,
+	Event, FrameTime, Image, Key, Menu, Modifiers, Pointer, PointerButton, PowerEvent, Vec2,
 	input::utf16_to_byte,
 };
 
@@ -280,6 +280,12 @@ pub struct ViewIvars {
 	/// Key-down already delivered from `performKeyEquivalent:` that AppKit
 	/// will re-send to `keyDown:`.
 	passed_equivalent: RefCell<Option<Retained<NSEvent>>>,
+	/// The key-down being dispatched is `performKeyEquivalent:`'s, which
+	/// the menu bar gets next.
+	menus_next: Cell<bool>,
+	/// The app held that key-down for the menu bar
+	/// ([`Host::hold_key`](crate::Host::hold_key)).
+	key_held: Cell<bool>,
 	/// The visible-rect tracking area is installed for the view's lifetime.
 	tracking_installed: Cell<bool>,
 	/// Requested cursor.
@@ -406,6 +412,8 @@ impl ViewIvars {
 			timer_deadline: Cell::new(0.0),
 			current_event: RefCell::new(None),
 			passed_equivalent: RefCell::new(None),
+			menus_next: Cell::new(false),
+			key_held: Cell::new(false),
 			tracking_installed: Cell::new(false),
 			cursor: Cell::new(Cursor::Default),
 			applied_cursor: Cell::new(None),
@@ -754,7 +762,16 @@ define_class!(
 			// AppKit may ask again for the same key-down (unclaimed ⌘ keys come
 			// back up to three times); the app sees it once.
 			if !self.passed_equivalent(event) && event.modifierFlags().intersects(equivalent) {
-				if self.dispatch_ns(event, key_event(event, true)) {
+				iv.menus_next.set(true);
+				let consumed = self.dispatch_ns(event, key_event(event, true));
+				iv.menus_next.set(false);
+				// Asked here rather than by returning NO: AppKit also
+				// performs the items whose keys are the app's own.
+				if iv.key_held.take() {
+					let claimed = menu::perform_system_key(self.mtm(), event);
+					return Bool::new(claimed || self.dispatch_ns(event, Event::KeyUnclaimed));
+				}
+				if consumed {
 					return Bool::YES;
 				}
 				// Unconsumed: menus get it next; if nothing claims it AppKit
@@ -1557,9 +1574,9 @@ impl StencilView {
 	}
 
 	/// The window moved to another screen: its clock takes the cap the app
-	/// asked for there, or runs at that display's own rate. The display link
-	/// follows the window's screen by itself; the timer standing in for one
-	/// (macOS 13) starts again at the new screen's rate.
+	/// asked for there, or runs at that display's own rate. Its display link
+	/// is rebuilt for the new screen; the timer standing in for one (macOS
+	/// 13) starts again at the new screen's rate.
 	pub(crate) fn screen_changed(&self) {
 		let iv = self.ivars();
 		let hz = self.screen_hz();
@@ -1585,6 +1602,7 @@ impl StencilView {
 				self.pause_clock(false);
 			}
 		}
+		self.rebuild_display_link();
 		self.apply_frame_rate();
 		// Moving between displays need not change the backing *size*. The
 		// old display may still be scanning out buffers from this window.
@@ -2225,6 +2243,17 @@ impl StencilView {
 		false
 	}
 
+	/// See [`Host::menus_next`](crate::Host::menus_next).
+	pub(crate) fn menus_next(&self) -> bool {
+		self.ivars().menus_next.get()
+	}
+
+	/// See [`Host::hold_key`](crate::Host::hold_key); nothing outside a
+	/// key-down the menu bar gets next.
+	pub(crate) fn hold_key(&self) {
+		self.ivars().key_held.set(self.menus_next());
+	}
+
 	/// Whether `event` is the key-down `performKeyEquivalent:` already
 	/// delivered unconsumed. AppKit hands the same key-down to
 	/// `performKeyEquivalent:` and `keyDown:` as different `NSEvent` objects,
@@ -2349,6 +2378,35 @@ impl StencilView {
 			Clock::Timer { timer, interval, paused: Cell::new(true), next: Cell::new(0.0) }
 		};
 		self.ivars().clock.replace(Some(clock));
+	}
+
+	/// Replaces the display link with one on the window's current display,
+	/// keeping whether the clock ran. macOS discards the display object a
+	/// `CADisplayLink` was made for when a display sleeps and wakes (or
+	/// reconnects) under the same display ID, leaving the link unpaused but
+	/// silent; only a new link binds to the live display. No-op for the timer
+	/// (macOS 13) or a detached view.
+	pub(crate) fn rebuild_display_link(&self) {
+		let iv = self.ivars();
+		let Some(old) = iv.clock.borrow_mut().take() else {
+			return;
+		};
+		let paused = match &old {
+			Clock::Link(link) => Some(link.isPaused()),
+			Clock::Timer { .. } => None,
+		};
+		let Some(paused) = paused else {
+			iv.clock.replace(Some(old));
+			return;
+		};
+		// AppKit may re-enter the view while making the link; the clock stays
+		// empty until the new one is ready, so re-entrant calls stay out.
+		old.invalidate();
+		self.start_clock();
+		if !paused || iv.frame_requested.get() {
+			self.pause_clock(false);
+		}
+		self.apply_frame_rate();
 	}
 
 	/// Display-link tick: starts the next refresh interval and runs one
@@ -2599,6 +2657,16 @@ impl StencilView {
 			iv.queued.borrow_mut().push(Queued::Event(event));
 			return false;
 		};
+		// Display sleep or reconnection can leave the link on a display macOS
+		// discarded; rebuild it when the system reports the display back,
+		// whether or not an occlusion change follows.
+		if matches!(
+			&event,
+			Event::Power(PowerEvent::Resume | PowerEvent::DisplayWake | PowerEvent::Unlock)
+				| Event::DisplaysChanged
+		) {
+			self.rebuild_display_link();
+		}
 		let callback = crate::window_commands::Callback::enter();
 		// A page its WPE engine failed opens again, or moves to WKWebView:
 		// the app never hears of it.

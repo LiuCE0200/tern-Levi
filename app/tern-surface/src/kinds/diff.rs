@@ -58,7 +58,7 @@ use std::{
 	rc::Rc,
 };
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Spans};
 use stencil_i18n::tr;
@@ -66,13 +66,13 @@ use stencil_term::{
 	Node,
 	surface::{Derived, EpochId, InstanceUid},
 };
-use stencil_ui::{Document, Event, EventKind, NodeId, ScrollBlock, Tag, css::Length, gfx};
+use stencil_ui::{Document, Event, EventKind, NodeId, Tag, css::Length, gfx};
 
 use crate::{
 	find::Query,
 	kinds::code::{self, Hl, Lit},
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{self, Cx, FitWhen, Mounted, Pass, State},
 };
 
 /// The vertical margins (CSS px) of a fold row (`.sf-dsep`), for row
@@ -543,6 +543,8 @@ struct DiffState {
 	/// The rows mounted, in item order (`window`): what each shows (in the
 	/// model's line indices) and its element.
 	rows:     Vec<(Line, NodeId)>,
+	/// The node's `actions.line`; `None`: lines are not clickable.
+	line_act: Option<String>,
 }
 
 /// What a row's height estimate reads ([`DiffState::estimate`]), in
@@ -612,6 +614,7 @@ impl DiffState {
 					same.then_some(line)
 				},
 				Line::One(class, side, i) => map(side, i).map(|n| Line::One(class, side, n)),
+				Line::Ctx(o, n) => map(0, o).zip(map(1, n)).map(|(o, n)| Line::Ctx(o, n)),
 				Line::Pair(change, o, n) => match (o.map(|o| map(0, o)), n.map(|n| map(1, n))) {
 					(Some(None), _) | (_, Some(None)) => None,
 					(o, n) => Some(Line::Pair(change, o.flatten(), n.flatten())),
@@ -663,12 +666,12 @@ impl DiffState {
 						0.0
 					};
 			},
-			Line::One(..) | Line::ReviewCtx(..) | Line::Pair(..)
+			Line::One(..) | Line::Ctx(..) | Line::ReviewCtx(..) | Line::Pair(..)
 				if g.width <= 0.0 || g.cell <= 0.0 =>
 			{
 				1
 			},
-			Line::One(..) | Line::ReviewCtx(..) | Line::Pair(..) => {
+			Line::One(..) | Line::Ctx(..) | Line::ReviewCtx(..) | Line::Pair(..) => {
 				let halves = if matches!(line, Line::Pair(..)) {
 					2.0
 				} else {
@@ -792,7 +795,7 @@ impl DiffState {
 					continue;
 				},
 				Line::One(_, side, k) => Rc::from(code::drawn(&m.sides[side][k].text)),
-				Line::ReviewCtx(_, k) => Rc::from(code::drawn(&m.sides[1][k].text)),
+				Line::Ctx(_, k) | Line::ReviewCtx(_, k) => Rc::from(code::drawn(&m.sides[1][k].text)),
 				Line::Pair(_, a, b) => match (a, b) {
 					(Some(a), Some(b)) => Rc::from(format!(
 						"{}\n{}",
@@ -1002,8 +1005,12 @@ enum Line {
 	Empty,
 	/// Hunk `n`'s fold row.
 	Sep(usize),
-	/// Unified: line `.2` of side `.1`, class `.0` (`ctx`, `del`, `add`).
+	/// Unified: line `.2` of side `.1`, class `.0` (`del`, `add`; a
+	/// [`Line::Ctx`] draws as `ctx`).
 	One(&'static str, usize, usize),
+	/// Unified: a context line, old `.0` and new `.1`, numbered by its new
+	/// line.
+	Ctx(usize, usize),
 	/// Split: the old and new halves (`None`: the blank side), a change
 	/// (`del` | `add`) or context.
 	Pair(bool, Option<usize>, Option<usize>),
@@ -1018,7 +1025,7 @@ impl Line {
 			Self::Empty => 0,
 			Self::Sep(k) => KEY_SEP | k as u64,
 			Self::Header(k) => (1 << 58) | k as u64,
-			Self::ReviewCtx(_, n) => KEY_ONE | (1 << 40) | n as u64,
+			Self::Ctx(_, n) | Self::ReviewCtx(_, n) => KEY_ONE | (1 << 40) | n as u64,
 			Self::One(_, side, i) => KEY_ONE | ((side as u64) << 40) | i as u64,
 			Self::Pair(change, o, n) => {
 				KEY_PAIR | if change { KEY_CHANGE } else { 0 } | (at(o) << 29) | at(n)
@@ -1030,7 +1037,7 @@ impl Line {
 	fn lines(self) -> [Option<(usize, usize)>; 2] {
 		match self {
 			Self::Empty | Self::Sep(_) | Self::Header(_) => [None, None],
-			Self::ReviewCtx(_, n) => [Some((1, n)), None],
+			Self::Ctx(_, n) | Self::ReviewCtx(_, n) => [Some((1, n)), None],
 			Self::One(_, side, i) => [Some((side, i)), None],
 			Self::Pair(_, o, n) => [o.map(|o| (0, o)), n.map(|n| (1, n))],
 		}
@@ -1071,7 +1078,7 @@ fn lines(model: &Model, split: bool) -> Vec<Line> {
 			},
 			Vis::Line { row, side } => match (*rows.get(row)?, side) {
 				(Row::Ctx(o, n), _) if !model.headers.is_empty() => Some(Line::ReviewCtx(o, n)),
-				(Row::Ctx(_, n), _) => Some(Line::One("ctx", 1, n)),
+				(Row::Ctx(o, n), _) => Some(Line::Ctx(o, n)),
 				(Row::Change(Some(o), _), Side::Old) => Some(Line::One("del", 0, o)),
 				(Row::Change(_, Some(n)), Side::New) => Some(Line::One("add", 1, n)),
 				_ => None,
@@ -1124,6 +1131,7 @@ fn build_row(ui: &mut stencil_ui::Document, m: &mut Model, line: Line, look: Loo
 			r
 		},
 		Line::Sep(h) => sep(ui, m.gaps[h], &m.heads[h]),
+		Line::Ctx(_, n) => build_row(ui, m, Line::One("ctx", 1, n), look),
 		Line::One(class, side, i) => {
 			let r = row(ui, "sf-dl");
 			ui.add_class(r, class);
@@ -1243,6 +1251,11 @@ fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	}
 	s.epoch = Some(epoch);
 	s.stale |= new_revision;
+	s.line_act = p
+		.obj("actions")
+		.and_then(|a| a.str("line"))
+		.map(str::to_owned);
+	ui.toggle_class(root, "sf-line-act", s.line_act.is_some());
 	let dom = *s.dom.get_or_insert_with(|| build(ui, root));
 	cx.st.track_items(dom.body);
 	let (text, hunks) = (p.str("text"), p.get("hunks").filter(|h| h.is_array()));
@@ -1361,10 +1374,77 @@ fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 				pan(ui, m.el, m.state::<DiffState>(), ev);
 			}
 		});
+		// Captured: a line's action goes ahead of the diff's own `click`.
+		let key = node.id().to_owned();
+		cx.on_capture(root, EventKind::Click, move |st: &mut State, ui, ev| {
+			let opted = st
+				.nodes
+				.get_mut(&key)
+				.is_some_and(|m| m.state::<DiffState>().line_act.is_some());
+			if !opted || st.link_click(ui, ev).is_some() || view::click_selected(ui) {
+				return;
+			}
+			let Some(m) = st.nodes.get_mut(&key) else {
+				return;
+			};
+			let root = m.el;
+			let Some((act, fields)) = line_click(ui, root, m.state::<DiffState>(), ev) else {
+				return;
+			};
+			ev.stop();
+			view::queue_line(st, ui, &key, &act, fields, ev.mods);
+		});
 	}
 	if let Some(epoch) = started {
 		code::poll::<DiffState>(cx.ui, Rc::downgrade(cx.rc), root, node.id().to_owned(), epoch);
 	}
+}
+
+/// The `actions.line` act and the line fields (`side`, `old`, `new`) of a
+/// click on a line (`docs/src/elements/text.md`). `None` off a line, on a
+/// blank split half, or without `actions.line`.
+fn line_click(
+	ui: &Document,
+	root: NodeId,
+	s: &DiffState,
+	ev: &Event,
+) -> Option<(String, Map<String, Value>)> {
+	let act = s.line_act.as_ref()?;
+	let dl = ui
+		.inclusive_ancestors(ev.target)
+		.take_while(|&n| n != root)
+		.find(|&n| ui.has_class(n, "sf-dl"))?;
+	if ui.has_class(dl, "nil") {
+		return None;
+	}
+	let (row, half) = if ui.has_class(dl, "half") {
+		let row = ui.parent(dl)?;
+		(row, ui.children(row).iter().position(|&c| c == dl))
+	} else {
+		(dl, None)
+	};
+	let line = s.rows.iter().find(|&&(_, n)| n == row)?.0;
+	let num = |side: usize, i: usize| s.model.sides[side][i].num;
+	let (side, old, new) = match (line, half) {
+		(Line::One(_, 0, o), _) => ("old", Some(num(0, o)), None),
+		(Line::One(_, _, n), _) => ("new", None, Some(num(1, n))),
+		(Line::Ctx(o, n) | Line::ReviewCtx(o, n), _) => ("new", Some(num(0, o)), Some(num(1, n))),
+		(Line::Pair(false, Some(o), Some(n)), Some(h)) => {
+			(if h == 0 { "old" } else { "new" }, Some(num(0, o)), Some(num(1, n)))
+		},
+		(Line::Pair(true, Some(o), _), Some(0)) => ("old", Some(num(0, o)), None),
+		(Line::Pair(true, _, Some(n)), Some(1)) => ("new", None, Some(num(1, n))),
+		_ => return None,
+	};
+	let mut fields = Map::new();
+	fields.insert("side".into(), side.into());
+	if let Some(old) = old {
+		fields.insert("old".into(), old.into());
+	}
+	if let Some(new) = new {
+		fields.insert("new".into(), new.into());
+	}
+	Some((act.clone(), fields))
 }
 
 /// The cells `text` takes, a tab advancing to the next stop of every `tab`.
@@ -1490,7 +1570,7 @@ pub fn mount_patch(
 	}
 }
 
-/// A frozen patch in a local review. It shares the transcript's word
+/// One file's frozen patch in a local review. It shares the transcript's word
 /// emphasis, hunk layout and virtual rows, but never looks up a program node.
 pub(crate) struct RecordedDiff {
 	root:    NodeId,
@@ -1502,57 +1582,36 @@ pub(crate) struct RecordedDiff {
 }
 
 impl RecordedDiff {
-	/// Mounts a persistent row container, even while the selected file is empty.
-	pub(crate) fn new(cx: &mut Cx<'_>, root: NodeId) -> Self {
+	/// Mounts the row container of the file at `path`, changed by `hunks`,
+	/// into `root` and starts its highlight; [`Self::fit`] mounts the rows.
+	pub(crate) fn new(cx: &mut Cx<'_>, root: NodeId, path: &str, hunks: &[Hunk]) -> Self {
 		let dom = build(cx.ui, root);
 		cx.st.track_items(dom.body);
+		let model = Model::build(hunks, true);
+		let hl = (!model.headers.is_empty()).then(|| model.highlight(Grammar::Path(path.to_owned())));
 		Self {
 			root,
 			dom,
 			data: DiffState {
 				dom: Some(dom),
+				model,
+				hl,
 				wrap: Some(true),
 				epoch: Some(EpochId::new(InstanceUid::fresh(), 0)),
+				stale: true,
 				..Default::default()
 			},
 			anchors: Vec::new(),
 		}
 	}
 
-	/// Replaces only the selected file's model; no other file mounts rows.
-	pub(crate) fn select(&mut self, ui: &mut Document, path: &str, hunks: &[Hunk]) {
-		let s = &mut self.data;
-		s.discard(ui);
-		// The next revision of this review's model; a fresh identity when
-		// there is none to follow (or the sequence ran out), so the old
-		// layout can never index the new model.
-		s.epoch = Some(
-			s.epoch
-				.and_then(EpochId::next)
-				.unwrap_or_else(|| EpochId::new(InstanceUid::fresh(), 0)),
-		);
-		s.layout.clear();
-		self.anchors.clear();
-		s.model = Model::build(hunks, true);
-		s.hl =
-			(!s.model.headers.is_empty()).then(|| s.model.highlight(Grammar::Path(path.to_owned())));
-		ui.clear_items(self.dom.body);
-	}
-
 	pub(crate) fn highlight_pending(&self) -> bool {
 		self.data.hl.as_ref().is_some_and(Hl::running)
 	}
 
-	pub(crate) fn count(&self) -> usize {
-		self.data.model.headers.len()
-	}
-
-	pub(crate) fn current(&self) -> usize {
-		self.data.model.current
-	}
-
-	fn current_hunk(&mut self, ui: &mut Document, hunk: usize) {
-		let old = self.current();
+	/// Marks `hunk`'s header as the current one.
+	pub(crate) fn set_current(&mut self, ui: &mut Document, hunk: usize) {
+		let old = self.data.model.current;
 		if hunk != old {
 			if let Some(el) = self
 				.anchors
@@ -1572,27 +1631,21 @@ impl RecordedDiff {
 		}
 	}
 
-	pub(crate) fn jump(&mut self, ui: &mut Document, viewport: NodeId, hunk: usize) {
-		if let Some(&row) = self.anchors.get(hunk) {
-			self.current_hunk(ui, hunk);
-			// sf-diff clips its rounded transcript frame. It isn't the review's
-			// scroller: the review sheet lets its virtual body overflow into the
-			// viewport.
-			ui.reveal_item_within(self.dom.body, row, viewport, ScrollBlock::Start);
-		}
+	/// Where `hunk`'s header starts (px below the first row): estimated for
+	/// rows never laid out, 0 before the first [`Self::fit`].
+	pub(crate) fn hunk_top(&self, ui: &Document, hunk: usize) -> f32 {
+		self
+			.anchors
+			.get(hunk)
+			.map_or(0.0, |&row| ui.item_top(self.dom.body, row))
 	}
 
-	pub(crate) fn follow_scroll(&mut self, ui: &mut Document) {
-		if !self.anchors.is_empty() {
-			let row = ui.visible_items(self.dom.body).start;
-			self.current_hunk(
-				ui,
-				self
-					.anchors
-					.partition_point(|&i| i <= row)
-					.saturating_sub(1),
-			);
-		}
+	/// The hunk showing `y` px below the first row.
+	pub(crate) fn hunk_at(&self, ui: &Document, y: f32) -> usize {
+		self
+			.anchors
+			.partition_point(|&row| ui.item_top(self.dom.body, row) <= y)
+			.saturating_sub(1)
 	}
 
 	fn index_hunks(&mut self) {
@@ -1605,12 +1658,6 @@ impl RecordedDiff {
 				.enumerate()
 				.filter_map(|(i, row)| matches!(row, Line::Header(_)).then_some(i)),
 		);
-	}
-
-	pub(crate) fn set_layout(&mut self, ui: &mut Document, split: bool) {
-		ui.toggle_class(self.root, "split", split);
-		draw(ui, &mut self.data, self.dom, split);
-		self.index_hunks();
 	}
 
 	/// Follows the selected layout and the viewport; spans land on the same
@@ -1810,13 +1857,13 @@ mod tests {
 		let m = Model::of(&patch.hunks);
 		let unified = super::lines(&m, false);
 		assert!(matches!(unified.as_slice(), [
-			Line::One("ctx", 1, 0),
+			Line::Ctx(0, 0),
 			Line::One("del", 0, 1),
 			Line::One("del", 0, 2),
 			Line::One("add", 1, 1),
-			Line::One("ctx", 1, 2),
+			Line::Ctx(3, 2),
 			Line::Sep(1),
-			Line::One("ctx", 1, 3),
+			Line::Ctx(4, 3),
 			Line::One("add", 1, 4),
 		]));
 		let split = super::lines(&m, true);

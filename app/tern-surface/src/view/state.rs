@@ -223,6 +223,7 @@ impl State {
 			&& self.look.split_diffs == env.split_diffs
 			&& self.look.tab_width == env.tab_width
 			&& (self.look.fold_work, self.look.expand_thoughts) == env.transcript_folds(surface)
+			&& self.look.fold_finished == env.fold_finished
 			&& self.look.wrap_code == env.wrap_code
 			&& self.look.markdown == env.markdown_composer
 			&& self.look.chat == env.chat
@@ -355,8 +356,9 @@ impl State {
 				.chrome
 				.work_review
 				.as_ref()
-				.is_some_and(crate::work_review::Review::highlight_pending)
+				.is_some_and(|review| review.fit_due(ui))
 			&& self.scrolling.pin.is_none()
+			&& self.scrolling.unfold.is_none()
 			&& self.scrolling.hit.is_none()
 			&& self.scrolling.scrolled.is_some()
 			&& !self.composer.bar.due()
@@ -468,11 +470,22 @@ impl State {
 		self.dirty = true;
 	}
 
+	/// The user flips disclosure `id` ([`Self::flip`]): what follows its end
+	/// lets go of it for one that opens ([`Self::folded`]).
+	pub fn toggle(&mut self, ui: &mut stencil_ui::Document, id: &str) -> bool {
+		if !self.flip(ui, id) {
+			return false;
+		}
+		let open = self.nodes.get(id).and_then(kinds::collapsed) == Some(false);
+		self.folded(ui, id, open);
+		true
+	}
+
 	/// Flips the local collapse state of disclosure `id` (card, section,
 	/// tool, agent; the `toggle` action, a head click or a preview button in
 	/// it): updates the DOM, tells the program and asks for a refit. False
 	/// when `id` is not a disclosure, so nothing flipped.
-	pub fn toggle(&mut self, ui: &mut stencil_ui::Document, id: &str) -> bool {
+	pub(crate) fn flip(&mut self, ui: &mut stencil_ui::Document, id: &str) -> bool {
 		let Some(m) = self.nodes.get_mut(id) else {
 			return false;
 		};

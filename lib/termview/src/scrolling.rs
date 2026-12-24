@@ -18,6 +18,35 @@ impl Grid {
 		self.place(ui, term, s);
 	}
 
+	/// Lets go of the content's end with the view where it is, for a fold the
+	/// user opens in a block: what they opened grows below what shows, as if
+	/// they had scrolled there. Wheel travel and glides under way end. A view
+	/// already scrolled back keeps its hold. [`Grid::follow_at_end`] is due
+	/// once the fold has settled.
+	pub fn hold_place(&mut self, ui: &mut Document) {
+		self.scrolling.glide = None;
+		self.scrolling.motion.clear();
+		self.fingers.coast = None;
+		if !self.view.pos.follow {
+			return;
+		}
+		self.view.pos.follow = false;
+		// Without a box there is nothing to hold on: the next layout takes it.
+		if ui.node(self.root).layout().has_box {
+			self.view.spot = self.hold(ui);
+		}
+	}
+
+	/// Follows the content's end again when the view shows it, as scrolling
+	/// there does, once a fold the user flipped has settled; draws when it
+	/// does.
+	pub fn follow_at_end(&mut self, ui: &mut Document, term: &mut Terminal) {
+		if !self.view.pos.follow && self.view.scroll >= self.tail() - 0.5 {
+			self.view.pos.follow = true;
+			self.draw(ui, term);
+		}
+	}
+
 	/// Makes content y `s` (clamped) the viewport's top and draws:
 	/// tail-locked when it reaches the end.
 	///
@@ -75,8 +104,10 @@ impl Grid {
 			return;
 		}
 		self.scrolling.glide = None;
-		let end = self.tail();
 		self.scrolling.motion.clear();
+		// A flick still coasting would scroll back and drop the glide.
+		self.fingers.coast = None;
+		let end = self.tail();
 		self
 			.scrolling
 			.motion
@@ -117,10 +148,14 @@ impl Grid {
 		true
 	}
 
-	/// Folds or unfolds the long command output nearest the view
-	/// ([`stencil_term::Screen::toggle_fold_in_view`]); false when there is
-	/// none.
+	/// Folds or unfolds the output of the command in view its block's Fold
+	/// button would ([`Options::command_blocks`]), else the long command
+	/// output nearest the view ([`stencil_term::Screen::toggle_fold_in_view`]);
+	/// false when there is none.
 	pub fn toggle_fold(&mut self, ui: &mut Document, term: &mut Terminal) -> bool {
+		if self.fold_command(ui, term) {
+			return true;
+		}
 		if !term.screen_mut().toggle_fold_in_view() {
 			return false;
 		}
@@ -128,10 +163,11 @@ impl Grid {
 		true
 	}
 
-	/// Tail-locks the view from the next layout on.
-	pub(super) const fn follow(&mut self) {
+	/// Tail-locks the view from the next layout on, ending a flick's coast.
+	pub(super) fn follow(&mut self) {
 		self.scrolling.motion.clear();
 		self.scrolling.glide = None;
+		self.fingers.coast = None;
 		self.view.pos.follow = true;
 		self.view.spot = None;
 	}

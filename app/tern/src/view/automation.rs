@@ -254,7 +254,7 @@ impl To {
 	/// Whether this answer belongs to the Lua VM being reset.
 	fn owns(&self, lua: &Lua) -> bool {
 		matches!(self, Self::Lua { lua: owner, .. }
-			if owner.current_thread() == lua.current_thread())
+			if owner.weak() == lua.weak())
 	}
 }
 
@@ -1794,5 +1794,15 @@ mod tests {
 		] {
 			assert!(remote_may(name, &op).is_ok(), "{name}");
 		}
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn lua_owner_check_handles_multiple_vms() {
+		let lua_a = Lua::new();
+		let lua_b = Lua::new();
+		let to_a = To::Lua { lua: lua_a.clone(), id: 1 };
+		assert!(to_a.owns(&lua_a));
+		assert!(!to_a.owns(&lua_b));
 	}
 }

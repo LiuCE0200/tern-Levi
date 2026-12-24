@@ -13,7 +13,7 @@ use stencil_settings::settings;
 
 /// The built-in agent ids a custom agent can't take: `stencil_acp`'s built-in
 /// table, which the wasm and iOS builds lack.
-const BUILT_IN: &[&str] = &["claude", "codex", "copilot", "agy"];
+const BUILT_IN: &[&str] = &["claude", "codex", "copilot", "agy", "vibe"];
 
 /// The agents section of `settings.json`: the agents run on the host whose
 /// shell they are typed in, which reads these from its own file, all but the
@@ -47,6 +47,11 @@ pub struct AgentSettings {
 	/// Claude's chat shows its (summarized) thinking.
 	#[side(host)]
 	pub show_claude_thinking:   bool = true,
+	/// The first new ACP chat after a built-in agent was updated shows its
+	/// release notes. Off, nothing is looked up or downloaded for it; the
+	/// chat's `/changelog` still is.
+	#[side(host)]
+	pub whats_new:              bool = true,
 	/// Agent ids that use their own file and terminal tools instead of
 	/// Tern's.
 	#[side(host)]
@@ -568,6 +573,7 @@ mod tests {
 	fn thinking_and_own_tools_default_and_round_trip() {
 		let empty: AgentSettings = serde_json::from_str("{}").unwrap();
 		assert!(empty.show_claude_thinking);
+		assert!(empty.whats_new);
 		assert!(empty.own_tools.is_empty());
 		assert!(empty.notify_needs_attention);
 		assert!(!empty.notify_turn_finished);
@@ -575,10 +581,11 @@ mod tests {
 		assert_eq!(empty, AgentSettings::default());
 
 		let settings: AgentSettings = serde_json::from_str(
-			r#"{"show_claude_thinking": false, "own_tools": ["codex", "my-agent"]}"#,
+			r#"{"show_claude_thinking": false, "whats_new": false, "own_tools": ["codex", "my-agent"]}"#,
 		)
 		.unwrap();
 		assert!(!settings.show_claude_thinking);
+		assert!(!settings.whats_new);
 		assert_eq!(settings.own_tools, ["codex", "my-agent"]);
 		let back: AgentSettings =
 			serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();

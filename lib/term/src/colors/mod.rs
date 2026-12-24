@@ -355,6 +355,8 @@ struct State {
 	dynamic:     [Dyn; 7],
 	/// The live 256-color table.
 	table:       [Rgb8; PALETTE_LEN],
+	/// Indexed colors set by the program, even when equal to the old theme.
+	overridden:  [u64; PALETTE_LEN / u64::BITS as usize],
 	/// Transparent background overrides, per slot.
 	transparent: [Option<TransparentColor>; TRANSPARENT_SLOTS],
 }
@@ -365,7 +367,29 @@ impl State {
 		Self {
 			dynamic:     [Dyn::NotSet; 7],
 			table:       theme.palette,
+			overridden:  [0; PALETTE_LEN / u64::BITS as usize],
 			transparent: [None; TRANSPARENT_SLOTS],
+		}
+	}
+
+	const fn set_indexed(&mut self, index: u8, color: Option<Rgb8>, theme: &Theme) {
+		let i = index as usize;
+		let bits = &mut self.overridden[i / u64::BITS as usize];
+		let bit = 1 << (i % u64::BITS as usize);
+		self.table[i] = if let Some(color) = color {
+			*bits |= bit;
+			color
+		} else {
+			*bits &= !bit;
+			theme.palette[i]
+		};
+	}
+
+	fn rebase(&mut self, theme: &Theme) {
+		for (i, (live, &default)) in self.table.iter_mut().zip(&theme.palette).enumerate() {
+			if self.overridden[i / u64::BITS as usize] & (1 << (i % u64::BITS as usize)) == 0 {
+				*live = default;
+			}
 		}
 	}
 }
@@ -375,6 +399,7 @@ impl Default for State {
 		Self {
 			dynamic:     [Dyn::NotSet; 7],
 			table:       [Rgb8::BLACK; PALETTE_LEN],
+			overridden:  [u64::MAX; PALETTE_LEN / u64::BITS as usize],
 			transparent: [None; TRANSPARENT_SLOTS],
 		}
 	}
@@ -439,6 +464,17 @@ impl Palette {
 	/// color table; the color stack is left in place.
 	pub const fn set_theme(&mut self, theme: Theme) {
 		self.state = State::from_theme(&theme);
+		self.theme = theme;
+		self.dirty = true;
+	}
+
+	/// Change the viewer's base colors without erasing colors set by the
+	/// program.
+	pub(super) fn rebase_theme(&mut self, theme: Theme) {
+		self.state.rebase(&theme);
+		for state in &mut self.stack {
+			state.rebase(&theme);
+		}
 		self.theme = theme;
 		self.dirty = true;
 	}
@@ -605,6 +641,21 @@ impl Palette {
 		let mut replies = Vec::new();
 		match code {
 			4 => {
+				// Fast path for the common single `index;spec` pair without
+				// allocating a `Vec<&str>`.
+				if let Some((index, value)) = spec.split_once(';')
+					&& !value.contains(';')
+				{
+					if let Ok(index) = index.trim().parse::<u8>() {
+						if value == "?" {
+							replies.push(format!("4;{index};{}", serialize_16(self.palette(index))));
+						} else if let Some(color) = kitty::parse(value) {
+							self.state.set_indexed(index, Some(color), &self.theme);
+							self.dirty = true;
+						}
+					}
+					return replies;
+				}
 				let parts: Vec<&str> = spec.split(';').collect();
 				if !parts.len().is_multiple_of(2) {
 					return replies;
@@ -616,7 +667,7 @@ impl Palette {
 					if value == "?" {
 						replies.push(format!("4;{index};{}", serialize_16(self.palette(index))));
 					} else if let Some(color) = kitty::parse(value) {
-						self.state.table[usize::from(index)] = color;
+						self.state.set_indexed(index, Some(color), &self.theme);
 						self.dirty = true;
 					}
 				}
@@ -625,10 +676,11 @@ impl Palette {
 				self.dirty = true;
 				if spec.trim().is_empty() {
 					self.state.table = self.theme.palette;
+					self.state.overridden.fill(0);
 				} else {
 					for part in spec.split(';') {
 						if let Ok(index) = part.trim().parse::<u8>() {
-							self.state.table[usize::from(index)] = self.theme.palette[usize::from(index)];
+							self.state.set_indexed(index, None, &self.theme);
 						}
 					}
 				}
@@ -819,7 +871,7 @@ impl Palette {
 				self.state.dynamic[which.index()] = Dyn::NotSet;
 				self.dirty = true;
 			} else if let Some(index) = index {
-				self.state.table[usize::from(index)] = self.theme.palette[usize::from(index)];
+				self.state.set_indexed(index, None, &self.theme);
 				self.dirty = true;
 			}
 			return;
@@ -844,7 +896,7 @@ impl Palette {
 				self.state.dynamic[which.index()] = Dyn::Special;
 				self.dirty = true;
 			} else if let Some(index) = index {
-				self.state.table[usize::from(index)] = self.theme.palette[usize::from(index)];
+				self.state.set_indexed(index, None, &self.theme);
 				self.dirty = true;
 			}
 			return;
@@ -857,7 +909,7 @@ impl Palette {
 		} else if let Some(index) = index
 			&& let Some(color) = kitty::parse(color_spec)
 		{
-			self.state.table[usize::from(index)] = color;
+			self.state.set_indexed(index, Some(color), &self.theme);
 			self.dirty = true;
 		}
 	}

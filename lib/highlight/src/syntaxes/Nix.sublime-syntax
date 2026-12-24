@@ -1,6 +1,8 @@
 %YAML 1.2
 ---
-# Derived from wmertens/sublime-nix (MIT, copyright (c) 2016 Wout Mertens).
+# Derived from wmertens/sublime-nix (MIT, copyright (c) 2016 Wout Mertens). Changed: strings
+# take Nix's escapes (`\` and any character in `"`, and `''$`, `'''`, `''\` and any character in
+# `''`), `$$` opens no interpolation, and braces nest, so that a `}` inside `${…}` does not end it.
 
 name: Nix
 file_extensions:
@@ -35,8 +37,9 @@ contexts:
       scope: punctuation.definition.string.begin.nix
       push:
         - meta_scope: string.quoted.double.nix
-        - match: '\\\\.'
+        - match: '\\.'
           scope: constant.character.escape.nix
+        - match: '\$\$'
         - match: '\$\{'
           scope: punctuation.section.interpolation.begin.nix
           push:
@@ -52,8 +55,9 @@ contexts:
       scope: punctuation.definition.string.begin.nix
       push:
         - meta_scope: string.quoted.other.indented.nix
-        - match: "'''[\\$]"
+        - match: "''(?:[$']|\\\\(?:.|$))"
           scope: constant.character.escape.nix
+        - match: "\\$\\$"
         - match: "\\$\\{"
           scope: punctuation.section.interpolation.begin.nix
           push:
@@ -89,7 +93,14 @@ contexts:
       scope: keyword.operator.nix
 
   punctuation:
-    - match: '[{}()\[\].,;:]'
+    - match: '\{'
+      scope: punctuation.nix
+      push:
+        - match: '\}'
+          scope: punctuation.nix
+          pop: true
+        - include: main
+    - match: '[}()\[\].,;:]'
       scope: punctuation.nix
 
   identifiers:

@@ -16,6 +16,38 @@ use crate::{
 	settings::Settings,
 };
 
+#[cfg(desktop)]
+#[test]
+fn dropping_a_path_query_cancels_its_outstanding_rpc() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path();
+	std::fs::write(root.join("Cargo.toml"), "").unwrap();
+	let file = root.join("query.rs");
+	std::fs::write(&file, "fn main() {}").unwrap();
+	let hub = hub();
+	let mut app = Tern::new(Session::new(Settings::default(), root.to_owned(), true));
+	app.files.client.in_process(LOCAL, &hub);
+	app.files
+		.client
+		.set_lsp_config(crate::files::tests::mock_lsp());
+	let query = app.files.lsp_query(
+		file.display().to_string(),
+		"hover",
+		serde_json::json!({"line":1,"col":1}),
+	);
+	let wait_for = |app: &mut Tern, marker: &str| {
+		let deadline = Instant::now() + Duration::from_secs(5);
+		while !root.join(marker).exists() {
+			assert!(Instant::now() < deadline, "no {marker}");
+			poll(app);
+			thread::sleep(Duration::from_millis(2));
+		}
+	};
+	wait_for(&mut app, "hovering");
+	drop(query);
+	wait_for(&mut app, "canceled");
+}
+
 #[test]
 fn markdown_images_resolve_against_the_file() {
 	let tmp = tempfile::tempdir().expect("a temporary folder");
@@ -707,6 +739,81 @@ fn the_explorer_inspector_reads_a_text_named_picture_beyond_the_text_limit() {
 	}
 }
 
+/// The menu opened on the text an Explorer previews acts on that text.
+#[test]
+fn the_explorer_inspectors_menu_selects_the_text_it_shows() {
+	use stencil_math::Vec2;
+	use stencil_ui::{InputEvent, Pointer, PointerButton};
+
+	use crate::view::explorer;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let notes = dir.path().join("notes");
+	std::fs::create_dir(&notes).expect("fixture directory");
+	let path = notes.join("todo.txt");
+	let text = "first line\nsecond line";
+	std::fs::write(&path, text).expect("text");
+
+	let id = app.session.open_explorer(Some(notes), Where::Beside);
+	app.session
+		.update_explorer(id, |block| block.preview_open = true);
+	app.render();
+	app.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(id)
+		.expect("Files pane")
+		.pending_select = Some(path);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let preview = loop {
+		poll(&mut app);
+		explorer::poll(&mut app);
+		explorer::sync(&mut app, id);
+		if let Some(handle) = explorer::preview_handle(&app, id)
+			&& handle.with(&mut app.ui, |_, view, doc| {
+				view.mode() == Mode::Text && doc.is_some_and(|doc| doc.text.len() == text.len())
+			}) == Some(true)
+		{
+			break handle;
+		}
+		assert!(Instant::now() < deadline, "the inspector did not show the text");
+		thread::sleep(Duration::from_millis(5));
+	};
+
+	let at = MenuContext::Text {
+		selection: false,
+		target:    None,
+		read_only: true,
+		block:     false,
+		diagram:   false,
+	};
+	menu(&mut app, id, 400.0, 300.0, &at);
+	app.ui.update(2000.0);
+	let rows = app.ui.query_all(".pop .mi").expect("selector");
+	let row = rows
+		.into_iter()
+		.find(|&row| app.ui.text_content(row).contains("Select All"))
+		.expect("Select All");
+	let Vec2 { x, y } = app.ui.rect(row).raw().center();
+	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+	for ev in
+		[InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods }, InputEvent::PointerUp {
+			x,
+			y,
+			button,
+			pointer,
+			mods,
+		}] {
+		app.ui.handle_input(ev);
+		app.drain_deferred();
+	}
+	let selected = preview.with(&mut app.ui, |ui, view, doc| {
+		let code = view.code().expect("a code view");
+		let doc = doc.expect("its text");
+		code.with_data(ui, doc, |_, view, doc| view.facts(doc).selected)
+	});
+	assert_eq!(selected.flatten(), Some(text.chars().count()));
+}
+
 #[test]
 fn a_disconnected_thumbnail_wakes_files_and_completes_without_a_pane() {
 	let dir = tempfile::tempdir().unwrap();
@@ -796,6 +903,109 @@ fn loaded(app: &Tern, h: DocHandle) -> bool {
 /// Handle `h`'s text.
 fn text_of(app: &Tern, h: DocHandle) -> Option<String> {
 	document(app, h)?.text.map(|t| t.to_string())
+}
+
+#[test]
+fn plugin_commands_scoped_to_files_apply_in_the_editor_but_not_its_fields() {
+	use stencil_ui::Tag;
+
+	use crate::plugins::focused_block;
+
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, block) = window_on(&hub(), dir.path());
+	until(&mut app, "loaded document", |app| {
+		app.files
+			.doc_of_block(block)
+			.is_some_and(|doc| doc.load == Load::Ready)
+	});
+	for mode in [Mode::Source, Mode::Rendered] {
+		app.session.set_file_mode(block, mode);
+		app.render();
+		crate::view::stage::focus_grid(&mut app);
+		assert_eq!(focused_block(&app), Some("file"), "{mode:?}");
+	}
+	let root = app.stage.pane_root(block).unwrap();
+	let field = app.ui.create(Tag::Input);
+	app.ui.append(root, field);
+	app.ui.focus(field);
+	assert_eq!(focused_block(&app), None, "a text field in the block");
+}
+
+#[test]
+fn plugin_keys_leave_a_files_typing_and_its_editors_own_keys_alone() {
+	use std::cell::Cell;
+
+	use stencil_ui::{EventKind, InputEvent, Key, Modifiers};
+
+	use crate::view::keys;
+
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, block) = window_on(&hub(), dir.path());
+	until(&mut app, "loaded document", |app| {
+		app.files
+			.doc_of_block(block)
+			.is_some_and(|doc| doc.load == Load::Ready)
+	});
+	app.session.set_file_mode(block, Mode::Source);
+	let plugin = tempfile::tempdir().unwrap();
+	crate::plugins::load_entry(
+		&mut app,
+		plugin.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		tern.command({id = "mark", title = "Mark", block = "file",
+			keys = {"cmd+alt+shift+z", "ctrl+alt+shift+z"},
+			run = function(cx) cx:toast("info", "marked") end})
+	"#,
+	);
+	app.session
+		.settings
+		.keybinds
+		.insert("j".into(), crate::settings::Binding::One("plugin.probe.mark".into()));
+	keys::apply(&mut app);
+	// Whether the key was taken from the host's text input, and whether the
+	// command ran by now.
+	let press = |app: &mut Tern, key: char, mods: Modifiers| {
+		app.render();
+		crate::view::stage::focus_grid(app);
+		keys::publish(app);
+		let taken = app.ui.handle_input(InputEvent::KeyDown {
+			key: Key::Char(key),
+			mods,
+			repeat: false,
+			physical: Default::default(),
+		});
+		app.drain_deferred();
+		app.render();
+		let ui = &app.ui;
+		let ran = ui
+			.children(ui.body())
+			.iter()
+			.any(|&node| ui.has_class(node, "toast") && ui.text_content(node) == "marked");
+		(taken, ran)
+	};
+	assert_eq!(
+		press(&mut app, 'j', Modifiers::default()),
+		(false, false),
+		"a recorded character is typed"
+	);
+
+	// A default key runs unless the block ran a key of its own on it; Vim's
+	// Normal mode, which takes every key, has none on this one.
+	let free = Modifiers { primary: true, alt: true, shift: true, ..Modifiers::default() };
+	toggle_vim_mode(&mut app);
+	let own = Rc::new(Cell::new(true));
+	let root = app.stage.pane_root(block).unwrap();
+	let owns = Rc::clone(&own);
+	app.ui.on(root, EventKind::KeyDown, move |_, ev| {
+		if owns.get() {
+			ev.prevent();
+		}
+	});
+	assert!(!press(&mut app, 'z', free).1, "the block's own key");
+	own.set(false);
+	assert_eq!(press(&mut app, 'z', free), (true, true));
 }
 
 #[test]
@@ -1499,4 +1709,199 @@ fn remote_paths_fold_with_slashes() {
 	assert_eq!(fold_posix("~/../file"), "~/../file");
 	assert_eq!(fold_posix(r"~\a\..\..\file"), "~/../file");
 	assert_eq!(fold_posix("/~/../file"), "/file");
+}
+
+/// Runs what an edit made straight on a code view emitted, as the window does
+/// after an input event.
+fn deliver(app: &mut Tern) {
+	app.ui.drain_work();
+	app.drain_deferred();
+}
+
+/// A pause in typing asks the configured provider for a prediction and shows
+/// its ghost text; the selection change each edit emits for its own caret
+/// must not cancel the debounce, while moving the caret still does.
+#[test]
+fn typing_pause_shows_ghost_text_until_the_caret_moves() {
+	use std::sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	};
+
+	use stencil_ui::EditCommand;
+
+	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
+
+	struct Reply;
+
+	impl PredictProvider for Reply {
+		fn name(&self) -> &str {
+			"reply"
+		}
+
+		fn predict(
+			&self,
+			_req: &PredictRequest,
+			cancel: &AtomicBool,
+		) -> Result<Vec<String>, PredictError> {
+			if cancel.load(Ordering::Relaxed) {
+				return Err(PredictError::Cancelled);
+			}
+			Ok(vec![String::from(" + 1")])
+		}
+	}
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	app.session.settings.files.edit_predictions = true;
+	let file = file_in(dir.path(), "sum.rs", "let total = ");
+	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
+	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
+	until(&mut app, "code view", |app| {
+		super::views::code_handle(app, id)
+			.and_then(|code| code.view(&app.ui))
+			.is_some()
+	});
+	app.files.predict.set_provider(Some(Arc::new(Reply)));
+	let code = super::views::code_handle(&app, id).expect("code view");
+	code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.set_caret(ui, doc, doc.text.len());
+		})
+		.expect("mounted code view");
+
+	// Typing schedules a debounced prediction for the caret it leaves.
+	code.type_text(&mut app.ui, "1");
+	deliver(&mut app);
+	assert_eq!(text(&app, id).as_deref(), Some("let total = 1"));
+	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
+	assert!(app.files.predict.has_pending());
+	let typed_at = app.ui.now;
+	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
+	crate::view::stage::tick(&mut app);
+	let deadline = Instant::now() + Duration::from_secs(5);
+	loop {
+		if code
+			.view(&app.ui)
+			.is_some_and(|view| view.ghost_text() == Some(" + 1"))
+		{
+			break;
+		}
+		assert!(Instant::now() < deadline, "no ghost text after the typing pause");
+		crate::view::stage::tick(&mut app);
+		thread::sleep(Duration::from_millis(5));
+	}
+
+	// A caret move before the pause elapses cancels the scheduled request.
+	code.command(&mut app.ui, EditCommand::MoveLeft { extend: false });
+	deliver(&mut app);
+	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
+	code.type_text(&mut app.ui, "2");
+	deliver(&mut app);
+	assert!(app.files.predict.has_pending());
+	let typed_at = app.ui.now;
+	code.command(&mut app.ui, EditCommand::MoveLeft { extend: false });
+	deliver(&mut app);
+	assert!(!app.files.predict.has_pending());
+	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
+	crate::view::stage::tick(&mut app);
+	assert!(!app.files.predict.has_pending());
+	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
+}
+
+/// An edit that keeps a ghost suggestion on screen (accepting one word or
+/// typing through its prefix) leaves the rest of the suggestion alone instead
+/// of asking the provider for a replacement once the pause elapses.
+#[test]
+fn ghost_preserving_edits_keep_the_suggestion_past_the_pause() {
+	use std::sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	};
+
+	use stencil_ui::{EditCommand, InputEvent};
+
+	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
+
+	struct Reply;
+
+	impl PredictProvider for Reply {
+		fn name(&self) -> &str {
+			"reply"
+		}
+
+		fn predict(
+			&self,
+			_req: &PredictRequest,
+			cancel: &AtomicBool,
+		) -> Result<Vec<String>, PredictError> {
+			if cancel.load(Ordering::Relaxed) {
+				return Err(PredictError::Cancelled);
+			}
+			Ok(vec![String::from("alpha beta")])
+		}
+	}
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	app.session.settings.files.edit_predictions = true;
+	let file = file_in(dir.path(), "sum.rs", "let total = ");
+	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
+	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
+	until(&mut app, "code view", |app| {
+		super::views::code_handle(app, id)
+			.and_then(|code| code.view(&app.ui))
+			.is_some()
+	});
+	app.files.predict.set_provider(Some(Arc::new(Reply)));
+	let code = super::views::code_handle(&app, id).expect("code view");
+	code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.focus(ui);
+			view.set_caret(ui, doc, doc.text.len());
+		})
+		.expect("mounted code view");
+
+	// Type, wait out the pause, and let the ghost suggestion land.
+	code.type_text(&mut app.ui, "1");
+	deliver(&mut app);
+	let typed_at = app.ui.now;
+	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
+	crate::view::stage::tick(&mut app);
+	let deadline = Instant::now() + Duration::from_secs(5);
+	loop {
+		if code
+			.view(&app.ui)
+			.is_some_and(|view| view.ghost_text() == Some("alpha beta"))
+		{
+			break;
+		}
+		assert!(Instant::now() < deadline, "no ghost text after the typing pause");
+		crate::view::stage::tick(&mut app);
+		thread::sleep(Duration::from_millis(5));
+	}
+
+	// Accepting one word keeps the remainder without scheduling a request.
+	code.command(&mut app.ui, EditCommand::MoveWordRight { extend: false });
+	deliver(&mut app);
+	assert_eq!(text(&app, id).as_deref(), Some("let total = 1alpha"));
+	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some(" beta"));
+	assert!(!app.files.predict.has_pending());
+	let typed_at = app.ui.now;
+	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
+	crate::view::stage::tick(&mut app);
+	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some(" beta"));
+
+	// Typing through the prefix keeps shrinking the same suggestion.
+	app.ui.handle_input(InputEvent::Text(" ".into()));
+	deliver(&mut app);
+	assert_eq!(text(&app, id).as_deref(), Some("let total = 1alpha "));
+	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some("beta"));
+	assert!(!app.files.predict.has_pending());
+	let typed_at = app.ui.now;
+	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
+	crate::view::stage::tick(&mut app);
+	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some("beta"));
 }

@@ -657,9 +657,14 @@ fn sample_with(
 
 /// Appends a keyframe to `property`'s track, creating the track.
 pub fn push_frame(tracks: &mut Vec<Track>, property: Property, frame: Frame) {
-	match tracks.iter_mut().find(|t| t.property == property) {
-		Some(track) => track.frames.push(frame),
-		None => tracks.push(Track { property, frames: vec![frame] }),
+	if let Some(track) = tracks.iter_mut().find(|t| t.property == property) {
+		track.frames.push(frame);
+	} else {
+		// close_track supplies any missing endpoints, so even a lone
+		// authored frame needs room for at least two samples.
+		let mut frames = Vec::with_capacity(2);
+		frames.push(frame);
+		tracks.push(Track { property, frames });
 	}
 }
 
@@ -854,13 +859,20 @@ fn rests_at_end(timing: &Timing) -> bool {
 }
 
 /// Parses keyframe text for `property` (shorthands expand) after substituting
-/// `var()` and picking `light-dark()` from the element's `style`.
+/// `var()` and picking `light-dark()` from the element's `style`. `None` too
+/// when a scoped sheet gave it a `url()`: `confined` says whether the text
+/// is a scoped sheet's own ([`crate::style::confinement_allows`]).
 pub fn resolve(
 	property: Property,
 	text: &str,
 	style: &ComputedStyle,
+	confined: bool,
 ) -> Option<Vec<(Property, Value)>> {
-	let vars = &style.vars;
-	let lookup = |name: &str| vars.get(name).map(|v| String::from(&**v));
-	css::resolve_unresolved(property, text, &lookup, style.scheme()).ok()
+	let under = |vars: &crate::style::Vars| {
+		let lookup = |name: &str| vars.get(name).map(|v| String::from(&**v));
+		css::resolve_unresolved(property, text, &lookup, style.scheme()).ok()
+	};
+	under(&style.vars).filter(|list| {
+		crate::style::confinement_allows(confined, list, &style.vars, |trusted| under(trusted))
+	})
 }

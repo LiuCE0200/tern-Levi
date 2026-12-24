@@ -233,7 +233,7 @@ fn headline(agents: &[Agent]) -> (String, Option<Group>) {
 		return (tr!("widgets.skins_agents.no_agents").into_owned(), None);
 	};
 	match top {
-		Group::Idle => (String::from("idle"), Some(Group::Idle)),
+		Group::Idle => (Group::Idle.phrase().into_owned(), Some(Group::Idle)),
 		group => (group.count(count(agents, group)), Some(group)),
 	}
 }

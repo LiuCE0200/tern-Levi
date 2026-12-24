@@ -864,7 +864,7 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 			&mut app.ui,
 			ToastLevel::Info,
 			&tr!("blocks.notebook.no_checkpoint_yet"),
-			&tr!("blocks.notebook.saving_s_writes_one"),
+			&tr!("blocks.notebook.saving_s_writes_one", shortcut = super::save_label()),
 		);
 		return;
 	};
@@ -951,7 +951,7 @@ fn poll_revert(app: &mut Tern, id: u64) -> bool {
 				&mut app.ui,
 				ToastLevel::Info,
 				&tr!("blocks.notebook.reverted_to_the_checkpoint"),
-				&tr!("blocks.notebook.save_s_to_keep_it"),
+				&tr!("blocks.notebook.save_s_to_keep_it", shortcut = super::save_label()),
 			);
 		},
 		Err(e) => stencil_kit::toast_level(

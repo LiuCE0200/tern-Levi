@@ -776,7 +776,11 @@ impl FrontState {
 				MenuItemSpec::Row(MenuRow {
 					key: close_key,
 					label: tr!("shell.close").into_owned(),
-					keys: Some("⌥⌘I".to_owned()),
+					keys: Some(stencil_kit::named_chord(if cfg!(target_os = "macos") {
+						&["alt", "cmd", "i"]
+					} else {
+						&["cmd", "shift", "i"]
+					})),
 					..Default::default()
 				}),
 			],
@@ -1010,13 +1014,13 @@ fn mount_shell(ui: &mut Document) -> (Shell, Hosts) {
 	ui!(patch ui, root =>
 		<div id="dt" class="dt" role="application">
 			<header class="dt-bar" role="toolbar" aria-label={tr!("shell.name")}>
-				<button ref={&mut pick} class="dt-tool" title={tr!("shell.inspection_hint")}
+				<button ref={&mut pick} class="dt-tool" title={tr!("shell.inspection_hint", shortcut = stencil_kit::named_chord(&["shift", "cmd", "c"]))}
 					aria-label={tr!("shell.inspection")} aria-pressed="false"
 					on:click={|doc, _| with_front(doc, |_, dt| {
 						let picking = dt.model().picking;
 						dt.send(Request::Pick(!picking));
 					})}><i:cursor/></button>
-				<button ref={&mut device} class="dt-tool" title={tr!("shell.device_hint")}
+				<button ref={&mut device} class="dt-tool" title={tr!("shell.device_hint", shortcut = stencil_kit::named_chord(&["shift", "cmd", "m"]))}
 					aria-label={tr!("shell.device")}
 					on:click={|doc, _| with_front(doc, |doc, dt| {
 						let on = !dt.view().device;

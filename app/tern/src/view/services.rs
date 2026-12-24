@@ -64,6 +64,8 @@ pub(crate) enum Capability {
 	#[cfg(target_os = "macos")]
 	WebExtensions,
 	#[cfg(desktop)]
+	Background,
+	#[cfg(desktop)]
 	Account,
 	#[cfg(desktop)]
 	Update,
@@ -403,6 +405,8 @@ pub(super) fn ready(app: &Tern) {
 pub(super) fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
 	super::block::subscribe(app, stage);
+	#[cfg(desktop)]
+	app.subscribe_tracked(stage, &[Capability::Background], super::background::video_ready);
 	#[cfg(wasm)]
 	{
 		app.subscribe(app.ui.root(), &[Capability::Fonts], crate::web::fonts::land);

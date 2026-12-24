@@ -225,6 +225,11 @@ const LAG_MS: f64 = 16.0;
 /// How long the stage rests after a warm-up before the next (ms,
 /// [`Warming`]): the window takes input and draws between them.
 const WARM_GAP_MS: f64 = 100.0;
+
+/// How long (ms) a sleeping pane keeps its terminal and views after it left
+/// sight ([`let_go`]): coming back to its tab sooner shows them as they were,
+/// where rebuilding a long transcript holds up a frame.
+const LINGER_MS: f64 = 30_000.0;
 /// The most frames a warm-up takes ([`Warming`]): its views fill their
 /// windows a few blocks a frame ([`tern_surface::View::pace`]); views
 /// still settling after them finish when the pane shows.
@@ -680,6 +685,8 @@ impl GridStyle {
 				autocorrect: settings.chat_autocorrect,
 				pointer: settings.pointer_shape.pointer(),
 				scrollbar: settings.scrollbar.scrollbar(),
+				right_click: settings.right_click.right_click(),
+				command_blocks: settings.command_blocks,
 				..profile::GRID
 			},
 			font: settings.font_size,
@@ -724,6 +731,9 @@ struct PaneView {
 	/// pane not placed lets go of its views when memory runs short
 	/// ([`shed`]).
 	placed:    bool,
+	/// When (document ms) it lets go of its terminal and views, for a
+	/// sleeping pane out of sight that holds any ([`LINGER_MS`]).
+	lets_go:   Option<f64>,
 	/// Coalesces writes to the grid and the program's surface views.
 	pace:      PanePace,
 	/// Its failed wake ([`crate::session::Pane::wake_error`]) was toasted:
@@ -847,17 +857,24 @@ enum HeaderAction {
 }
 
 /// A divider being dragged.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Drag {
 	/// The grip that captured the pointer.
 	grip:    NodeId,
 	/// Split geometry when the press began.
 	divider: Divider,
+	/// The tab whose divider it is.
+	tab:     u64,
+	/// That tab's split ratios when the press began.
+	before:  Vec<(u64, f32)>,
+	/// The splits the drag's own moves changed (the dragged one and those
+	/// beneath that gave way) and the ratio its last move left each at: the
+	/// finish publishes and tells the plugins those still there, not what
+	/// another writer moved meanwhile.
+	moved:   Vec<(u64, f32)>,
 	/// The ratio the pointer moved it to since the last frame, which
 	/// [`tick`] takes.
 	to:      Option<f32>,
-	/// A live resize needs publishing on release.
-	changed: bool,
 }
 
 /// The mounted stage.
@@ -1223,8 +1240,7 @@ pub fn mount(app: &mut Tern) {
 		ui!(patch doc, actions =>
 			<div>
 				<button class="btn accent" on:click={|doc, _| super::defer(doc, |app| {
-					app.session.new_tab();
-					app.render();
+					Command::NewTab.run(app);
 				})}>
 					<i:plus/>{tr!("stage.stage.new_tab")}<Kbds keys={&keys}/>
 				</button>
@@ -1239,17 +1255,22 @@ pub fn mount(app: &mut Tern) {
 		.on_capture_event(body, EventKind::PointerDown, edge_bar);
 }
 
-/// Marks the stage `.win-tr` / `.win-br` while its top-right / bottom-right
-/// corner is the window's, as laid out (`size`, before transforms), so a
-/// pane there keeps its scrollbar's ends clear of the window's rounded
-/// corner (`style.css`). Each layout places the stage in its own rules
-/// (bars, tab column, widget bar, dock); its edges move only with its size.
+/// Marks the stage `.win-tr` / `.win-br` / `.win-bl` while its top-right /
+/// bottom-right / bottom-left corner is the window's, as laid out (`size`,
+/// before transforms), so a pane there keeps its scrollbar's ends clear of
+/// the window's rounded corner, and a card there is square in a square one
+/// (`style.css`). A stage of cards reaches past the window's edges by their
+/// padding. Each layout places the stage in its own rules (bars, tab column,
+/// widget bar, dock); its edges move only with its size.
 fn window_corners(doc: &mut Document, stage: NodeId, size: gfx::Size) {
 	let at = doc.offset_in(stage, doc.root());
-	let meets = |edge: f32, window: f32| (edge - window).abs() < 0.5;
-	let right = meets(at.x + size.w, doc.viewport.w);
-	doc.toggle_class(stage, "win-tr", right && meets(at.y, 0.0));
-	doc.toggle_class(stage, "win-br", right && meets(at.y + size.h, doc.viewport.h));
+	let left = at.x < 0.5;
+	let top = at.y < 0.5;
+	let right = at.x + size.w > doc.viewport.w - 0.5;
+	let foot = at.y + size.h > doc.viewport.h - 0.5;
+	doc.toggle_class(stage, "win-tr", right && top);
+	doc.toggle_class(stage, "win-br", right && foot);
+	doc.toggle_class(stage, "win-bl", left && foot);
 }
 
 /// Widest strip between a pane's scrollbar and the window's right edge that
@@ -1327,9 +1348,11 @@ fn edge_bar(doc: &mut Document, ev: &mut Event) {
 /// the session keeps its size (while it has one), an open overview lays out
 /// for it ([`super::peek::stage_resized`]), the pile of parked panes
 /// follows ([`super::park::stage_resized`]), the settings window takes
-/// or gives up its column of pages ([`super::prefs::stage_resized`]) and
+/// or gives up its column of pages ([`super::prefs::stage_resized`]),
 /// the Files pane pushes the stage or floats over it as the window's width
-/// asks ([`super::files::stage_resized`]).
+/// asks ([`super::files::stage_resized`]) and the Agent Inspector takes the
+/// room beside the chat the stage now leaves it
+/// ([`super::inspector_dock::stage_resized`]).
 fn resized(app: &mut Tern, size: stencil_ui::gfx::Size) {
 	if size.w > 0.0 && size.h > 0.0 {
 		app.session.stage_size = size;
@@ -1338,6 +1361,19 @@ fn resized(app: &mut Tern, size: stencil_ui::gfx::Size) {
 	super::park::stage_resized(app, size);
 	super::prefs::stage_resized(app);
 	super::files::stage_resized(app);
+	super::inspector_dock::stage_resized(app, size);
+}
+
+/// The share of the stage's width (0–1) pane `id` is laid out at in the tab
+/// shown; `None` while it is not laid out there.
+pub(super) fn width_share(app: &Tern, id: u64) -> Option<f32> {
+	app.stage
+		.laid
+		.as_ref()?
+		.panes
+		.iter()
+		.find(|&&(pane, _)| pane == id)
+		.map(|&(_, r)| r.w)
 }
 
 /// The font settings [`sync_face`] applies: Font and its bold, italic and
@@ -1529,6 +1565,9 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		recording: Recording::Fragment,
 		styling:   Styling::Deferred,
 	});
+	// Layouts without pane headers hide them for good, and every focus move
+	// recolors one.
+	ui.set_retention(bar, Retention { styling: Styling::Deferred, ..Retention::NONE });
 	// The grid (or page, or file) first: the card and the veil stack over
 	// it.
 	let registered = factory.zip(app.session.pane(id));
@@ -1675,6 +1714,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		tmux: super::tmux::Layer::default(),
 		warm: false,
 		placed: false,
+		lets_go: None,
 		pace: PanePace::default(),
 		wake_told: false,
 		asleep: super::asleep::Asleep::default(),
@@ -1705,6 +1745,23 @@ fn drop_views(app: &mut Tern, panes: &[u64]) {
 	}
 	if !asks.is_empty() {
 		super::surface::answer(app, asks);
+	}
+}
+
+/// Drops the views of the sleeping panes out of sight for [`LINGER_MS`]
+/// ([`drop_views`]).
+fn let_go(app: &mut Tern) {
+	let now = app.ui.now;
+	let Tern { session, stage, .. } = app;
+	let due: Vec<u64> = stage
+		.panes
+		.iter_mut()
+		.filter_map(|view| view.lets_go.take_if(|at| now >= *at).map(|_| view.id))
+		// It may have woken since the last sync.
+		.filter(|&id| session.pane(id).is_some_and(|p| p.hibernated))
+		.collect();
+	if !due.is_empty() {
+		drop_views(app, &due);
 	}
 }
 
@@ -2485,7 +2542,7 @@ fn sync(app: &mut Tern, change: Change) {
 					.map(|x| (x, 0.0))
 					.or(carried)
 					.unwrap_or((0.0, 0.0));
-				let to = -sign * (w + super::files::room(app));
+				let to = -sign * (w + super::files::room(app) + super::inspector_dock::room(app));
 				let slide = Slide { start: app.ui.now, from, to, v };
 				let cards = app
 					.session
@@ -2634,7 +2691,6 @@ fn sync(app: &mut Tern, change: Change) {
 	let window_focused = session.window_focused;
 	let tick = stage.ticks;
 	let in_tick = stage.in_tick;
-	let mut evicted = Vec::new();
 	for view in &mut stage.panes {
 		// A pane on its way out of sight (zooming in) shows until the
 		// motion ends.
@@ -2713,15 +2769,19 @@ fn sync(app: &mut Tern, change: Change) {
 			} else {
 				false
 			};
-			// A sleeping pane out of sight keeps nothing alive: its views,
-			// their DOM and its mirror go, its tail comes back with sight.
-			// Defer until after the loop so any open draft editor commits
-			// before unmounting and media teardown asks dispatch immediately.
-			if evict {
-				evicted.push(me);
+			// A sleeping pane out of sight soon keeps nothing alive: its
+			// views, their DOM and its mirror go, its tail comes back with
+			// sight.
+			if !evict {
+				view.lets_go = None;
+			} else if view.lets_go.is_none() {
+				let due = ui.now + LINGER_MS;
+				view.lets_go = Some(due);
+				ui.wake_at(due);
 			}
 			continue;
 		};
+		view.lets_go = None;
 		// A sleeping pane coming into sight rebuilds its tail and dock from
 		// what its daemon showed of it.
 		if session
@@ -2911,7 +2971,6 @@ fn sync(app: &mut Tern, change: Change) {
 		super::record::sync_pane(ui, view.root, &mut view.rec, me, session, recorder);
 	}
 	reactive::through(app, Phase::Documents);
-	drop_views(app, &evicted);
 	super::quicklook::sync(app);
 	if full {
 		reactive::blocks(app);
@@ -3364,9 +3423,10 @@ fn travel(
 
 /// Starts the tab switch's [`Slide`] that [`sync`] set up: the tab leaving
 /// (the held panes and the Files pane, [`super::files::depart`]) and the
-/// tab shown travel together, clipped to the stage and the Files pane's
-/// room (the tab column stays clear); [`end_motion`] when it ends, and the
-/// Files pane lands ([`super::files::land`]).
+/// tab shown travel together, clipped to the stage, the Files pane's and
+/// the Agent Inspector's room (the tab column stays clear, the inspector
+/// stays in place over the panes passing under it); [`end_motion`] when it
+/// ends, and the Files pane lands ([`super::files::land`]).
 fn start_slide(app: &mut Tern) {
 	let Some(motion) = &app.stage.motion else {
 		return;
@@ -3445,7 +3505,7 @@ fn start_slide(app: &mut Tern) {
 	}
 	let clip = InsetRect {
 		top:    Length::ZERO,
-		right:  Length::ZERO,
+		right:  Length::Px(-super::inspector_dock::room(app)),
 		bottom: Length::ZERO,
 		left:   Length::Px(-super::files::room(app)),
 		radii:  InsetRect::SQUARE,
@@ -3740,11 +3800,12 @@ fn edges(doc: &mut Document, root: NodeId, at: Option<Rect>) {
 /// adjacent pane mounts and departing ghosts aren't part of this key scope.
 fn sync_dividers(app: &mut Tern, dividers: &[Divider], root: Option<&Node>) {
 	let stage = app.stage.root;
-	if let Some(drag) = &app.stage.drag
-		&& !dividers.iter().any(|d| d.split == drag.divider.split)
+	if let Some(drag) = app
+		.stage
+		.drag
+		.take_if(|drag| !dividers.iter().any(|d| d.split == drag.divider.split))
 	{
-		app.stage.drag = None;
-		app.ui.remove_class(stage, "sizing");
+		drag_finish(app, drag);
 	}
 	let grips = dividers
 		.iter()
@@ -3805,7 +3866,12 @@ impl RetainedComponent for Grip {
 				on:pointercancel={|doc, ev| release_grip(doc, ev)}
 				on:lostpointercapture={|doc, ev| release_grip(doc, ev)}
 				on:dblclick={move |doc, _| super::defer_tracked(doc, move |app| {
-					if move_split(app, split, 0.5) {
+					let floor = floor(app);
+					if app.session.by_hand(|s| {
+						if let Some(id) = s.tab().map(|t| t.id) {
+							s.set_tab_ratio(id, split, 0.5, floor);
+						}
+					}) {
 						app.edited();
 					}
 				})}/>
@@ -3888,24 +3954,45 @@ pub fn cell(app: &Tern) -> Option<Size> {
 	measured(app).map(Cell::size)
 }
 
+/// One terminal cell in fractions of the stage's width and height at its
+/// last layout, the tab's units: pane `pane`'s measured cell, else the
+/// measured [`cell`], else one guessed from the font size; an 80 by 24 cell
+/// tab before the stage was laid out. Steady between frames, however the
+/// panes' grids lag behind the layout.
+pub fn cell_share(app: &Tern, pane: u64) -> Size {
+	let stage = app.ui.box_size(app.stage.root);
+	if stage.w <= 0.0 || stage.h <= 0.0 {
+		return Size::new(1.0 / 80.0, 1.0 / 24.0);
+	}
+	let cell = app
+		.stage
+		.grid(&app.ui, pane)
+		.and_then(Grid::cell)
+		.map(Cell::size)
+		.or_else(|| cell(app))
+		.unwrap_or_else(|| super::replica::metrics(&app.session));
+	Size::new(cell.w / stage.w, cell.h / stage.h)
+}
+
 /// Start from the split geometry displayed when the pointer took the grip.
 fn drag_start(app: &mut Tern, current: NodeId) {
 	let Some(d) = app.ui.component_state::<Grip>(current).copied() else {
 		return;
 	};
 	// During a lagged tab switch the old tab can still be on screen.
-	if app
+	let Some(tab) = app
 		.session
 		.tab()
-		.and_then(|tab| tab.root.ratio(d.split))
-		.is_none()
-	{
+		.filter(|tab| tab.root.ratio(d.split).is_some())
+	else {
 		return;
-	}
+	};
+	let (tab, before) = (tab.id, tab.root.ratios());
 	app.ui.add_class(current, "dragging");
 	// `.sizing`: the panes' grid sizes show while it drags (stage.css).
 	app.ui.add_class(app.stage.root, "sizing");
-	app.stage.drag = Some(Drag { grip: current, divider: d, to: None, changed: false });
+	app.stage.drag =
+		Some(Drag { grip: current, divider: d, tab, before, moved: Vec::new(), to: None });
 }
 
 /// Follows the pointer with the dragged divider: notes the ratio for the
@@ -3928,29 +4015,41 @@ fn drag_move(app: &mut Tern, current: NodeId, x: f32, y: f32) {
 
 /// A pointer past the pane floor can keep moving while the split stands still.
 fn move_split(app: &mut Tern, split: u64, ratio: f32) -> bool {
-	let Some(before) = app.session.tab().and_then(|tab| tab.root.ratio(split)) else {
+	let Some((tab, before)) = app
+		.session
+		.tab()
+		.and_then(|tab| Some((tab.id, tab.root.ratio(split)?)))
+	else {
 		return false;
 	};
 	if before == ratio {
 		return false;
 	}
-	app.session.set_ratio(split, ratio, floor(app));
+	let floor = floor(app);
+	app.session.set_tab_ratio(tab, split, ratio, floor);
 	app.session.tab().and_then(|tab| tab.root.ratio(split)) != Some(before)
 }
 
 /// Moves the dragged divider to the ratio its pointer last asked for.
 fn drag_apply(app: &mut Tern) {
-	let Some((split, ratio)) = app
+	let Some((tab, split, ratio)) = app
 		.stage
 		.drag
 		.as_mut()
-		.and_then(|d| Some((d.divider.split, d.to.take()?)))
+		.and_then(|d| Some((d.tab, d.divider.split, d.to.take()?)))
 	else {
 		return;
 	};
+	let before = app.session.split_ratios(tab);
 	if move_split(app, split, ratio) {
+		let after = app.session.split_ratios(tab);
 		if let Some(drag) = &mut app.stage.drag {
-			drag.changed = true;
+			for (id, ratio) in after {
+				if before.iter().any(|&(was, old)| was == id && old != ratio) {
+					drag.moved.retain(|&(was, _)| was != id);
+					drag.moved.push((id, ratio));
+				}
+			}
 		}
 		app.render_screens();
 	}
@@ -3959,17 +4058,27 @@ fn drag_apply(app: &mut Tern) {
 /// Ends a divider drag (released or canceled) where the pointer last took
 /// it.
 fn drag_end(app: &mut Tern, current: NodeId) {
-	if app.stage.drag.is_none_or(|d| d.grip != current) {
+	if app.stage.drag.as_ref().is_none_or(|d| d.grip != current) {
 		return;
 	}
 	// Still dragging: the last move lands without the arrangement's motion.
 	drag_apply(app);
 	if let Some(drag) = app.stage.drag.take() {
-		app.ui.remove_class(current, "dragging");
-		app.ui.remove_class(app.stage.root, "sizing");
-		if drag.changed {
-			app.edited();
-		}
+		drag_finish(app, drag);
+	}
+}
+
+/// Finishes divider drag `drag`, let go of or its grip gone (a tab switch,
+/// a zoom): publishes and tells the plugins the splits it moved.
+fn drag_finish(app: &mut Tern, drag: Drag) {
+	app.ui.remove_class(drag.grip, "dragging");
+	app.ui.remove_class(app.stage.root, "sizing");
+	let Drag { tab, mut before, moved, .. } = drag;
+	let now = app.session.split_ratios(tab);
+	// A split another writer set after the drag's last move is theirs.
+	before.retain(|(id, _)| moved.iter().any(|m| m.0 == *id && now.contains(m)));
+	if app.session.tell_resized(tab, &before) {
+		app.edited();
 	}
 }
 
@@ -4108,7 +4217,7 @@ fn sync_head(
 	ui.set_attr(view.root, "aria-label", label);
 	let bar = resolve(ui, view.root, Slot::Header).expect("pane header");
 	let locale = stencil_i18n::revision();
-	let bindings = Bindings(super::keymap::current());
+	let bindings = super::keymap::revision();
 	let key = (
 		(
 			head.title.clone(),
@@ -4133,17 +4242,6 @@ fn sync_head(
 
 /// Marker type for memoizing a pane header patch on its `.tn-head` node.
 struct HeaderMemo;
-
-/// An applied keymap is immutable. Keep its identity alive in the command
-/// memo so an allocator reusing an address can't retain stale shortcuts.
-#[derive(Clone)]
-struct Bindings(std::rc::Rc<super::keymap::Keymap>);
-
-impl PartialEq for Bindings {
-	fn eq(&self, other: &Self) -> bool {
-		std::rc::Rc::ptr_eq(&self.0, &other.0)
-	}
-}
 
 fn zoom_title(head: &Head<'_>) -> String {
 	match head.float {
@@ -4180,7 +4278,7 @@ fn patch_header(ui: &mut Document, bar: NodeId, id: u64, head: &Head<'_>) -> Nod
 	} else {
 		HStatus::None
 	};
-	let bindings = Bindings(super::keymap::current());
+	let bindings = super::keymap::revision();
 	let locale = stencil_i18n::revision();
 	let restore = head.float.unwrap_or(head.zoomed);
 	let floating = head.float.is_some();
@@ -4199,9 +4297,9 @@ fn patch_header(ui: &mut Document, bar: NodeId, id: u64, head: &Head<'_>) -> Nod
 			}}>
 			<div class="tn-focus" aria-hidden="true"/>
 			<span ref={&mut glyph} class="tn-glyph" aria-hidden="true"/>
-			<span class="tn-st" memo={(head.agent, live, locale)}>
+			<span class="tn-st" memo={(head.agent, live, locale, bindings.clone())}>
 				if head.agent {
-					<span class="tn-kind" title={tr!("stage.stage.agent_block_a")}>
+					<span class="tn-kind" title={tr!("stage.stage.agent_block_a", shortcut = super::keymap::shown_label(&super::keymap::Action::Run(Command::NewAgentBlock)))}>
 						<i:sparkle/>{tr!("stage.stage.agent")}
 					</span>
 				}
@@ -4220,7 +4318,10 @@ fn patch_header(ui: &mut Document, bar: NodeId, id: u64, head: &Head<'_>) -> Nod
 				if let Some(f) = dot {
 					<span class="tn-dirty" class:saving={f.saving} role="img"
 						aria-label={if f.saving { tr!("stage.stage.saving") } else { tr!("stage.stage.edited") }}
-						title={if f.saving { tr!("stage.stage.saving_progress") } else { tr!("stage.stage.unsaved_changes") }}/>
+						title={if f.saving { tr!("stage.stage.saving_progress") } else { tr!(
+							"stage.stage.unsaved_changes",
+							shortcut = super::keymap::shown_label(&super::keymap::Action::Run(Command::Save))
+						).into() }}/>
 				}
 			</span>
 			<span ref={&mut cwd} class="tn-cwd" title={head.path}/>
@@ -4464,10 +4565,15 @@ pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
 	}
 }
 
-/// Gives the focused pane's grid keyboard focus unless an overlay or
-/// another text field holds it.
-pub fn focus_grid(app: &mut Tern) {
+/// Whether an overlay over the panes (the palette, a menu, the find bar, an
+/// open popover) needs the keyboard to stay in the overlay.
+///
+/// # Arguments
+///
+/// * `app` - The window to check.
+pub(super) fn overlay_holds_keys(app: &Tern) -> bool {
 	if super::account::is_shown(app)
+		|| super::widgets::editing(app)
 		|| palette::is_open(app)
 		|| super::search::is_open(app)
 		|| menus::is_open(app)
@@ -4483,11 +4589,10 @@ pub fn focus_grid(app: &mut Tern) {
 		|| super::hud::is_open(app)
 		|| super::hosts::popover_open(app)
 		|| super::prefs::has_focus(app)
-		|| super::files::has_focus(app)
 		|| super::phone_sheet::is_open(app)
 		|| super::term_run::holds_keys(app)
 	{
-		return;
+		return true;
 	}
 	if super::carly::is_open(app)
 		&& app
@@ -4495,14 +4600,21 @@ pub fn focus_grid(app: &mut Tern) {
 			.focused()
 			.is_some_and(|f| app.ui.closest(f, "#carly").is_some())
 	{
-		return;
+		return true;
 	}
 	// A popover a control opened under `<body>` (a select's options, a
 	// color picker) keeps the keys: taking them closes it.
-	if app
-		.ui
+	app.ui
 		.focused()
 		.is_some_and(|f| app.ui.closest(f, ".pop").is_some())
+}
+
+/// Gives the focused pane's grid keyboard focus unless an overlay or
+/// another text field holds it.
+pub fn focus_grid(app: &mut Tern) {
+	if overlay_holds_keys(app)
+		|| super::files::has_focus(app)
+		|| super::inspector_dock::has_focus(app)
 	{
 		return;
 	}
@@ -4589,7 +4701,12 @@ pub fn focus_grid(app: &mut Tern) {
 				grid.focus(doc);
 			}
 		});
-	} else if ui.focused().is_some_and(|f| ui.has_class(f, "tv-input")) {
+	} else if ui.focused().is_some_and(|f| {
+		// A click in a browser page focuses its block, not an element: one
+		// left in another block would take the keys back when a dialog
+		// over the page closes.
+		ui.has_class(f, "tv-input") || ui.closest(f, ".tn-pane").is_some_and(|p| Some(p) != mine)
+	}) {
 		ui.blur();
 	}
 }
@@ -4757,6 +4874,7 @@ pub fn fit(app: &mut Tern) {
 		let wrote = ui.generation() != gen_before;
 		// Even a capped pane must take the final grid size on landing.
 		let settled = laid_out
+			&& !view.surfaces.folding()
 			&& !(wrote && ui.needs_flush())
 			&& !traveling(view.id)
 			&& !postponed.contains(&view.id);
@@ -4867,6 +4985,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	{
 		catch_up(app);
 	}
+	let_go(app);
 	let mut frames = warm(app);
 	let visible = drawn(app);
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();

@@ -9,7 +9,8 @@
 //! [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
 //! says whether a dialog ([`super::ask::close`]) asks first: never,
 //! when a program other than an idle shell would end, or always. Closing a
-//! window while others stay open ends its programs and it does not come
+//! window while others stay open ends its programs, unless someone views
+//! them in a window elsewhere (the dialog says which), and it does not come
 //! back ([`super::windows::close`]), so a locked session refuses it too;
 //! closing the last window quits the app, whose programs keep running in
 //! the daemon for the next launch, so the lock leaves it alone. The
@@ -292,8 +293,9 @@ fn locked(app: &Tern, target: Target) -> Option<u64> {
 }
 
 /// The labels of the busy programs ([`Pane::runs_program`]) closing
-/// `target` would end (for the last window: that it would leave running).
-fn running(app: &Tern, target: Target) -> Vec<String> {
+/// `target` would end (for the last window, and one viewed elsewhere: that
+/// it would leave running).
+pub(super) fn running(app: &Tern, target: Target) -> Vec<String> {
 	let s = &app.session;
 	blocks(app, target)
 		.into_iter()

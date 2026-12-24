@@ -487,6 +487,47 @@ impl VimState {
 		out
 	}
 
+	/// Whether the current mode has no command for the Ctrl or Alt chord
+	/// `stroke` and [`Self::handle_key`] would only keep it from the text: a
+	/// host may run its own command on it instead. Never while a command is
+	/// under way, which the stroke would end.
+	#[must_use]
+	pub const fn swallows(&self, stroke: KeyStroke) -> bool {
+		let visual = match self.mode {
+			VimMode::Normal => false,
+			VimMode::Visual | VimMode::VisualLine | VimMode::VisualBlock => true,
+			VimMode::Insert
+			| VimMode::Replace
+			| VimMode::OperatorPending
+			| VimMode::CommandLine(_) => return false,
+		};
+		if !(stroke.mods.ctrl || stroke.mods.alt)
+			|| stroke.is_cancel()
+			|| self.prefix.is_some()
+			|| self.pending_op.is_some()
+			|| self.count.is_some()
+			|| self.register.is_some()
+		{
+			return false;
+		}
+		match stroke.ctrl_char() {
+			Some('v' | 'd' | 'u' | 'f' | 'b') => false,
+			Some('r' | 'o' | 'i') => visual,
+			// The motion keys move whatever is held with them.
+			_ => !matches!(
+				stroke.key,
+				VimKey::Left
+					| VimKey::Right
+					| VimKey::Up
+					| VimKey::Down
+					| VimKey::Home
+					| VimKey::End
+					| VimKey::PageUp
+					| VimKey::PageDown
+			),
+		}
+	}
+
 	/// Processes a single key stroke against `rope` and `sels`.
 	pub fn handle_key(
 		&mut self,

@@ -7,24 +7,25 @@
 #
 # TARGET is one of macos-arm64, macos-x86_64, linux-x86_64, linux-arm64,
 # linux-musl-x86_64, linux-musl-arm64, windows-x86_64, windows-arm64,
-# android-arm64, android-x86_64. The host is Linux of either arch for macOS, Windows and musl
-# targets, which are cross-compiled, of the target's arch for glibc ones, and
-# x86_64 Linux or macOS for Android:
+# android-arm64, android-x86_64. The host is Linux of either arch for macOS,
+# Windows, linux-arm64 and musl targets, which are cross-compiled, x86_64
+# Linux for linux-x86_64, and x86_64 Linux or macOS for Android:
 #   macOS    clang and LLVM's ld64.lld link against the macOS SDK (pinned
-#            below); a host build of Tern packages the executable, and the
-#            menu bar icon's (tern-tray) as its helper app Tern Tray.app
-#            (`tern bundle --exe --helper`), rcodesign signs and notarizes, and
+#            below); the executable, and the menu bar icon's (tern-tray) as
+#            its helper app Tern Tray.app, go into the checked-in bundle
+#            (app/tern/assets/macos), rcodesign signs and notarizes, and
 #            libdmg-hfsplus's hfsplus and dmg (built from the pinned commit)
 #            with hfsprogs' mkfs.hfsplus write the disk image
 #   Windows  cargo-xwin, which fetches the MSVC CRT and Windows SDK and
 #            compiles with clang-cl, links with lld-link and compiles the
 #            icon resource with llvm-rc; the MSVC STL it fetches, which
 #            Luau (mlua-sys) compiles against, needs Clang 19 or newer
-#   glibc    on AlmaLinux 8, so the binary needs no glibc newer than its
-#            2.28 (RHEL, Oracle and Rocky Linux 8, Debian 10 and later): off
-#            AlmaLinux the script reruns itself in an almalinux:8 container
-#            of the host's arch (Docker required), with its Cargo target
-#            under target/almalinux
+#   glibc    against AlmaLinux 8's, so the binary needs no glibc newer than
+#            its 2.28 (RHEL, Oracle and Rocky Linux 8, Debian 10 and later).
+#            x86_64: off AlmaLinux the script reruns itself in an almalinux:8
+#            container (Docker required), with its Cargo target under
+#            target/almalinux. arm64: cross-compiled as musl is, against
+#            AlmaLinux's packages, which dnf installs
 #   musl     clang and LLVM's lld against Alpine's musl, libstdc++ and libgcc
 #            for the target's arch, linked dynamically so Wayland, xkbcommon
 #            and Vulkan can be dlopened; apk installs the packages (checked
@@ -40,8 +41,8 @@
 # the LLVM tools), cmake for desktop targets (wasmtime-c-api-impl's build
 # script; the glibc container installs its own), and for macOS targets zlib
 # and bzip2 headers and mkfs.hfsplus (Ubuntu: clang lld llvm cmake zlib1g-dev
-# libbz2-dev hfsprogs zip unzip); glibc legs use their container's objcopy,
-# musl legs llvm-objcopy.
+# libbz2-dev hfsprogs zip unzip); linux-x86_64 uses its container's objcopy,
+# the other Linux legs llvm-objcopy.
 # Every package carries LICENSE and THIRD-PARTY-NOTICES.txt; the script fails
 # before building when either is missing. They sit in Tern.app's
 # Contents/Resources (so the signature seals them), beside the executable in
@@ -203,7 +204,7 @@ in_container() {
 }
 
 case $target in
-linux-x86_64 | linux-arm64)
+linux-x86_64)
 	if [[ ! -e /etc/almalinux-release ]]; then
 		# cmake: tree-sitter's wasm feature builds wasmtime-c-api-impl, whose
 		# build script runs it.
@@ -214,7 +215,8 @@ esac
 
 cd "$root"
 target_dir=${CARGO_TARGET_DIR:-target}
-tools=$root/target/cross
+# A runner image may carry them already (tools/ci/namespace/Dockerfile).
+tools=${TERN_CROSS_DIR:-$root/target/cross}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 command -v llvm-config >/dev/null && PATH=$PATH:$(llvm-config --bindir)
@@ -313,9 +315,8 @@ case $target in
 macos-*)
 	products+=(-p tern-tray --bin tern-tray)
 	# Xcode 16.4's SDK, what the macOS runners linked against before.
-	# A runner image may carry it unpacked as $TERN_MACOS_SDK (the vmon
-	# `stencil-ci` template, tools/ci/vmon/stencil_ci_template.py), taken
-	# only when it is this version.
+	# A runner image may carry it unpacked as $TERN_MACOS_SDK
+	# (tools/ci/namespace/Dockerfile), taken only when it is this version.
 	sdk_version=15.5
 	sdk=$stage/MacOSX$sdk_version.sdk
 	if [[ ${TERN_MACOS_SDK:-} == */MacOSX$sdk_version.sdk && -d $TERN_MACOS_SDK ]]; then
@@ -338,7 +339,8 @@ macos-*)
 	# export list rustc gives a dependency's cdylib (sevenz-rust2 builds one).
 	env=${triple//-/_}
 	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar"
-	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)")
+	ld=$(command -v ld64.lld) || { echo "$0: no ld64.lld on PATH (LLVM's lld)" >&2; exit 1; }
+	linker=(--target="$triple" -mlinker-version=907 --ld-path="$ld")
 	cross=(env SDKROOT="$sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}"
 		TERN_NO_EXPORTS=1 CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed CARGO_PROFILE_CI_STRIP=symbols)
 	build=(cargo build)
@@ -375,35 +377,59 @@ windows-*)
 	cross=(env PATH="$tools/clang:$xwin:$PATH")
 	build=(cargo xwin build)
 	;;
-linux-musl-*)
-	# The sysroot: Alpine's headers and libraries (musl, libstdc++ for Luau,
-	# libgcc and GCC's crt files) for the target's arch, which apk in an
-	# alpine container of the host's arch installs; only /lib, /usr/include
-	# and /usr/lib are kept.
+linux-arm64 | linux-musl-*)
+	# The sysroot: AlmaLinux's or Alpine's headers and libraries (libc,
+	# libstdc++ for Luau, libgcc and GCC's crt files) for the target's arch,
+	# which the package manager in a container of the host's arch installs,
+	# running none of the packages' scripts; only what clang reads is kept.
 	arch=${triple%%-*}
-	sysroot=$tools/alpine-3.22-$arch
-	if [[ ! -d $sysroot ]]; then
-		mkdir -p "$tools"
-		docker run --rm -v "$tools:/cross" alpine:3.22 sh -euc '
+	rustflags=-Cforce-frame-pointers=yes
+	case $target in
+	linux-arm64)
+		image=almalinux:8
+		# The links of `filesystem`, whose script would make them.
+		# shellcheck disable=SC2016
+		install='
+			mkdir -p /sysroot/usr/lib /sysroot/usr/lib64 "$2/usr/lib"
+			ln -s usr/lib /sysroot/lib
+			ln -s usr/lib64 /sysroot/lib64
+			dnf install -qy --forcearch "$1" --installroot /sysroot --releasever 8 \
+				--setopt=reposdir=/etc/yum.repos.d --setopt=install_weak_deps=False \
+				--setopt=tsflags=noscripts gcc-c++
+			cp -a /sysroot/lib /sysroot/lib64 "$2/"
+			cp -a /sysroot/usr/include /sysroot/usr/lib64 "$2/usr/"
+			cp -a /sysroot/usr/lib/gcc /sysroot/usr/lib/ld-linux-* "$2/usr/lib/"'
+		;;
+	*)
+		image=alpine:3.22
+		# shellcheck disable=SC2016
+		install='
 			apk add -q --root /sysroot --initdb --arch "$1" --keys-dir "/usr/share/apk/keys/$1" \
 				--repositories-file /etc/apk/repositories --no-scripts --no-cache \
 				gcc libstdc++-dev linux-headers musl-dev
-			rm -rf "$2" && mkdir -p "$2/usr"
+			mkdir -p "$2/usr"
 			cp -a /sysroot/lib "$2/"
-			cp -a /sysroot/usr/include /sysroot/usr/lib "$2/usr/"
+			cp -a /sysroot/usr/include /sysroot/usr/lib "$2/usr/"'
+		# rustc then links musl dynamically, as Alpine's own toolchain would.
+		rustflags="-Ctarget-feature=-crt-static $rustflags"
+		;;
+	esac
+	sysroot=$tools/${image/:/-}-$arch
+	if [[ ! -d $sysroot ]]; then
+		mkdir -p "$tools"
+		docker run --rm -v "$tools:/cross" "$image" sh -euc 'rm -rf "$2"'"$install"'
 			chown -R "$3" "$2"' sh "$arch" "/cross/${sysroot##*/}.part" "$(id -u):$(id -g)" >&2
 		mv "$sysroot.part" "$sysroot"
 	fi
 	# Clang compiles (cc-rs) and links (rustc) against the sysroot, through
-	# its GCC for the C++ headers, crt files and libgcc. Without crt-static
-	# rustc links musl dynamically, as Alpine's own toolchain would. RUSTFLAGS
-	# replaces .cargo/config.toml's, so it keeps Linux's frame pointers too
-	# (profiles' stack samples walk them).
-	musl=(--target="$triple" --sysroot="$sysroot" --gcc-install-dir="$(echo "$sysroot"/usr/lib/gcc/*/*)")
+	# its GCC for the C++ headers, crt files and libgcc. RUSTFLAGS replaces
+	# .cargo/config.toml's, so it keeps Linux's frame pointers too (profiles'
+	# stack samples walk them).
+	clang=(--target="$triple" --sysroot="$sysroot" --gcc-install-dir="$(echo "$sysroot"/usr/lib/gcc/*/*)")
 	env=${triple//-/_}
 	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar" \
-		"CFLAGS_$env=${musl[*]}" "CXXFLAGS_$env=${musl[*]}"
-	cross=(env RUSTFLAGS="-Ctarget-feature=-crt-static -Cforce-frame-pointers=yes ${musl[*]/#/-Clink-arg=} -Clink-arg=-fuse-ld=lld")
+		"CFLAGS_$env=${clang[*]}" "CXXFLAGS_$env=${clang[*]}"
+	cross=(env RUSTFLAGS="$rustflags ${clang[*]/#/-Clink-arg=} -Clink-arg=-fuse-ld=lld")
 	build=(cargo build)
 	objcopy=llvm-objcopy
 	;;
@@ -413,23 +439,6 @@ linux-musl-*)
 	objcopy=objcopy
 	;;
 esac
-# A macOS bundle's Info.plist and icon come from this host's own Tern (`tern
-# bundle`), which runs once and needs no optimization. Built unoptimized, at
-# the lowest priority and in its own target directory (so neither build waits
-# on the other's lock), it fills the cores the shipped build leaves idle
-# while it compiles and links tern, instead of a second release build
-# after it. Both compiling tern at once can exhaust the host's memory:
-# the kernel then kills the bundler's compilers first (`choom`, which they
-# inherit), and the bundler builds again alone once the shipped build is done.
-if [[ $target == macos-* ]]; then
-	bundler_dir=$target_dir/bundler
-	bundler_build=(cargo build -p tern --bin tern --no-default-features --locked
-		--config profile.dev.opt-level=0 --config 'profile.dev.package."*".opt-level=0')
-	CARGO_TARGET_DIR=$bundler_dir choom -n 1000 -- nice -n 19 "${bundler_build[@]}" \
-		>"$stage/bundler.log" 2>&1 &
-	bundler=$!
-	trap 'kill "$bundler" 2>/dev/null || true; rm -rf "$stage"' EXIT
-fi
 # Release builds carry Luau's native code generator for plugins; dev builds
 # leave it out (`luau-jit`, app/tern/Cargo.toml). Every `ci` profile build
 # leaves out Tern's default features but the devtools (`devtools`): Send to
@@ -518,16 +527,18 @@ macos-*)
 		https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-ARCH-unknown-linux-musl.tar.gz \
 		dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 \
 		4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f 1)/rcodesign
-	if ! wait "$bundler" && ! { grep -q SIGKILL "$stage/bundler.log" &&
-		CARGO_TARGET_DIR=$bundler_dir "${bundler_build[@]}" >"$stage/bundler.log" 2>&1; }; then
-		cat "$stage/bundler.log" >&2
-		echo "$0: building the host Tern that writes the bundle failed" >&2
-		exit 1
-	fi
-	tail -n 1 "$stage/bundler.log" >&2
-	"$bundler_dir/debug/tern" bundle --exe "$bin" --helper "$tray" \
-		--icns app/tern/assets/icon/tern.icns --out "$stage/bundle" --version "$version" >&2
+	# What `tern bundle` writes, checked in (`just tern-bundle`) and compared
+	# with it by app/tern/tests/bundle.rs: packaging builds no Tern for this host.
 	app=$stage/bundle/Tern.app
+	mkdir "$stage/bundle"
+	cp -R app/tern/assets/macos/Tern.app "$app"
+	helper="$app/Contents/Helpers/Tern Tray.app"
+	sed -i "s/@VERSION@/$version/g" "$app/Contents/Info.plist" "$helper/Contents/Info.plist"
+	install -D "$bin" "$app/Contents/MacOS/tern"
+	install -D "$tray" "$helper/Contents/MacOS/tern"
+	for bundle in "$app" "$helper"; do
+		install -D -m 644 app/tern/assets/icon/tern.icns "$bundle/Contents/Resources/tern.icns"
+	done
 	# Before signing: the bundle's seal covers them.
 	cp "${notices[@]}" "$app/Contents/Resources/"
 	archive=$out/$name.zip

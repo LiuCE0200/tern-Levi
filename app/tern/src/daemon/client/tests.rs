@@ -360,6 +360,25 @@ fn a_restart_keeping_programs_never_stops_a_daemon_that_cannot_hand_over() {
 	assert!(requests.is_empty(), "nothing asked of a daemon too old: {requests:?}");
 }
 
+/// A daemon that predates relayed controls never receives the unknown
+/// request.
+#[cfg(unix)]
+#[test]
+fn a_control_line_is_not_sent_to_a_daemon_below_control_level() {
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let shared = Arc::new_cyclic(|this| {
+		Shared::new(Refusing { sent: Arc::clone(&sent), shared: this.clone() })
+	});
+	shared.welcomed(0, wire::CONTROL_LEVEL - 1, None);
+	let client = Client::from_shared(shared);
+
+	let error = client
+		.control("agents list", Some(Duration::from_millis(50)))
+		.expect_err("the daemon predates control");
+	assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+	assert!(sent.lock().is_empty(), "nothing was sent to the old daemon");
+}
+
 /// On macOS a daemon that hands its programs on is asked to first, and
 /// only an upgrade that may stay in the same process goes in place when
 /// that fails.
@@ -1719,6 +1738,27 @@ fn a_reconnect_offers_the_daemon_again_what_the_window_offered() {
 	assert_eq!(offered(&sent), [Request::LiveAudio, Request::Opens], "every connection anew");
 }
 
+/// A window says once on each connection that its user viewed it, however
+/// often it is: a reconnected link's daemon else took it for a mirror
+/// nobody looked at. Who the last daemon named is forgotten with it.
+#[test]
+fn a_viewed_window_says_so_once_on_each_connection() {
+	let (client, sent) = recording(wire::VERSION, None);
+	drain(&sent);
+	client.follow_viewers();
+	client.viewed();
+	client.viewed();
+	assert_eq!(drain(&sent), [Request::FollowViewers, Request::Viewed]);
+	let viewers = wire::Viewers { keeping: vec![String::from("can@laptop")], losing: Vec::new() };
+	client.hear(Reply::Viewers(viewers.clone()));
+	assert_eq!(client.viewers(), viewers);
+	client.shared.welcomed(1, wire::VERSION, None);
+	assert_eq!(client.viewers(), wire::Viewers::default());
+	drain(&sent);
+	client.shared.reconnected();
+	assert_eq!(drain(&sent), [Request::FollowViewers, Request::Viewed]);
+}
+
 /// Takes what a recording client sent since the last call.
 fn drain(sent: &Mutex<Vec<Request>>) -> Vec<Request> {
 	std::mem::take(&mut *sent.lock())
@@ -1734,15 +1774,21 @@ const fn sync(pane: u64, epoch: u64, have: Option<u64>) -> Request {
 }
 
 const fn synced(pane: u64, seq: u64, lines: u64) -> Reply {
-	Reply::Synced { pane, seq, lines, replayed: false, gone: false, generation: 0 }
+	Reply::Synced { pane, seq, lines, replayed: false, gone: false, generation: 0, child_pid: None }
 }
 
-const fn page(pane: u64, before: u64) -> Request {
-	Request::HistoryPage { pane, before, max: pull::PAGE, generation: 0 }
+const fn page(pane: u64, before: u64, request: u64) -> Request {
+	Request::HistoryPage { pane, before, max: pull::PAGE, generation: 0, request }
 }
 
+/// A page from a daemon that names no request.
 const fn history(pane: u64, top: u64, more: bool) -> Reply {
-	Reply::History { pane, cols: 80, bytes: Bytes::new(), top, more, generation: 0 }
+	answer(pane, top, more, 0)
+}
+
+/// The page answering `request`.
+const fn answer(pane: u64, top: u64, more: bool, request: u64) -> Reply {
+	Reply::History { pane, cols: 80, bytes: Bytes::new(), top, more, generation: 0, request }
 }
 
 /// The window's screens come in its order, two in flight: nothing
@@ -1778,6 +1824,7 @@ fn panes_sync_in_the_windows_order_two_at_a_time() {
 		replayed:   false,
 		gone:       true,
 		generation: 0,
+		child_pid:  None,
 	});
 	client.shared.apply(synced(4, 0, 0));
 	assert_eq!(drain(&sent), none());
@@ -1980,6 +2027,7 @@ fn a_reconnect_resumes_mirrors_within_the_same_daemon_run() {
 		replayed:   true,
 		gone:       false,
 		generation: 0,
+		child_pid:  None,
 	});
 	assert!(client.in_sync(1));
 	assert_eq!(drain(&sent), [sync(3, 7, Some(0))]);
@@ -2016,6 +2064,165 @@ fn a_reconnect_resumes_mirrors_within_the_same_daemon_run() {
 			.iter()
 			.any(|u| matches!(u, Update::Resync { pane: 1 }))
 	);
+}
+
+/// A client whose panes 1 to `count` are in sync at 20 columns by 8 rows,
+/// each showing `bottom` on its last row of the alternate screen, with
+/// their terminals.
+fn full_screen_panes(count: u64) -> (Client, Arc<Mutex<Vec<Request>>>, Vec<Terminal>) {
+	let (client, sent) = recording(wire::PULL_LEVEL, None);
+	let ids: Vec<u64> = (1..=count).collect();
+	client.prioritize(&ids, ids.len());
+	client
+		.shared
+		.apply(Reply::Panes { epoch: 7, panes: ids.clone() });
+	let terms = ids
+		.iter()
+		.map(|&pane| {
+			client.shared.apply(full_screen(pane));
+			client.shared.apply(synced(pane, 4, 0));
+			client
+				.take_terminal(pane, Config::default())
+				.expect("the pane's screen")
+		})
+		.collect();
+	drain(&sent);
+	let _ = client.updates();
+	(client, sent, terms)
+}
+
+/// The daemon's screen of `pane` as [`full_screen_panes`] shows it.
+fn full_screen(pane: u64) -> Reply {
+	let mut screen = Screen::with_config(20, 8, Config::default());
+	screen.feed(b"\x1b[?1049h\x1b[8;1Hbottom");
+	Reply::Snapshot {
+		pane,
+		cols: 20,
+		rows: 8,
+		exited: None,
+		keep_open: false,
+		screen: Bytes::from(screen.save()),
+		instance: 0,
+		restart_id: 0,
+	}
+}
+
+/// Whether `term` shows [`full_screen`]'s last row.
+fn shows_bottom(term: &Terminal) -> bool {
+	let row: String = term
+		.screen()
+		.shown()
+		.runs(7)
+		.into_iter()
+		.map(|run| run.text)
+		.collect();
+	row.starts_with("bottom")
+}
+
+/// The syncs among `requests`.
+fn syncs(requests: Vec<Request>) -> Vec<Request> {
+	requests
+		.into_iter()
+		.filter(|r| matches!(r, Request::Sync { .. }))
+		.collect()
+}
+
+/// A window without focus keeps its sizes to itself: one that shrank and
+/// grew back cut rows off its mirror that the program, told of no size,
+/// never paints again. The daemon's screen brings them back, as the
+/// mirror is its size again and, were that lost, on focus.
+#[test]
+fn a_mirror_resized_there_and_back_without_focus_takes_the_daemons_screen() {
+	let (client, sent, mut terms) = full_screen_panes(1);
+	client.focus(false);
+	terms[0].resize(20, 3);
+	assert_eq!(drain(&sent), none(), "the size waits for focus");
+	terms[0].resize(20, 8);
+	assert!(!shows_bottom(&terms[0]));
+	assert_eq!(drain(&sent), [sync(1, 7, None)], "a fresh screen, not the output missed");
+	client.focus(true);
+	assert_eq!(syncs(drain(&sent)), none(), "one is on its way");
+
+	client.shared.apply(full_screen(1));
+	client.shared.apply(synced(1, 4, 0));
+	assert!(
+		client
+			.updates()
+			.iter()
+			.any(|u| matches!(u, Update::Resync { pane: 1 }))
+	);
+	let term = client
+		.take_terminal(1, Config::default())
+		.expect("the daemon's screen");
+	assert!(shows_bottom(&term));
+	client.focus(false);
+	client.focus(true);
+	assert_eq!(syncs(drain(&sent)), none(), "the fresh mirror lost nothing");
+}
+
+/// The main screen rewraps instead of cutting rows: a shell's mirror, with
+/// the reader's place in its scrollback, stays.
+#[test]
+fn a_main_screen_resized_there_and_back_without_focus_keeps_its_mirror() {
+	let (client, sent, mut terms) = full_screen_panes(1);
+	client.shared.apply(Reply::Output {
+		pane:   1,
+		bytes:  Bytes::from_static(b"\x1b[?1049l"),
+		seq:    5,
+		credit: 0,
+	});
+	terms[0].pump();
+	assert!(!terms[0].screen().alt_screen());
+	client.focus(false);
+	terms[0].resize(20, 3);
+	terms[0].resize(20, 8);
+	client.focus(true);
+	assert_eq!(syncs(drain(&sent)), none());
+}
+
+/// A size the daemon did not have reaches the program, which repaints:
+/// its output is enough.
+#[test]
+fn a_mirror_focused_at_another_size_waits_for_the_programs_repaint() {
+	let (client, sent, mut terms) = full_screen_panes(1);
+	client.focus(false);
+	terms[0].resize(20, 3);
+	client.focus(true);
+	terms[0].resize(20, 8);
+	let resize = |rows| Request::Resize { pane: 1, cols: 20, rows, width: 0, height: 0 };
+	let sizes: Vec<_> = drain(&sent)
+		.into_iter()
+		.map(|r| match r {
+			Request::Resize { pane, cols, rows, .. } => {
+				Request::Resize { pane, cols, rows, width: 0, height: 0 }
+			},
+			other => other,
+		})
+		.collect();
+	assert_eq!(sizes, [Request::Focus, resize(3), resize(8)]);
+}
+
+/// Two syncs go at a time. Output that reaches a strayed mirror waiting
+/// its turn does not make it one to resume.
+#[test]
+fn a_strayed_mirror_waiting_its_turn_still_takes_a_fresh_screen() {
+	let (client, sent, mut terms) = full_screen_panes(3);
+	client.focus(false);
+	for rows in [3, 8] {
+		for term in &mut terms {
+			term.resize(20, rows);
+		}
+	}
+	assert_eq!(drain(&sent), [sync(1, 7, None), sync(2, 7, None)]);
+	client.shared.apply(Reply::Output {
+		pane:   3,
+		bytes:  Bytes::from_static(b"x"),
+		seq:    5,
+		credit: 0,
+	});
+	client.shared.apply(full_screen(1));
+	client.shared.apply(synced(1, 4, 0));
+	assert_eq!(drain(&sent), [sync(3, 7, None)]);
 }
 
 /// On a metered link a reconnect within the same daemon run still
@@ -2077,6 +2284,7 @@ fn a_metered_reconnect_resumes_mirrors_and_returns_the_replays_credit() {
 		replayed:   true,
 		gone:       false,
 		generation: 0,
+		child_pid:  None,
 	});
 	assert!(client.in_sync(1));
 	term.pump();
@@ -2111,7 +2319,7 @@ fn scrollback_pages_come_as_the_window_needs_them() {
 	client.shared.apply(synced(2, 0, 500));
 	assert_eq!(drain(&sent), [sync(3, 7, None)], "pane 2 is out of sight: its page waits");
 	client.shared.apply(synced(1, 0, 1000));
-	assert_eq!(drain(&sent), [page(1, 1000)], "the shown pane's first page at once");
+	assert_eq!(drain(&sent), [page(1, 1000, 1)], "the shown pane's first page at once");
 	client.shared.apply(synced(3, 0, 0));
 	assert_eq!(drain(&sent), none(), "one page at a time");
 	client.shared.apply(history(1, 900, true));
@@ -2121,16 +2329,66 @@ fn scrollback_pages_come_as_the_window_needs_them() {
 			.iter()
 			.any(|u| matches!(u, Update::History { pane: 1, .. }))
 	);
-	assert_eq!(drain(&sent), [page(2, 500)], "every screen came: the others' first pages");
+	assert_eq!(drain(&sent), [page(2, 500, 2)], "every screen came: the others' first pages");
 	client.shared.apply(history(2, 0, false));
 	assert_eq!(drain(&sent), none(), "pane 3 has no scrollback, pane 1's older pages wait");
 	client.want_history(1);
 	client.want_history(1);
-	assert_eq!(drain(&sent), [page(1, 900)], "from where the last page started");
+	assert_eq!(drain(&sent), [page(1, 900, 3)], "from where the last page started");
 	client.shared.apply(history(1, 800, false));
 	client.want_history(1);
 	client.want_history(2);
 	assert_eq!(drain(&sent), none(), "nothing older remains");
+}
+
+/// Scrollback travels on its own stream to a remote window, so a page can
+/// come after a screen the daemon sent later: a restarted pane's, or the
+/// same program's again. It must neither reach that screen nor pass for
+/// the page asked of it.
+#[test]
+fn a_page_asked_before_the_latest_screen_is_dropped() {
+	let (client, sent) = recording(wire::VERSION, None);
+	client.prioritize(&[1], 1);
+	client
+		.shared
+		.apply(Reply::Panes { epoch: 7, panes: vec![1] });
+	let screen = |instance| Reply::Snapshot {
+		pane: 1,
+		cols: 80,
+		rows: 24,
+		exited: None,
+		keep_open: false,
+		screen: Bytes::new(),
+		instance,
+		restart_id: 0,
+	};
+	let pages = || -> Vec<u64> {
+		client
+			.updates()
+			.into_iter()
+			.filter_map(|u| match u {
+				Update::History { pane: 1, instance, .. } => Some(instance),
+				_ => None,
+			})
+			.collect()
+	};
+	client.shared.apply(screen(1));
+	client.shared.apply(synced(1, 0, 1000));
+	assert_eq!(drain(&sent).last(), Some(&page(1, 1000, 1)));
+	// Pane 1 restarts (instance 2), then its screen comes once more.
+	for (late, instance) in [(1, 2), (2, 2)] {
+		client.shared.apply(screen(instance));
+		client.shared.apply(answer(1, 900, true, late));
+		assert_eq!(pages(), [0; 0], "before the screen's `Synced`");
+		client.shared.apply(synced(1, 0, 500));
+		assert_eq!(drain(&sent), [page(1, 500, late + 1)]);
+		client.shared.apply(answer(1, 900, true, late));
+		assert_eq!(pages(), [0; 0], "while the screen's own page is in flight");
+	}
+	client.shared.apply(answer(1, 400, true, 3));
+	assert_eq!(pages(), [2], "the screen's own page");
+	client.want_history(1);
+	assert_eq!(drain(&sent), [page(1, 400, 4)], "paging goes on from it");
 }
 
 #[test]
@@ -2197,4 +2455,75 @@ fn a_daemon_before_pushes_is_asked_nothing_and_a_reconnected_link_says_again_it_
 		Request::Presence { active: false },
 		Request::Presence { active: true },
 	]);
+}
+
+#[test]
+fn history_updates_carry_the_latest_screen_instance() {
+	let (client, _sent) = recording(wire::VERSION, None);
+	client.shared.apply(Reply::Snapshot {
+		pane:       7,
+		cols:       80,
+		rows:       24,
+		exited:     None,
+		keep_open:  false,
+		screen:     Bytes::new(),
+		instance:   3,
+		restart_id: 0,
+	});
+	client.shared.apply(history(7, 0, false));
+	assert!(
+		client
+			.updates()
+			.iter()
+			.any(|update| matches!(update, Update::History { pane: 7, instance: 3, .. }))
+	);
+
+	// A late cold history page arriving after `Reply::Waking` must keep the
+	// hibernated screen's instance rather than being attributed to the
+	// incoming live wake instance.
+	client.shared.apply(Reply::Hibernated {
+		pane:             7,
+		snapshot:         1,
+		title:            String::new(),
+		cwd:              String::new(),
+		cols:             80,
+		rows:             24,
+		omp_session_file: None,
+		keep_awake:       false,
+		header:           Bytes::new(),
+		tail_screen:      Bytes::new(),
+		tail_chunks:      0,
+		loaded_chunks:    Vec::new(),
+		wake_error:       None,
+		instance:         4,
+		history_lines:    10,
+	});
+	client.shared.apply(Reply::Waking { pane: 7, instance: 5 });
+	client.shared.apply(history(7, 0, false));
+	assert!(
+		client
+			.updates()
+			.iter()
+			.any(|update| matches!(update, Update::History { pane: 7, instance: 4, .. }))
+	);
+
+	// Once the woken live snapshot arrives, subsequent history pages carry
+	// the live instance.
+	client.shared.apply(Reply::Snapshot {
+		pane:       7,
+		cols:       80,
+		rows:       24,
+		exited:     None,
+		keep_open:  false,
+		screen:     Bytes::new(),
+		instance:   5,
+		restart_id: 0,
+	});
+	client.shared.apply(history(7, 0, false));
+	assert!(
+		client
+			.updates()
+			.iter()
+			.any(|update| matches!(update, Update::History { pane: 7, instance: 5, .. }))
+	);
 }

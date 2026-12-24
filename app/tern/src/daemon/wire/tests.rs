@@ -186,6 +186,8 @@ fn every_message_round_trips_through_a_frame() {
 		Request::Theme(Box::default()),
 		Request::Focus,
 		Request::CloseWindow,
+		Request::FollowViewers,
+		Request::Viewed,
 		Request::Stop,
 		Request::Upgrade {
 			id:       4,
@@ -226,6 +228,7 @@ fn every_message_round_trips_through_a_frame() {
 			hour12:        false,
 			fold_lines:    None,
 			no_tray:       true,
+			keep_commands: false,
 		},
 		Request::Surfaces {
 			enabled:       false,
@@ -236,6 +239,7 @@ fn every_message_round_trips_through_a_frame() {
 			hour12:        true,
 			fold_lines:    NonZeroU32::new(5_000),
 			no_tray:       false,
+			keep_commands: true,
 		},
 		Request::SetKeepOpen { pane: 7, on: true },
 		Request::SetKeepOpen { pane: 7, on: false },
@@ -335,6 +339,13 @@ fn every_message_round_trips_through_a_frame() {
 		Request::Blobs { pane: 7, ids: Vec::new() },
 		Request::TmuxWindow { pane: 7, window: 3 },
 		Request::TmuxPane { pane: 9 },
+		Request::HistoryPage {
+			pane:       7,
+			before:     1 << 40,
+			max:        1 << 18,
+			generation: 3,
+			request:    5,
+		},
 		Request::Checkout { pane: 7, shown: true },
 		Request::Checkout { pane: u64::MAX, shown: false },
 		Request::Attention { on: true },
@@ -498,6 +509,7 @@ fn every_message_round_trips_through_a_frame() {
 			top:        1 << 40,
 			more:       true,
 			generation: 3,
+			request:    5,
 		},
 		Reply::Output {
 			pane:   2,
@@ -554,6 +566,10 @@ fn every_message_round_trips_through_a_frame() {
 		},
 		Reply::Recorded { pane: 4, cast: Bytes::from_static(b"\x1f\x8b"), error: None },
 		Reply::Recorded { pane: 4, cast: Bytes::new(), error: Some(String::from("no such pane")) },
+		Reply::Viewers(Viewers {
+			keeping: vec![String::new(), String::from("can@laptop")],
+			losing:  vec![String::from("phone")],
+		}),
 		Reply::LiveCall { pane: 4, call: String::from("c"), ask: LiveAsk::Offer },
 		Reply::LiveCall {
 			pane: 4,
@@ -667,6 +683,7 @@ fn every_message_round_trips_through_a_frame() {
 			replayed:   false,
 			gone:       false,
 			generation: 1 << 45,
+			child_pid:  Some(12345),
 		},
 		Reply::Synced {
 			pane:       9,
@@ -675,6 +692,7 @@ fn every_message_round_trips_through_a_frame() {
 			replayed:   true,
 			gone:       true,
 			generation: 0,
+			child_pid:  None,
 		},
 		Reply::Blob {
 			pane:  2,
@@ -787,6 +805,7 @@ fn every_message_round_trips_through_a_frame() {
 					hibernated:       true,
 					keep_awake:       true,
 					can_sleep:        true,
+					settled:          true,
 				}],
 				clients:  vec![
 					ClientInfo {
@@ -795,6 +814,7 @@ fn every_message_round_trips_through_a_frame() {
 						kind:     ClientKind::Window,
 						since:    1_700_000_000_000,
 						window:   Some(String::new()),
+						controls: true,
 					},
 					ClientInfo {
 						conn:     2,
@@ -802,6 +822,7 @@ fn every_message_round_trips_through_a_frame() {
 						kind:     ClientKind::Remote,
 						since:    0,
 						window:   Some(String::from("2")),
+						controls: false,
 					},
 				],
 				revision: 41,
@@ -852,6 +873,7 @@ fn every_message_round_trips_through_a_frame() {
 			kind:     ClientKind::Cli,
 			since:    9,
 			window:   Some(String::from("2")),
+			controls: false,
 		})),
 		Reply::Event(Event::ClientLeft(ClientInfo {
 			conn:     3,
@@ -859,6 +881,7 @@ fn every_message_round_trips_through_a_frame() {
 			kind:     ClientKind::Cli,
 			since:    9,
 			window:   None,
+			controls: false,
 		})),
 		Reply::Event(Event::PaneSpawned { pane: 2, by: 3 }),
 		Reply::Event(Event::PaneResized { pane: 2, cols: 100, rows: 30 }),
@@ -1072,6 +1095,8 @@ fn omp_messages_round_trip_as_control_traffic() {
 		Err(OmpFailure::Missing),
 		Err(OmpFailure::Start(String::from("denied"))),
 		Err(OmpFailure::Exited(String::from("killed"))),
+		Err(OmpFailure::Failed { status: String::from("exit status: 1") }),
+		Err(OmpFailure::Unread),
 		Err(OmpFailure::Timeout { ms: 5 }),
 		Err(OmpFailure::Status { status: 429, message: String::from("slow down") }),
 		Err(OmpFailure::Lost),
@@ -1645,7 +1670,11 @@ fn hibernation_messages_round_trip_and_ride_their_streams() {
 	};
 	assert_eq!(search.route(), None);
 	assert_eq!(Reply::decode(Bytes::from(search.encode())), Ok(search));
-	for event in [Event::PaneHibernated { pane: 3 }, Event::PaneWoke { pane: 3 }] {
+	for event in
+		[Event::PaneHibernated { pane: 3 }, Event::PaneWoke { pane: 3 }, Event::StatusChanged {
+			pane:  3,
+			state: AttentionState::Failed,
+		}] {
 		assert!(Events::ALL.contains(event.kind()));
 		let reply = Reply::Event(event);
 		assert_eq!(Reply::decode(Bytes::from(reply.encode())), Ok(reply));

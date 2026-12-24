@@ -167,7 +167,8 @@ fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
 	let e = prim_exponent(pr);
 	let outer = rrect_cov(p, pr.rect, pr.r0, pr.r1, e);
 	if outer <= 0.0 {
-		return shaded_color(vec4f(0.0));
+		// The ink of a covered pixel, not INK_NONE (see `fs_prim`).
+		return shaded_fill(0.0);
 	}
 	let w = pr.p0;
 	if all(w == vec4f(0.0)) {
@@ -225,7 +226,7 @@ fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
 // The horizontal term of a quadrature step centered at height `ym`: the
 // blurred extent between the corner-adjusted sides, `phi_left`/`phi_right`
 // being the straight sides' terms.
-fn blur_row(px: f32, ym: f32, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, sigma: f32, phi_left: f32, phi_right: f32) -> f32 {
+fn blur_row(px: f32, ym: f32, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, inv_e: f32, inv_s: f32, phi_left: f32, phi_right: f32) -> f32 {
 	let top = rect.y;
 	let bottom = rect.y + rect.w;
 	let left = rect.x;
@@ -238,23 +239,23 @@ fn blur_row(px: f32, ym: f32, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, sigma: 
 	var hl = phi_left;
 	if tl.y > 0.0 && ym < top + tl.y {
 		let k = (top + tl.y - ym) / tl.y;
-		xl = left + tl.x * (1.0 - superellipse_arc(vec4f(k), e).x);
-		hl = phi(px - xl, sigma);
+		xl = left + tl.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
+		hl = phi(px - xl, inv_s);
 	} else if bl.y > 0.0 && ym > bottom - bl.y {
 		let k = (ym - bottom + bl.y) / bl.y;
-		xl = left + bl.x * (1.0 - superellipse_arc(vec4f(k), e).x);
-		hl = phi(px - xl, sigma);
+		xl = left + bl.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
+		hl = phi(px - xl, inv_s);
 	}
 	var xr = right;
 	var hr = phi_right;
 	if tr.y > 0.0 && ym < top + tr.y {
 		let k = (top + tr.y - ym) / tr.y;
-		xr = right - tr.x * (1.0 - superellipse_arc(vec4f(k), e).x);
-		hr = phi(px - xr, sigma);
+		xr = right - tr.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
+		hr = phi(px - xr, inv_s);
 	} else if br.y > 0.0 && ym > bottom - br.y {
 		let k = (ym - bottom + br.y) / br.y;
-		xr = right - br.x * (1.0 - superellipse_arc(vec4f(k), e).x);
-		hr = phi(px - xr, sigma);
+		xr = right - br.x * (1.0 - superellipse_arc_f32(k, e, inv_e));
+		hr = phi(px - xr, inv_s);
 	}
 	return select(0.0, hl - hr, xr > xl);
 }
@@ -272,13 +273,13 @@ fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, sigma: f32
 	if hi <= lo {
 		return 0.0;
 	}
-	// Where a corner's curved side lies at least six sigma away across x it
-	// changes nothing: the horizontal term is exactly 1 (left) or 0 (right)
-	// there as on the straight side, `erf_approx`'s tail being below half an
-	// f32 ulp of 1 past 5.8 sigma. Each corner's band (tl, tr, br, bl) shrinks
-	// to the rows whose curve comes nearer, and a side whose corners both
-	// drop out loses its radii.
-	let reach = 6.0 * sigma;
+	let inv_s = 1.0 / (1.41421356 * sigma);
+	let inv_e = 1.0 / e;
+	// Where a corner's curved side lies at least four sigma away across x it
+	// changes nothing; each corner's band (tl, tr, br, bl) shrinks to the rows
+	// whose curve comes nearer, and a side whose corners both drop out loses
+	// its radii.
+	let reach = 4.0 * sigma;
 	let rx = vec4f(r0.x, r0.z, r1.x, r1.z);
 	let ry = vec4f(r0.y, r0.w, r1.y, r1.w);
 	let left_gap = p.x - rect.x - reach;
@@ -294,11 +295,11 @@ fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, sigma: f32
 	let c1 = vec4f(select(vec2f(0.0), r1.xy, right_on), select(vec2f(0.0), r1.zw, left_on));
 	let band_top = max(band.x, band.y);
 	let band_bottom = max(band.z, band.w);
-	let phi_left = phi(p.x - rect.x, sigma);
-	let phi_right = phi(p.x - (rect.x + rect.z), sigma);
+	let phi_left = phi(p.x - rect.x, inv_s);
+	let phi_right = phi(p.x - (rect.x + rect.z), inv_s);
 	// Between the corner bands the horizontal extent is constant.
 	if lo >= top + band_top && hi <= bottom - band_bottom {
-		return clamp((phi(hi - p.y, sigma) - phi(lo - p.y, sigma)) * (phi_left - phi_right), 0.0, 1.0);
+		return clamp((phi(hi - p.y, inv_s) - phi(lo - p.y, inv_s)) * (phi_left - phi_right), 0.0, 1.0);
 	}
 	// Only steps [0, n_top) and [n_bot, steps) center in a corner band (a
 	// step misplaced by rounding sits at the band's edge, where the corner
@@ -309,14 +310,14 @@ fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, sigma: f32
 	let dy = (hi - lo) / f32(steps);
 	let n_top = u32(clamp(ceil((top + band_top - lo) / dy - 0.5), 0.0, f32(steps)));
 	let n_bot = u32(clamp(floor((bottom - band_bottom - lo) / dy - 0.5) + 1.0, 0.0, f32(steps)));
-	var prev = phi(lo - p.y, sigma);
+	var prev = phi(lo - p.y, inv_s);
 	var sum = 0.0;
 	var end = 0u;
 	while end < steps {
 		end = max(end + 1u, select(0u, n_bot, end == n_top));
 		let y1 = lo + dy * f32(end);
-		let next = phi(y1 - p.y, sigma);
-		sum += (next - prev) * blur_row(p.x, y1 - 0.5 * dy, rect, c0, c1, e, sigma, phi_left, phi_right);
+		let next = phi(y1 - p.y, inv_s);
+		sum += (next - prev) * blur_row(p.x, y1 - 0.5 * dy, rect, c0, c1, e, inv_e, inv_s, phi_left, phi_right);
 		prev = next;
 	}
 	return clamp(sum, 0.0, 1.0);
@@ -520,9 +521,15 @@ fn image_tile_axis(p: f32, size: f32, gap: f32, repeat: f32) -> vec2f {
 
 // Exact texel sampling shared by ordinary text and the general pipeline.
 fn glyph_texel(pr: Prim, pc: vec2f) -> vec4f {
+	return atlas_texel(pr, pc, pr.kind == 3u);
+}
+
+// The exact texel of `pr`'s glyph at `pc`: from the RGBA atlas when `rgba`,
+// else A8 splatted.
+fn atlas_texel(pr: Prim, pc: vec2f, rgba: bool) -> vec4f {
 	let uv = pr.p1;
 	let local = clamp(floor((pc - pr.quad.xy) * g.scale), vec2f(0.0), uv.zw - vec2f(1.0));
-	if pr.kind == 3u {
+	if rgba {
 		return textureLoad(color_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0);
 	}
 	return vec4f(textureLoad(mono_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0).r);
@@ -651,6 +658,35 @@ fn prim_clip(pr: Prim, p: vec2f) -> f32 {
 	return clip;
 }
 
+fn shade_image(pr: Prim, p: vec2f) -> Shaded {
+	let center = pixel_center(p);
+	var uv: vec2f;
+	var step: vec2f;
+	var tile_cov = 1.0;
+	if pr.p0.w > 0.5 {
+		let local = center - pr.p1.xy;
+		let x = image_tile_axis(local.x, pr.p1.z, pr.color.z, pr.color.x);
+		let y = image_tile_axis(local.y, pr.p1.w, pr.color.w, pr.color.y);
+		tile_cov = x.y * y.y;
+		if tile_cov <= 0.0 {
+			return shaded_color(vec4f(0.0));
+		}
+		uv = vec2f(x.x, y.x);
+		step = vec2f(1.0) / (pr.p1.zw * g.scale);
+	} else {
+		uv = pr.p1.xy + (center - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
+		step = pr.p1.zw / (pr.rect.zw * g.scale);
+	}
+	var c = sample_image(uv, pr.p0.z, vec2f(step.x, 0.0), vec2f(0.0, step.y));
+	if pr.p0.y > 0.5 {
+		c = vec4f(c.r);
+	}
+	// A patch is an interior piece of one image: the rasterizer partitions
+	// its samples. An analytic fringe here would open translucent seams.
+	let edge = select(rrect_cov(p, pr.rect, pr.r0, pr.r1, prim_exponent(pr)), 1.0, pr.p0.w < 0.0);
+	return shaded_color(c * (tile_cov * pr.p0.x * edge));
+}
+
 @fragment
 fn fs_prim(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
@@ -658,83 +694,46 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 	let fp = in.pos.xy - g.viewport;
 	let clip = prim_clip(pr, p);
 	var s = shaded_color(vec4f(0.0));
-	switch prim_kind(pr) {
-		case 0u: {
-			s = shade_rrect(pr, p);
-		}
-		case 1u: {
-			s = shaded_color(shade_shadow(pr, p));
-		}
-		case 2u, 3u: {
-			let texel = glyph_texel(pr, pixel_center(p));
-			if pr.kind == 3u {
-				s = Shaded(texel, 1.0, INK_ALPHA);
-			} else {
-				s = shaded_fill(texel.r);
-			}
-		}
-		case 4u: {
-			let center = pixel_center(p);
-			var uv: vec2f;
-			var step: vec2f;
-			var tile_cov = 1.0;
-			if pr.p0.w > 0.5 {
-				let local = center - pr.p1.xy;
-				let x = image_tile_axis(local.x, pr.p1.z, pr.color.z, pr.color.x);
-				let y = image_tile_axis(local.y, pr.p1.w, pr.color.w, pr.color.y);
-				tile_cov = x.y * y.y;
-				if tile_cov <= 0.0 {
-					break;
-				}
-				uv = vec2f(x.x, y.x);
-				step = vec2f(1.0) / (pr.p1.zw * g.scale);
-			} else {
-				uv = pr.p1.xy + (center - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
-				step = pr.p1.zw / (pr.rect.zw * g.scale);
-			}
-			var c = sample_image(uv, pr.p0.z, vec2f(step.x, 0.0), vec2f(0.0, step.y));
-			if pr.p0.y > 0.5 {
-				c = vec4f(c.r);
-			}
-			// A patch is an interior piece of one image: the rasterizer partitions
-			// its samples. An analytic fringe here would open translucent seams.
-			let edge = select(rrect_cov(p, pr.rect, pr.r0, pr.r1, prim_exponent(pr)), 1.0, pr.p0.w < 0.0);
-			s = shaded_color(c * (tile_cov * pr.p0.x * edge));
-		}
-		case 5u: {
-			let uv = pr.p1.xy + (pixel_center(p) - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
-			let c = textureSampleLevel(tex, lin, uv, 0.0);
-			let a = select(c.r, c.a, pr.p0.y > 0.5);
-			let inside = rrect_cov(p, pr.rect, vec4f(0.0), vec4f(0.0), 2.0);
-			s = shaded_fill(a * inside);
-		}
-		case 6u: {
-			s = shaded_fill(shade_stroke(pr, p));
-		}
-		case 7u: {
-			s = shaded_fill(edge_cov(shape_sample(pr.extra, p).z * g.scale));
-		}
-		case 8u, 9u: {
-			s = shade_glyph_effect(pr, pixel_center(p));
-		}
-		case 10u: {
-			if RETAINED_PATHS {
-				s = shaded_fill(path_cov(pr.extra, p, g.scale));
-			}
-		}
-		default: {}
+	// Not a `switch`: WARP (Windows 10) loses the `scale` and `ink` its cases
+	// assign, which filled borders and drew all their sides in one color.
+	let kind = prim_kind(pr);
+	if kind == 0u {
+		s = shade_rrect(pr, p);
+	} else if kind == 1u {
+		s = shaded_color(shade_shadow(pr, p));
+	} else if kind == 2u {
+		s = shaded_fill(glyph_texel(pr, pixel_center(p)).r);
+	} else if kind == 3u {
+		s = Shaded(glyph_texel(pr, pixel_center(p)), 1.0, INK_ALPHA);
+	} else if kind == 4u {
+		s = shade_image(pr, p);
+	} else if kind == 5u {
+		let uv = pr.p1.xy + (pixel_center(p) - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
+		let c = textureSampleLevel(tex, lin, uv, 0.0);
+		let a = select(c.r, c.a, pr.p0.y > 0.5);
+		let inside = rrect_cov(p, pr.rect, vec4f(0.0), vec4f(0.0), 2.0);
+		s = shaded_fill(a * inside);
+	} else if kind == 6u {
+		s = shaded_fill(shade_stroke(pr, p));
+	} else if kind == 7u {
+		s = shaded_fill(edge_cov(shape_sample(pr.extra, p).z * g.scale));
+	} else if kind == 8u || kind == 9u {
+		s = shade_glyph_effect(pr, pixel_center(p));
+	} else if RETAINED_PATHS && kind == 10u {
+		s = shaded_fill(path_cov(pr.extra, p, g.scale));
 	}
 	var out = s.color;
+	// Never branch around the paint on something that differs between the
+	// pixels of one primitive, such as coverage: WARP merges such a branch
+	// wrongly, which left holes in gradient text.
 	if s.ink != INK_NONE {
-		out = vec4f(0.0);
-		if s.scale > 0.0 {
-			var paint_position = p;
-			if pr.kind == 10u {
-				paint_position = mat2x2f(pr.p0.xy, pr.p0.zw) * p + pr.p1.xy;
-			}
-			let ink = paint(pr, paint_position, fp);
-			out = select(ink * s.scale, s.color * (ink.a * s.scale), s.ink == INK_ALPHA);
+		var paint_position = p;
+		if pr.kind == 10u {
+			paint_position = mat2x2f(pr.p0.xy, pr.p0.zw) * p + pr.p1.xy;
 		}
+		let ink = paint(pr, paint_position, fp);
+		let inked = select(ink * s.scale, s.color * (ink.a * s.scale), s.ink == INK_ALPHA);
+		out = select(vec4f(0.0), inked, s.scale > 0.0);
 	}
 	return out * clip;
 }
@@ -746,6 +745,43 @@ fn fs_text(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
 	let clip = prim_clip(pr, in.p);
 	let texel = glyph_texel(pr, pixel_center(in.p));
+	return select(pr.color * texel.r, texel * pr.color.a, pr.kind == 3u) * clip;
+}
+
+// Text over an opaque backing with ClearType glyphs (11) among it
+// (`Pipe::TextLcd`, Windows) blends each channel over by its own coverage in
+// two passes: `fs_text_lcd_darken` scales the target by one minus the
+// coverage channel by channel, `fs_text_lcd_ink` adds the premultiplied ink.
+// A8 and color glyphs among them blend as `fs_text` does.
+
+// A text glyph's texel: ClearType and color glyphs from the RGBA atlas.
+fn text_lcd_texel(pr: Prim, pc: vec2f) -> vec4f {
+	return atlas_texel(pr, pc, pr.kind == 3u || pr.kind == 11u);
+}
+
+// The coverage of each color channel, times the ink's alpha.
+fn text_lcd_coverage(pr: Prim, texel: vec4f) -> vec3f {
+	if pr.kind == 11u {
+		return texel.rgb * pr.color.a;
+	}
+	return vec3f(select(texel.r, texel.a, pr.kind == 3u) * pr.color.a);
+}
+
+@fragment
+fn fs_text_lcd_darken(in: VOut) -> @location(0) vec4f {
+	let pr = prims[in.idx];
+	let clip = prim_clip(pr, in.p);
+	return vec4f(text_lcd_coverage(pr, text_lcd_texel(pr, pixel_center(in.p))) * clip, 0.0);
+}
+
+@fragment
+fn fs_text_lcd_ink(in: VOut) -> @location(0) vec4f {
+	let pr = prims[in.idx];
+	let clip = prim_clip(pr, in.p);
+	let texel = text_lcd_texel(pr, pixel_center(in.p));
+	if pr.kind == 11u {
+		return vec4f(pr.color.rgb * texel.rgb * clip, 0.0);
+	}
 	return select(pr.color * texel.r, texel * pr.color.a, pr.kind == 3u) * clip;
 }
 
@@ -764,12 +800,123 @@ fn fs_shadow(in: VOut) -> @location(0) vec4f {
 	return shade_shadow(pr, in.p) * clip;
 }
 
+// `shade_shadow` for the two shapes most shadows take, their record passed as
+// flat varyings: reading it per fragment and keeping both the blurred and the
+// sharp branch costs Adreno several times the shading itself.
+struct ShadowSharpOut {
+	@builtin(position) pos: vec4f,
+	@location(0) @interpolate(perspective, SAMPLING) p: vec2f,
+	@location(1) @interpolate(flat) rect: vec4f,
+	@location(2) @interpolate(flat) r0: vec4f,
+	@location(3) @interpolate(flat) r1: vec4f,
+	@location(4) @interpolate(flat) box_rect: vec4f,
+	@location(5) @interpolate(flat) box_r0: vec4f,
+	@location(6) @interpolate(flat) box_r1: vec4f,
+	@location(7) @interpolate(flat) color: vec4f,
+	@location(8) @interpolate(flat) flags: vec3f, // (e_shape, e_box, inset)
+	@location(9) @interpolate(flat) clip: u32,
+};
+
+@vertex
+fn vs_shadow_sharp(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> ShadowSharpOut {
+	let pr = prims[i];
+	let p = pr.quad.xy + quad_corner(v) * pr.quad.zw;
+	var o: ShadowSharpOut;
+	o.pos = vec4f(to_ndc(p), 0.0, 1.0);
+	o.p = p;
+	o.rect = pr.rect;
+	o.r0 = pr.r0;
+	o.r1 = pr.r1;
+	o.box_rect = pr.p1;
+	o.box_r0 = data[pr.extra];
+	o.box_r1 = data[pr.extra + 1u];
+	o.color = pr.color;
+	o.flags = vec3f(prim_exponent(pr), pr.p0.z, pr.p0.y);
+	o.clip = pr.clip;
+	return o;
+}
+
+@fragment
+fn fs_shadow_sharp(in: ShadowSharpOut) -> @location(0) vec4f {
+	var clip = 1.0;
+	if in.clip != NONE {
+		clip = clip_cov(in.clip, in.p);
+		if clip <= 0.0 {
+			discard;
+		}
+	}
+	let inset = in.flags.z > 0.5;
+	let box_cov = rrect_cov(in.p, in.box_rect, in.box_r0, in.box_r1, in.flags.y);
+	if (inset && box_cov <= 0.0) || (!inset && box_cov >= 1.0) {
+		return vec4f(0.0);
+	}
+	var shape = 0.0;
+	if in.rect.z > 0.0 && in.rect.w > 0.0 {
+		shape = rrect_cov(in.p, in.rect, in.r0, in.r1, in.flags.x);
+	}
+	let cov = select(shape * (1.0 - box_cov), box_cov * (1.0 - shape), inset);
+	return in.color * (cov * clip);
+}
+
+struct ShadowSimpleOut {
+	@builtin(position) pos: vec4f,
+	@location(0) @interpolate(perspective, SAMPLING) p: vec2f,
+	@location(1) @interpolate(flat) rect: vec4f,
+	@location(2) @interpolate(flat) r0: vec4f,
+	@location(3) @interpolate(flat) r1: vec4f,
+	@location(4) @interpolate(flat) box_rect: vec4f,
+	@location(5) @interpolate(flat) box_r0: vec4f,
+	@location(6) @interpolate(flat) box_r1: vec4f,
+	@location(7) @interpolate(flat) color: vec4f,
+	@location(8) @interpolate(flat) params: vec3f, // (sigma, e_shape, e_box)
+};
+
+@vertex
+fn vs_shadow_simple(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> ShadowSimpleOut {
+	let pr = prims[i];
+	let p = pr.quad.xy + quad_corner(v) * pr.quad.zw;
+	var o: ShadowSimpleOut;
+	o.pos = vec4f(to_ndc(p), 0.0, 1.0);
+	o.p = p;
+	o.rect = pr.rect;
+	o.r0 = pr.r0;
+	o.r1 = pr.r1;
+	o.box_rect = pr.p1;
+	o.box_r0 = data[pr.extra];
+	o.box_r1 = data[pr.extra + 1u];
+	o.color = pr.color;
+	o.params = vec3f(pr.p0.x, prim_exponent(pr), pr.p0.z);
+	return o;
+}
+
+@fragment
+fn fs_shadow_simple(in: ShadowSimpleOut) -> @location(0) vec4f {
+	let box_cov = rrect_cov(in.p, in.box_rect, in.box_r0, in.box_r1, in.params.z);
+	if box_cov >= 1.0 {
+		return vec4f(0.0);
+	}
+	let shape = blurred_rrect(in.p, in.rect, in.r0, in.r1, in.params.y, in.params.x);
+	return in.color * (shape * (1.0 - box_cov));
+}
+
 // The path itself still uses full coverage; only the clip chain is pathless.
 @fragment
 fn fs_solid_path(in: VOut) -> @location(0) vec4f {
 	let pr = prims[in.idx];
 	let clip = prim_clip(pr, in.p);
 	return pr.color * path_cov(pr.extra, in.p, g.scale) * clip;
+}
+
+@fragment
+fn fs_painted_path(in: VOut) -> @location(0) vec4f {
+	let pr = prims[in.idx];
+	let clip = prim_clip(pr, in.p);
+	let cov = path_cov(pr.extra, in.p, g.scale);
+	if cov <= 0.0 {
+		return vec4f(0.0);
+	}
+	let paint_position = mat2x2f(pr.p0.xy, pr.p0.zw) * in.p + pr.p1.xy;
+	return paint_main(pr, paint_position, in.pos.xy - g.viewport) * (cov * clip);
 }
 
 // A borderless painted box: the RRECT/INK_FILL case of fs_prim without

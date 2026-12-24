@@ -294,6 +294,10 @@ _ksi_hints() {
 	w=("${w[@]:1}")
 	case $prog in
 		git)
+			if [[ -n ${_ksi_git_line-} ]]; then
+				_ksi_git_viewed "${w[@]}" && _ksi_reply=(GIT_PAGER cat)
+				return 0
+			fi
 			while [[ ${w[0]-} == -* ]]; do
 				# `git -p log` asks for the pager: leave it be.
 				[[ ${w[0]} == -p || ${w[0]} == --paginate ]] && return 0
@@ -305,6 +309,19 @@ _ksi_hints() {
 					_ksi_ext_diff "${w[@]:1}" || _ksi_reply=(GIT_PAGER cat) ;;
 				log|show|branch|tag|stash|reflog|blame|shortlog|grep|ls-files|ls-tree)
 					_ksi_reply=(GIT_PAGER cat) ;;
+			esac
+			;;
+		jj)
+			while (( ${#w[@]} )) && [[ ${w[0]} == -* ]]; do
+				[[ ${w[0]} == -- ]] && { w=("${w[@]:1}"); break; }
+				case ${w[0]} in
+					-R|--repository|--at-op|--at-operation|--config|--config-file|--color)
+						(( ${#w[@]} > 1 )) && w=("${w[@]:1}") ;;
+				esac
+				w=("${w[@]:1}")
+			done
+			case ${w[0]-} in
+				st|status|log|diff) _ksi_reply=(JJ_PAGER cat) ;;
 			esac
 			;;
 		gh) _ksi_reply=(GH_PAGER cat) ;;
@@ -491,6 +508,11 @@ _ksi_expand_alias() {
 	return 0
 }
 
+# git aliases (../git/aliases.sh); without that file there are none.
+_ksi_git_alias() { _ksi_git_line=; }
+[[ ! -r ${BASH_SOURCE[0]%/*}/../git/aliases.sh ]] ||
+	builtin source "${BASH_SOURCE[0]%/*}/../git/aliases.sh"
+
 # Reports the start of a command's output, with the command line, shell-quoted
 # so that the terminal can show it and run it again, and the line with its
 # alias expanded (`$2`) when there is one.
@@ -558,11 +580,12 @@ _ksi_preexec() {
 
 _ksi_begin() {
 	[[ $- != *u* ]] || { _ksi_nounset_off _ksi_begin "$1"; return 0; }
-	builtin local _ksi_line="$1" _ksi_expanded
+	builtin local _ksi_line="$1" _ksi_expanded _ksi_git_line
 	_ksi_state=1
 	_ksi_expand_alias "$_ksi_line"
-	(( _ksi_marks )) && _ksi_command_start "$_ksi_line" "$_ksi_expanded"
-	_ksi_hint "${_ksi_expanded:-$_ksi_line}"
+	_ksi_git_alias "${_ksi_expanded:-$_ksi_line}"
+	(( _ksi_marks )) && _ksi_command_start "$_ksi_line" "${_ksi_git_line:-$_ksi_expanded}"
+	_ksi_hint "${_ksi_git_line:-${_ksi_expanded:-$_ksi_line}}"
 	_ksi_set_title "$_ksi_line"
 	(( _ksi_cursor )) && _ksi_emit "$_ksi_block"
 	(( ! _ksi_npp )) || _npp_preexec "$_ksi_line" "$_ksi_expanded"
@@ -749,7 +772,7 @@ if [[ -n ${TERN_ACP-} ]]; then
 			builtin command "$cli" "$@"
 		fi
 	}
-	for _ksi_cli in claude codex copilot agy; do
+	for _ksi_cli in claude codex copilot agy vibe; do
 		builtin declare -F "$_ksi_cli" > /dev/null || builtin alias "$_ksi_cli" > /dev/null 2>&1 ||
 			builtin eval "$_ksi_cli() { _ksi_acp $_ksi_cli \"\$@\"; }"
 	done

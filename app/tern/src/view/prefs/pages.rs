@@ -276,6 +276,16 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		|s| s.focus_edge,
 		|s, v| s.focus_edge = v,
 	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.focus_follows_mouse"),
+		&stencil_i18n::tr!("prefs.pages.moving_the_mouse_over_a_pane_focuses"),
+		|s| s.focus_follows_mouse,
+		|s, v| s.focus_follows_mouse = v,
+	);
 
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.pages.selection"));
 	switch(
@@ -303,6 +313,21 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		],
 		|s| s.middle_paste,
 		|s, v| s.middle_paste = v,
+	);
+	#[cfg(target_os = "windows")]
+	segmented(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.right_click"),
+		&stencil_i18n::tr!("prefs.pages.right_click_hint"),
+		&[
+			(settings::RightClick::Paste, &stencil_i18n::tr!("prefs.pages.paste")),
+			(settings::RightClick::ContextMenu, &stencil_i18n::tr!("prefs.pages.context_menu")),
+		],
+		|s| s.right_click,
+		|s, v| s.right_click = v,
 	);
 
 	let command_click = stencil_i18n::tr!(
@@ -396,15 +421,11 @@ fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		);
 		return;
 	}
-	let ctl = row(doc, prefs, sec, &stencil_i18n::tr!("prefs.pages.start_folder"), &hint);
+	let ctl =
+		super::path_row(doc, prefs, sec, &stencil_i18n::tr!("prefs.pages.start_folder"), &hint);
 	let at = super::remote::place_key(doc, prefs, model, ctl, "start_folder");
 	let value = super::remote::settings(model, at).start_folder.clone();
 	let remote_host = model.remote_host;
-	// The strip's narrow sheet has no room beside the label.
-	if !prefs.wide(doc) {
-		stack(doc, ctl);
-	}
-	doc.add_class(ctl, "wide");
 	crate::view::defer(doc, move |app| {
 		if !app.ui.contains(ctl) {
 			return;
@@ -430,8 +451,7 @@ fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 				stencil_kit::prefs::save_soon::<TernPrefsModel>(&mut app.ui, app.prefs.kit, at);
 			}),
 		};
-		let picker = pathpick::mount(app, ctl, &opts);
-		app.prefs.git.pickers.push(picker);
+		super::mount_path(app, ctl, &opts);
 	});
 }
 
@@ -743,7 +763,12 @@ pub fn terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.pinch_zoom"),
-		&stencil_i18n::tr!("prefs.pages.pinch_zoom_hint"),
+		&stencil_i18n::tr!(
+			"prefs.pages.pinch_zoom_hint",
+			up = key(Command::FontUp, "cmd+="),
+			down = key(Command::FontDown, "cmd+-"),
+			reset = key(Command::FontReset, "cmd+0")
+		),
 		|s| s.pinch_zoom,
 		|s, v| s.pinch_zoom = v,
 	);
@@ -796,6 +821,16 @@ pub fn terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		|s| s.command_lenses,
 		|s, v| s.command_lenses = v,
 	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.command_blocks"),
+		&stencil_i18n::tr!("prefs.pages.divide_every_shell_command"),
+		|s| s.command_blocks,
+		|s, v| s.command_blocks = v,
+	);
 	stepper(
 		doc,
 		prefs,
@@ -831,14 +866,13 @@ pub fn terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.native_composer_editing"),
-		&format!(
-			"Select with {} and the arrows or by dragging in omp's composer, then type over it, {}, \
-			 {} or {}; {undo} undoes instead of suspending omp. Off, or in Vim mode, every key goes \
-			 to the program.",
-			modifier(|m| &mut m.shift),
-			chord_label("cmd+x"),
-			chord_label("cmd+c"),
-			chord_label("cmd+a")
+		&tr!(
+			"prefs.pages.native_composer_editing_hint",
+			shift = stencil_i18n::Arg::display(&(modifier(|m| &mut m.shift))),
+			cut = stencil_i18n::Arg::display(&(chord_label("cmd+x"))),
+			copy = stencil_i18n::Arg::display(&(chord_label("cmd+c"))),
+			select_all = stencil_i18n::Arg::display(&(chord_label("cmd+a"))),
+			undo = stencil_i18n::Arg::display(&(undo)),
 		),
 		|s| s.native_editing,
 		|s, v| s.native_editing = v,
@@ -1256,24 +1290,17 @@ fn omp_folder(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec
 	let placeholder = automatic
 		.as_ref()
 		.map_or_default(|s| pathpick::tilde(&s.dir, home.as_deref()));
-	let profile = automatic
-		.and_then(|s| s.profile)
-		.map_or_default(|name| format!(" (omp profile {name})"));
+	let profile = automatic.and_then(|s| s.profile).map_or_default(|name| {
+		tr!("prefs.pages.omp_folder_profile", name = stencil_i18n::Arg::display(&name))
+	});
 	let android = if cfg!(target_os = "android") {
-		" Termux's home is private to Termux: keep omp's folder in shared storage (/sdcard/omp), \
-		 link ~/.omp/agent to it in Termux, name it here and allow all files access."
+		tr!("prefs.pages.omp_folder_android")
 	} else {
-		""
+		std::borrow::Cow::Borrowed("")
 	};
-	let hint = format!(
-		"Where Tern reads omp's theme choice (config.yml) and your themes in themes/, following \
-		 them as they change. Empty uses the folder omp itself would{profile}.{android}"
-	);
-	let ctl = row(doc, prefs, sec, &stencil_i18n::tr!("prefs.pages.omp_folder"), &hint);
-	if !prefs.wide(doc) {
-		stack(doc, ctl);
-	}
-	doc.add_class(ctl, "wide");
+	let hint =
+		tr!("prefs.pages.omp_folder_hint", profile = profile.as_str(), android = android.as_ref());
+	let ctl = super::path_row(doc, prefs, sec, &stencil_i18n::tr!("prefs.pages.omp_folder"), &hint);
 	crate::view::defer(doc, move |app| {
 		if !app.ui.contains(ctl) {
 			return;
@@ -1291,8 +1318,7 @@ fn omp_folder(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec
 				stencil_kit::prefs::save_soon::<TernPrefsModel>(&mut app.ui, app.prefs.kit, At::Client);
 			}),
 		};
-		let picker = pathpick::mount(app, ctl, &opts);
-		app.prefs.git.pickers.push(picker);
+		super::mount_path(app, ctl, &opts);
 	});
 
 	#[cfg(target_os = "android")]
@@ -1381,7 +1407,7 @@ fn rendering(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		} else if gpu.cpu {
 			(
 				stencil_i18n::tr!("prefs.pages.tern_draws_on_the_cpu_glass_blurs"),
-				format!("CPU renderer: {gpu}"),
+				tr!("prefs.pages.cpu_renderer_device", gpu = stencil_i18n::Arg::display(&(gpu)),),
 			)
 		} else if fallback {
 			(stencil_i18n::tr!("prefs.pages.glass_blurs_and_animation_cost_cpu_time"), gpu.to_string())
@@ -1537,7 +1563,10 @@ fn hung_gpus(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec:
 fn value(doc: &mut Document, prefs: kit::Prefs, sec: NodeId, label: &str, hint: &str, text: &str) {
 	let ctl = row(doc, prefs, sec, label, hint);
 	stack(doc, ctl);
-	let (copied, name) = (text.to_owned(), format!("Copy {}", label.to_lowercase()));
+	let (copied, name) = (
+		text.to_owned(),
+		tr!("prefs.pages.copy_value", label = stencil_i18n::Arg::display(&(label)),),
+	);
 	let val = doc.create(Tag::Div);
 	doc.append(ctl, val);
 	ui!(patch doc, val =>

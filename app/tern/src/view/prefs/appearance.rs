@@ -1,4 +1,4 @@
-//! Appearance: the theme gallery, appearance, text (fonts, line height,
+//! Appearance: the theme gallery, backgrounds, text (fonts, line height,
 //! cell width, snapping text to pixels, thickening), the cursor's motion,
 //! interface style, panes (headers and the widget bar: what a pane says
 //! about itself, the same in every layout) and the chat style.
@@ -63,6 +63,8 @@ use super::{
 	super::touch::{self, Haptic},
 	TernPrefsModel, kit,
 };
+#[cfg(desktop)]
+use crate::settings::{BACKGROUND_FADE_MS_RANGE, BACKGROUND_INTERVAL_RANGE, BackgroundSource};
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
@@ -115,7 +117,10 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		gallery(doc, prefs, model, sec);
 		follow(doc, prefs, model, sec);
 		#[cfg(desktop)]
-		import_row(doc, prefs, model, sec);
+		{
+			import_row(doc, prefs, model, sec);
+			background(doc, prefs, model);
+		}
 		section(doc, prefs, &stencil_i18n::tr!("prefs.appearance.text"))
 	};
 	font(doc, prefs, model, sec);
@@ -411,6 +416,199 @@ fn appearance(
 	)
 }
 
+#[cfg(desktop)]
+fn background(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &tr!("prefs.background.title"));
+	let source = model.settings.background.source.as_ref();
+	let path = source.map_or("", BackgroundSource::path).to_owned();
+	let ctl = super::path_row(
+		doc,
+		prefs,
+		sec,
+		&tr!("prefs.background.source"),
+		&tr!("prefs.background.hint"),
+	);
+	crate::view::defer(doc, move |app| {
+		if app.ui.contains(ctl) {
+			background_picker(app, prefs, ctl, path);
+		}
+	});
+	let Some(source) = source else {
+		return;
+	};
+	let slides = matches!(source, BackgroundSource::Folder(_));
+	stepper(
+		doc,
+		prefs,
+		model,
+		sec,
+		&tr!("prefs.appearance.opacity"),
+		&tr!("prefs.background.opacity_hint"),
+		|s| i64::from(s.background.opacity),
+		|s, v| s.background.opacity = u8::try_from(v).unwrap_or(100),
+		Steps::new(0, 100, 5).unit(tr!("prefs.units.percent")),
+	);
+	if slides {
+		let (min, max) = BACKGROUND_INTERVAL_RANGE;
+		super::number(
+			doc,
+			prefs,
+			model,
+			sec,
+			&tr!("prefs.background.interval"),
+			&tr!("prefs.background.interval_hint"),
+			|s| s.background.interval,
+			|s, v| s.background.interval = v,
+			min,
+			max,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&tr!("prefs.background.shuffle"),
+			&tr!("prefs.background.shuffle_hint"),
+			|s| s.background.shuffle,
+			|s, v| s.background.shuffle = v,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&tr!("prefs.background.crossfade"),
+			&tr!("prefs.background.crossfade_hint"),
+			|s| s.background.crossfade,
+			|s, v| s.background.crossfade = v,
+		);
+		if model.settings.background.crossfade {
+			let (min, max) = BACKGROUND_FADE_MS_RANGE;
+			stepper(
+				doc,
+				prefs,
+				model,
+				sec,
+				&tr!("prefs.background.duration"),
+				&tr!("prefs.background.duration_hint"),
+				|s| i64::from(s.background.fade_ms),
+				|s, v| s.background.fade_ms = u32::try_from(v).unwrap_or(BACKGROUND_FADE_MS_RANGE.1),
+				Steps::new(i64::from(min), i64::from(max), 100).unit(tr!("prefs.units.ms")),
+			);
+		}
+	}
+}
+
+/// Opening a directory in the completion list is navigation, not a request
+/// to start a slideshow. Commit the finished path on Apply or Enter.
+#[cfg(desktop)]
+fn background_picker(app: &mut Tern, prefs: kit::Prefs, ctl: NodeId, path: String) {
+	use crate::view::git::pathpick;
+
+	let apply = app.ui.create(Tag::Button);
+	let clear = app.ui.create(Tag::Button);
+	let empty = path.is_empty();
+	let opts = pathpick::Opts {
+		value:       &path,
+		placeholder: "~/Pictures/",
+		kind:        pathpick::Kind::File,
+		inline:      false,
+		source:      crate::browse::Source::Local,
+		on_change:   std::rc::Rc::new(move |app, text| {
+			pathpick::cancel_local(&mut app.ui, prefs.root());
+			let changed = super::with_model(&app.ui, prefs, |m| {
+				m.settings
+					.background
+					.source
+					.as_ref()
+					.map_or("", BackgroundSource::path)
+					!= text.trim()
+			});
+			app.ui.set_attr(apply, "hidden", !changed);
+			app.ui.set_attr(clear, "hidden", changed || empty);
+		}),
+	};
+	let input = super::mount_path(app, ctl, &opts);
+	let doc = &mut app.ui;
+	doc.set_attr(input, "aria-label", tr!("prefs.background.source"));
+	doc.append(ctl, apply);
+	doc.append(ctl, clear);
+	ui!(patch doc, apply =>
+		<button class="btn sm" hidden={true} on:click={move |doc: &mut Document, _| {
+			apply_background(doc, prefs, input);
+		}}>{tr!("prefs.git.apply")}</button>
+	);
+	ui!(patch doc, clear =>
+		<button class="btn sm" hidden={empty} on:click={move |doc: &mut Document, _| {
+			set_background(doc, prefs, None);
+		}}>{tr!("prefs.hosts.clear")}</button>
+	);
+	doc.on_event(ctl, EventKind::KeyDown, move |doc, ev| {
+		if ev.target == input && ev.key == Some(Key::Enter) {
+			ev.prevent();
+			ev.stop();
+			apply_background(doc, prefs, input);
+		}
+	});
+}
+
+#[cfg(desktop)]
+fn apply_background(doc: &mut Document, prefs: kit::Prefs, input: NodeId) {
+	use crate::view::git::pathpick;
+
+	let text = doc.input_value(input).trim();
+	if text.is_empty() {
+		set_background(doc, prefs, None);
+		return;
+	}
+	let text = text.to_owned();
+	let previous = super::with_model(doc, prefs, |m| m.settings.background.source.clone());
+	// The sheet root outlives the field: Apply still counts if the user
+	// closes Settings or switches pages before the filesystem answers.
+	let started = pathpick::read_local(
+		doc,
+		prefs.root(),
+		move || {
+			let source = if pathpick::expand(&text, Some(&crate::session::home_dir())).is_dir() {
+				BackgroundSource::Folder(text)
+			} else {
+				BackgroundSource::File(text)
+			};
+			(previous, source)
+		},
+		|app, root, (previous, source)| {
+			if app.session.settings.background.source != previous {
+				return;
+			}
+			let prefs = kit::Prefs::from_root(root);
+			if prefs.is_open(&app.ui) {
+				set_background(&mut app.ui, prefs, Some(source));
+			} else {
+				// A closed sheet no longer mirrors other settings changes.
+				app.session.settings.background.source = Some(source);
+				app.session.save_settings();
+				app.render();
+			}
+		},
+	);
+	if let Err(error) = started {
+		stencil_kit::toast_level(
+			doc,
+			stencil_kit::ToastLevel::Error,
+			&tr!("prefs.background.failed"),
+			&error.to_string(),
+		);
+	}
+}
+
+#[cfg(desktop)]
+fn set_background(doc: &mut Document, prefs: kit::Prefs, source: Option<BackgroundSource>) {
+	crate::view::git::pathpick::cancel_local(doc, prefs.root());
+	super::with_model(doc, prefs, |m| m.settings.background.source = source);
+	kit::refresh(doc, prefs);
+	kit::save_with::<TernPrefsModel>(doc, prefs, super::At::Client);
+}
+
 /// The window's own style (not on the phone): the layout, the material,
 /// its opacity and blur.
 fn window_style(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, sec: NodeId) {
@@ -424,9 +622,10 @@ fn window_style(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.layout"),
-		&format!(
-			"How much chrome frames the terminals ({} cycles them).",
-			keymap::command_label(Command::NextLayout, "ctrl+cmd+l")
+		&tr!(
+			"prefs.appearance.layout_hint",
+			shortcut =
+				stencil_i18n::Arg::display(&(keymap::command_label(Command::NextLayout, "ctrl+cmd+l"))),
 		),
 		&layouts,
 		|s| s.layout,
@@ -520,9 +719,11 @@ fn window_tabs(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.tabs"),
-		&format!(
-			"Along the top, or down the side with every session's tabs ({}).",
-			keymap::command_label(Command::ToggleTabOrientation, "cmd+shift+s")
+		&tr!(
+			"prefs.appearance.tabs_hint",
+			shortcut = stencil_i18n::Arg::display(
+				&(keymap::command_label(Command::ToggleTabOrientation, "cmd+shift+s"))
+			),
 		),
 		&[
 			(TabOrientation::Horizontal, &stencil_i18n::tr!("prefs.appearance.top")),
@@ -537,10 +738,9 @@ fn window_tabs(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.hide_side_tabs"),
-		&format!(
-			"Side tabs tuck into a strip at the window's edge and slide out while the pointer rests \
-			 there ({} hides or shows them).",
-			keymap::command_label(Command::Sidebar, "cmd+b")
+		&tr!(
+			"prefs.appearance.hide_side_tabs_hint",
+			shortcut = stencil_i18n::Arg::display(&(keymap::command_label(Command::Sidebar, "cmd+b"))),
 		),
 		|s| s.tabs_autohide,
 		|s, v| s.tabs_autohide = v,
@@ -574,6 +774,16 @@ fn window_tabs(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		&stencil_i18n::tr!("prefs.appearance.tab_numbers_and_their_shortcuts_count_every"),
 		|s| s.global_tab_numbers,
 		|s, v| s.global_tab_numbers = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.appearance.show_agent_activity_in_tabs"),
+		&stencil_i18n::tr!("prefs.appearance.under_a_tab_s_name_what_its_agent_says"),
+		|s| s.tab_activity,
+		|s, v| s.tab_activity = v,
 	);
 	#[cfg(any(target_os = "linux", windows))]
 	switch(
@@ -659,6 +869,16 @@ fn programs(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		&stencil_i18n::tr!("prefs.appearance.omp_s_running_subagents_and_background_jobs"),
 		|s| s.agents_tray,
 		|s, v| s.agents_tray = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.appearance.agent_inspector"),
+		&stencil_i18n::tr!("prefs.appearance.agent_inspector_hint"),
+		|s| s.agent_inspector,
+		|s, v| s.agent_inspector = v,
 	);
 	segmented(
 		doc,
@@ -2233,11 +2453,14 @@ fn peek(doc: &mut Document, prefs: kit::Prefs, index: usize) {
 	let copied = name.clone();
 	Menu::default()
 		.class("ph-ap-menu")
-		.label(format!("Peek at {name}"))
+		.label(tr!("prefs.appearance.peek_at_theme", name = stencil_i18n::Arg::display(&(name)),))
 		.item(
-			MenuItem::new(format!("Use {name}"))
-				.lead(Icon::Check)
-				.on_click(move |doc: &mut Document| keep(doc, prefs, Some(index), Haptic::Success)),
+			MenuItem::new(tr!(
+				"prefs.appearance.use_theme",
+				name = stencil_i18n::Arg::display(&(name)),
+			))
+			.lead(Icon::Check)
+			.on_click(move |doc: &mut Document| keep(doc, prefs, Some(index), Haptic::Success)),
 		)
 		.item(
 			MenuItem::new(stencil_i18n::tr!("prefs.appearance.copy_name"))
@@ -2302,6 +2525,46 @@ mod tests {
 				r.y >= g.y && r.max().y <= g.max().y
 			})
 			.collect()
+	}
+
+	#[cfg(all(desktop, unix))]
+	#[test]
+	fn the_last_background_apply_keeps_a_folder_link_after_settings_close() {
+		let dir = tempfile::tempdir().unwrap();
+		let folder = dir.path().join("slides");
+		std::fs::create_dir(&folder).unwrap();
+		let link = dir.path().join("current.png");
+		std::os::unix::fs::symlink(folder, &link).unwrap();
+		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_owned(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let (tx, rx) = flume::bounded(1);
+		app.ui.set_work_wake(stencil_thread::Wake::Channel(tx));
+		prefs::open(&mut app, Some(prefs::Page::Appearance));
+		app.render();
+		app.drain_deferred();
+		let input = app
+			.prefs
+			.git
+			.pickers
+			.last()
+			.expect("background picker")
+			.input;
+		for path in [&dir.path().join("old.png"), &link] {
+			app.ui.set_input_value(input, path.to_str().unwrap());
+			apply_background(&mut app.ui, app.prefs.kit, input);
+		}
+		prefs::close(&mut app);
+		app.session.settings.background.opacity = 65;
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+		while app.session.settings.background.source.is_none() {
+			rx.recv_deadline(deadline).expect("background resolved");
+			app.poll();
+		}
+		assert_eq!(
+			app.session.settings.background.source,
+			Some(BackgroundSource::Folder(link.to_str().unwrap().to_owned()))
+		);
+		assert_eq!(app.session.settings.background.opacity, 65);
 	}
 
 	/// Catalog-like `(id, dark)` looks: theme `d` has a dark and a light one.

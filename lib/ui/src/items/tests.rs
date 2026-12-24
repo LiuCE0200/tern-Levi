@@ -5,7 +5,7 @@ use std::{cell::Cell, ops::Range, rc::Rc};
 use stencil_hash::{HashMap, HashSet};
 
 use crate::{
-	Document, ItemSelection, Items, MAX_EXTENT, NodeId, ScrollBehavior, ScrollBlock, Tag,
+	Document, ItemSelection, Items, MAX_EXTENT, NodeId, ScrollBehavior, ScrollBlock, Tag, gfx,
 	input::{Selection, TextPos, selection_text, set_selection},
 };
 
@@ -24,6 +24,71 @@ fn scroller(css: &str) -> (Document, NodeId, NodeId) {
 	let c = d.create(Tag::Div);
 	d.append(s, c);
 	(d, s, c)
+}
+
+#[test]
+fn virtual_scroll_shift_follows_the_viewport_and_the_smooth_destination_independently() {
+	let (mut d, scroll, rows) = scroller(".s{overflow-anchor:none}");
+	let y = |dy| gfx::Vec2::new(0.0, dy);
+	d.set_uniform_items(rows, ItemSelection::Widget, 12, 100.0);
+	d.update(0.0);
+	assert_eq!(d.max_scroll(scroll).y, 900.0);
+	d.scroll_to(scroll, 0.0, 850.0, ScrollBehavior::Instant);
+	d.scroll_to(scroll, 0.0, 900.0, ScrollBehavior::Smooth);
+	d.update(16.0);
+	d.update(32.0);
+	let before = d.node(scroll).scroll.y;
+	assert!(before > 850.0 && before < 900.0);
+
+	d.begin_layout_batch();
+	d.set_uniform_items(rows, ItemSelection::Widget, 16, 100.0);
+	d.shift_scroll_ends(scroll, y(300.0), y(400.0));
+	assert_eq!(d.max_scroll(scroll).y, 900.0, "shifting must not flush the model");
+	d.end_layout_batch();
+	let grown = d.node(scroll).scroll.y;
+	assert_eq!(grown, before + 300.0, "the old limit must not clamp the viewport");
+	assert_eq!(d.scroll_target(scroll), Some(y(1300.0)));
+
+	d.shift_scroll_ends(scroll, gfx::Vec2::ZERO, y(-60.0));
+	assert_eq!(d.node(scroll).scroll.y, grown, "only the destination's row moved");
+	assert_eq!(d.scroll_target(scroll), Some(y(1240.0)));
+	d.update(48.0);
+	let before_shrink = d.node(scroll).scroll.y;
+	assert!(before_shrink > grown && before_shrink < 1240.0);
+
+	d.begin_layout_batch();
+	d.set_uniform_items(rows, ItemSelection::Widget, 12, 100.0);
+	d.shift_scroll_ends(scroll, y(-400.0), y(-300.0));
+	d.end_layout_batch();
+	assert_eq!(d.node(scroll).scroll.y, before_shrink - 400.0, "do not clamp before translating");
+	for frame in 4..=64 {
+		d.update(f64::from(frame) * 16.0);
+		assert!(d.node(scroll).scroll.y <= 900.0, "motion must respect the new limit");
+	}
+	assert_eq!(
+		d.node(scroll).scroll.y,
+		900.0,
+		"motion still reaches the shifted destination's limit"
+	);
+	assert_eq!(d.scroll_target(scroll), None, "the motion settles");
+}
+
+#[test]
+fn a_smooth_scroll_leaves_pending_layout_to_the_frame() {
+	let (mut d, scroll, rows) = scroller("");
+	d.set_uniform_items(rows, ItemSelection::Widget, 12, 100.0);
+	d.update(0.0);
+	d.scroll_to(scroll, 0.0, 900.0, ScrollBehavior::Smooth);
+	d.update(16.0);
+	let before = d.node(scroll).scroll.y;
+
+	let added = d.create(Tag::Div);
+	d.append(scroll, added);
+	let frame = d.begin_frame(48.0);
+	let scrolling = d.advance_frame(frame);
+	assert!(d.node(scroll).scroll.y > before, "the scroll goes on");
+	assert!(d.needs_flush(), "its tick laid the document out");
+	d.finish_frame_time(scrolling);
 }
 
 #[test]

@@ -441,6 +441,7 @@ fn stopping_the_daemon_spares_only_resting_panes() {
 		hibernated:       false,
 		can_sleep:        false,
 		keep_awake:       false,
+		settled:          false,
 	};
 	let proc = |pid: u32, name: &str| Proc {
 		pid,
@@ -522,6 +523,7 @@ fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
 			hibernated: false,
 			can_sleep: false,
 			keep_awake: false,
+			settled: false,
 		}],
 		clients:  Vec::new(),
 		revision: 0,
@@ -1169,14 +1171,14 @@ fn a_window_closed_while_its_daemon_is_redialled_is_closed_there() {
 	assert!(attached(other.conn_id()), "the other window stays");
 }
 
-/// A launch may get its answer before the first frame. Its programs must
-/// not start locally, and the saved sibling windows must still reopen.
 #[test]
 #[cfg(native)]
-fn a_restart_launch_delivers_its_welcome_after_the_first_frame() {
+fn a_restart_launch_restores_window_geometry_before_starting_programs() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let mut previous = attached(dir.path());
 	let first = previous.focus_id().expect("pane to restore");
+	let size = DSize::new(2560.0, 1411.0);
+	assert!(previous.set_window_place(size, None, Some(false)));
 	previous.publish();
 	previous
 		.host(LOCAL)
@@ -1206,13 +1208,14 @@ fn a_restart_launch_delivers_its_welcome_after_the_first_frame() {
 	ready
 		.recv_timeout(Duration::from_secs(5))
 		.expect("welcome before first frame");
+	assert!(s.poll_attach());
+	assert_eq!(s.take_open_place(), Place { size: Some(size), ..Place::default() });
+	assert!(!s.local_settled());
+	assert!(s.panes.iter().all(|p| p.term.is_none()), "no shell before the first frame");
 	let (tx, rx) = flume::bounded(1);
 	s.set_wake(Wake::Channel(tx));
 	rx.recv_timeout(Duration::from_secs(5))
 		.expect("early wake delivered");
-	assert!(!s.local_settled());
-	assert!(s.panes.iter().all(|p| p.term.is_none()), "no local shell");
-	assert!(s.poll_attach());
 	assert!(s.local_settled() && s.attached());
 	assert_eq!(s.focus_id(), Some(first));
 	assert_eq!(s.take_reopen(), ["3"]);
@@ -1749,4 +1752,193 @@ fn a_sent_tab_opens_with_its_splits_sizes_focus_name_and_color() {
 	assert_eq!(tab.focus, leaves[1]);
 	assert_eq!(tab.name.as_deref(), Some("work"));
 	assert_eq!(tab.color, Some(TabColor::Teal));
+}
+
+#[cfg(desktop)]
+#[test]
+fn attach_keeps_scrollback_that_arrives_before_a_snapshot_installs() {
+	use stencil_term::{Config, Inbox, Screen, Terminal};
+
+	use crate::{
+		daemon::{
+			client,
+			identity::Identity,
+			wire::{Reply, VERSION},
+		},
+		session::tests::Played,
+	};
+
+	// Build a screen whose live inline surface anchor scrolled into history
+	// while the active grid is blank — the exact state where losing the first
+	// history page leaves `owning_anchor()` None and the chat pane blank.
+	let config = Config { surfaces: true, ..Config::default() };
+	let mut live = Screen::with_config(80, 4, config.clone());
+	live.feed(b"prompt\r\n");
+	live.feed(
+		b"\x1b_tsp;o;{\"id\":\"s:1\",\"mode\":\"inline\",\"role\":\"omp.session\"}\x1b\\\
+		  \x1b_tsp;f;{\"sf\":\"s:1\",\"s\":1,\"ops\":[\
+		  [\"add\",\"main\",\"s:1\",null,{\"id\":\"main\",\"k\":\"col\",\"c\":[\
+		  {\"id\":\"m1\",\"k\":\"text\",\"p\":{\"text\":\"hello\"}}]}]]}\x1b\\",
+	);
+	// Push the anchor row into scrollback so the active grid is empty.
+	live.feed(b"\r\n\r\n\r\n\r\n\r\n");
+	let saved_screen = Bytes::from(live.save());
+	let saved_history = Bytes::from(live.save_history());
+	assert!(
+		live.owning_anchor().is_some_and(|(row, _)| row < 0),
+		"fixture should anchor the live inline surface in scrollback"
+	);
+
+	// 1. End-to-end attach path: `Reply::Snapshot` (instance 1) and
+	// `Reply::History` both arrive before `Session::apply_daemon()` runs.
+	// `apply_host` drains `Update::History` before `restore_screens()`
+	// installs `taken.instance == 1`, so the queued history must carry the
+	// snapshot's instance and survive `install_taken_terminal`.
+	let (client, _sent) = client::recording(VERSION, None);
+	let mut session = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+	let id = session.focus_id().expect("a pane");
+	let pane_id = native(id);
+	{
+		let pane = session.pane_mut(id).expect("the pane");
+		pane.term = None;
+		pane.instance = 0;
+	}
+	let layout = serde_json::to_string(&session.structure(LOCAL)).expect("structure");
+	session.attach(client.clone(), Welcome {
+		ids:      pane_id + 1,
+		layout:   Some(layout),
+		identity: Identity::local(),
+		conn:     1,
+		build:    None,
+		version:  VERSION,
+		plugins:  None,
+		window:   Some(String::new()),
+	});
+	client.hear(Reply::Snapshot {
+		pane:       pane_id,
+		cols:       80,
+		rows:       4,
+		exited:     None,
+		keep_open:  false,
+		screen:     saved_screen.clone(),
+		instance:   1,
+		restart_id: 0,
+	});
+	client.hear(Reply::History {
+		pane:       pane_id,
+		cols:       80,
+		bytes:      saved_history.clone(),
+		top:        0,
+		more:       false,
+		generation: 0,
+		request:    0,
+	});
+	assert!(session.apply_daemon());
+	let screen = session
+		.pane(id)
+		.expect("the pane")
+		.term
+		.as_ref()
+		.expect("terminal installed")
+		.screen();
+	assert!(
+		screen.owning_anchor().is_some_and(|(row, _)| row < 0),
+		"scrollback arriving with initial snapshot must restore and bind the surface anchor"
+	);
+
+	// 2. Background decode race: while `restore_later` is still decoding an
+	// initial snapshot (`pane.term == None`, `pane.instance == 0`), an earlier
+	// poll runs `restore_history()` before `install_taken_terminal(instance 1)`.
+	{
+		let pane = session.pane_mut(id).expect("the pane");
+		pane.term = None;
+		pane.instance = 0;
+	}
+	session
+		.attached
+		.histories
+		.push_back((id, 1, saved_history.clone()));
+	assert!(!session.restore_history(), "cannot apply before snapshot installs");
+	assert_eq!(
+		session.attached.histories.len(),
+		1,
+		"pending instance-1 history must not be dropped while pane.instance is still 0"
+	);
+	let restored = Screen::restore(&saved_screen, config).expect("screen restores");
+	assert!(
+		restored.owning_anchor().is_none(),
+		"anchor awaits scrollback until restore_history runs"
+	);
+	let taken = crate::daemon::client::TakenTerminal {
+		term:       Terminal::remote(restored, Played, &Inbox::new()),
+		instance:   1,
+		restart_id: 0,
+	};
+	let pane = session
+		.panes
+		.iter_mut()
+		.find(|p| p.id == id)
+		.expect("the pane");
+	install_taken_terminal(pane, taken, &client, Some(&mut session.attached.histories));
+	assert!(
+		session.restore_history(),
+		"queued history must survive install_taken_terminal and restore now"
+	);
+	let screen = session
+		.pane(id)
+		.expect("the pane")
+		.term
+		.as_ref()
+		.expect("terminal installed")
+		.screen();
+	assert!(
+		screen.owning_anchor().is_some_and(|(row, _)| row < 0),
+		"restored scrollback must re-bind the live inline surface anchor"
+	);
+
+	// 3. Instance transition (1 -> 2): a page for the incoming instance 2 must
+	// not be applied to instance 1's old terminal, stale instance-1 pages
+	// must be dropped on install, and instance-2's page must apply afterward.
+	let mut next = Screen::with_config(80, 2, Config::default());
+	next.feed(b"old-line\r\nnew-1\r\nnew-2");
+	let next_screen = Bytes::from(next.save());
+	let next_history = Bytes::from(next.save_history());
+	session.attached.histories.push_back((id, 1, saved_history));
+	session.attached.histories.push_back((id, 2, next_history));
+	assert!(session.restore_history());
+	assert!(!session.restore_history(), "instance-2 history must wait for instance-2 terminal");
+	assert_eq!(session.attached.histories.len(), 1);
+	session
+		.attached
+		.histories
+		.push_back((id, 1, Bytes::from_static(b"stale")));
+	let taken2 = crate::daemon::client::TakenTerminal {
+		term:       Terminal::remote(
+			Screen::restore(&next_screen, Config::default()).expect("screen2 restores"),
+			Played,
+			&Inbox::new(),
+		),
+		instance:   2,
+		restart_id: 0,
+	};
+	let pane = session
+		.panes
+		.iter_mut()
+		.find(|p| p.id == id)
+		.expect("the pane");
+	install_taken_terminal(pane, taken2, &client, Some(&mut session.attached.histories));
+	assert_eq!(
+		session.attached.histories.len(),
+		1,
+		"stale instance-1 page dropped, incoming instance-2 page kept"
+	);
+	assert!(session.restore_history());
+	let screen2 = session
+		.pane(id)
+		.expect("the pane")
+		.term
+		.as_ref()
+		.expect("terminal 2 installed")
+		.screen();
+	assert_eq!(screen2.history_len(), 1);
 }

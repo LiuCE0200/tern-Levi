@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use super::{
+	diff::{self, FileDiff},
 	model::{
 		Artifact, Event, Found, Issue, Item, Job, JobLog, Pull, RepoInfo, ReviewComment, RunDetail,
 		Runs, Workflow,
@@ -73,8 +74,17 @@ pub enum Query {
 	/// A pull request's comments on its diff (`Vec<ReviewComment>`):
 	/// `review-comments-<n>.json`.
 	ReviewComments(Repo, u64),
-	/// A pull request's diff (`String`): `pull-<n>.diff`.
+	/// A pull request's diff (`Vec<FileDiff>`): `pull-<n>.diff`.
 	Diff(Repo, u64),
+	/// A file's text at a commit (`String`): `contents/<path>`.
+	File {
+		/// The repository.
+		repo: Repo,
+		/// The file.
+		path: String,
+		/// The commit.
+		at:   String,
+	},
 	/// A page of runs, from 1 ([`Runs`]): `runs.json`.
 	Runs(Repo, RunFilter, u32),
 	/// The repository's workflows (`Vec<Workflow>`): `workflows.json`.
@@ -108,6 +118,7 @@ impl Query {
 			| Self::Runs(repo, ..)
 			| Self::Workflows(repo)
 			| Self::Run(repo, _)
+			| Self::File { repo, .. }
 			| Self::Log { repo, .. } => repo,
 		}
 	}
@@ -129,7 +140,9 @@ pub enum Data {
 	/// [`Query::ReviewComments`].
 	ReviewComments(Vec<ReviewComment>),
 	/// [`Query::Diff`].
-	Diff(String),
+	Diff(Vec<FileDiff>),
+	/// [`Query::File`].
+	File(String),
 	/// [`Query::Runs`].
 	Runs(Runs),
 	/// [`Query::Workflows`].
@@ -168,7 +181,8 @@ answers! {
 	Issue => Issue,
 	Vec<Event> => Timeline,
 	Vec<ReviewComment> => ReviewComments,
-	String => Diff,
+	Vec<FileDiff> => Diff,
+	String => File,
 	Runs => Runs,
 	Vec<Workflow> => Workflows,
 	RunDetail => Run,
@@ -615,6 +629,28 @@ fn pages<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<Vec<T>, Fail> {
 	Ok(out)
 }
 
+/// Reads issue `number` of `slug` through `call` (`gh`'s arguments and the
+/// fixture file). `gh` refuses an issue's projects when the number is a
+/// pull request's: then only its address is read, which tells the page to
+/// show the pull request ([`Issue::is_pull`]).
+fn issue(
+	call: impl Fn(&[&str], &str) -> Result<Vec<u8>, Fail>,
+	slug: &str,
+	number: u64,
+) -> Result<Issue, Fail> {
+	let n = number.to_string();
+	let file = format!("issue-{n}.json");
+	let view = |fields| call(&["issue", "view", &n, "-R", slug, "--json", fields], &file);
+	let out = match view(ISSUE_FIELDS) {
+		// A number that is neither reads "to an issue or pull request".
+		Err(Fail::Gh(why)) if why.contains("Could not resolve to an Issue with the number") => {
+			view("number,url")
+		},
+		out => out,
+	}?;
+	json(&out)
+}
+
 /// Asks `source` `query`.
 ///
 /// # Errors
@@ -667,14 +703,7 @@ pub fn fetch(source: &Source, query: &Query) -> Result<Data, Fail> {
 			)?;
 			Ok(Data::Pull(Box::new(json(&out)?)))
 		},
-		Query::Issue(_, number) => {
-			let n = number.to_string();
-			let out = call(
-				&["issue", "view", &n, "-R", &slug, "--json", ISSUE_FIELDS],
-				&format!("issue-{n}.json"),
-			)?;
-			Ok(Data::Issue(Box::new(json(&out)?)))
-		},
+		Query::Issue(_, number) => Ok(Data::Issue(Box::new(issue(call, &slug, *number)?))),
 		Query::Timeline(_, number) => {
 			let path = format!("repos/{slug}/issues/{number}/timeline?per_page=100");
 			let out = call(&["api", &path, "--paginate"], &format!("timeline-{number}.json"))?;
@@ -689,7 +718,13 @@ pub fn fetch(source: &Source, query: &Query) -> Result<Data, Fail> {
 			let n = number.to_string();
 			let out =
 				call(&["pr", "diff", &n, "-R", &slug, "--color", "never"], &format!("pull-{n}.diff"))?;
-			Ok(Data::Diff(String::from_utf8_lossy(&out).into_owned()))
+			Ok(Data::Diff(diff::parse(&out)))
+		},
+		Query::File { path, at, .. } => {
+			let url = contents_path(&slug, path, at);
+			let raw = "Accept: application/vnd.github.raw+json";
+			let out = call(&["api", &url, "-H", raw], &format!("contents/{path}"))?;
+			Ok(Data::File(String::from_utf8_lossy_owned(out)))
 		},
 		Query::Runs(_, filter, page) => {
 			let path = runs_path(&slug, filter, *page);
@@ -742,6 +777,15 @@ pub fn fetch(source: &Source, query: &Query) -> Result<Data, Fail> {
 			Ok(Data::Log(JobLog::parse(&String::from_utf8_lossy(&out))))
 		},
 	}
+}
+
+/// The API path of file `path` of `slug` at commit `at`.
+fn contents_path(slug: &str, path: &str, at: &str) -> String {
+	let mut url = url::Url::parse("https://api.github.com").expect("a constant URL");
+	url.path_segments_mut()
+		.expect("an https URL has a path")
+		.extend(path.split('/'));
+	format!("repos/{slug}/contents{}?ref={at}", url.path())
 }
 
 /// How many finished jobs of a run have their annotations read (each one
@@ -1185,6 +1229,14 @@ mod tests {
 	}
 
 	#[test]
+	fn file_paths_are_escaped_whole() {
+		assert_eq!(
+			contents_path("o/r", "docs/a b#1?.md", "abc"),
+			"repos/o/r/contents/docs/a%20b%231%3F.md?ref=abc"
+		);
+	}
+
+	#[test]
 	fn list_searches_drop_the_qualifiers_the_list_sets() {
 		assert_eq!(search_terms("repo:x/y is:pr is:open label:ui  crash"), "label:ui crash");
 	}
@@ -1196,10 +1248,10 @@ mod tests {
 		std::fs::create_dir_all(&repo_dir).expect("fixture dir");
 		std::fs::write(repo_dir.join("pull-7.diff"), "diff --git a/x b/x\n").expect("fixture");
 		let source = Source::Fixtures(dir.path().to_owned());
-		assert_eq!(
-			fetch(&source, &Query::Diff(tern(), 7)),
-			Ok(Data::Diff(String::from("diff --git a/x b/x\n")))
-		);
+		let Ok(Data::Diff(files)) = fetch(&source, &Query::Diff(tern(), 7)) else {
+			panic!("the diff reads");
+		};
+		assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["x"]);
 		assert!(matches!(fetch(&source, &Query::Pull(tern(), 7)), Err(Fail::Gh(_))));
 		assert_eq!(fetch(&Source::Off, &Query::Pull(tern(), 7)), Err(Fail::Unavailable));
 		let cancel = Act::Cancel { repo: tern(), run: 1 };
@@ -1235,5 +1287,33 @@ mod tests {
 		let events: Vec<Event> = pages(two).expect("reads");
 		let kinds: Vec<&str> = events.iter().map(|e| e.event.as_str()).collect();
 		assert_eq!(kinds, ["labeled", "closed", "reopened"]);
+	}
+
+	#[test]
+	fn an_issue_number_that_is_a_pull_requests_reads_its_address() {
+		let gh = |args: &[&str], _: &str| {
+			if args
+				.last()
+				.is_some_and(|fields| fields.contains("projectItems"))
+			{
+				return Err(Fail::Gh(String::from(
+					"exit status: 1: \"GraphQL: Could not resolve to an Issue with the number of 401. \
+					 (repository.issue)\"",
+				)));
+			}
+			Ok(br#"{"number":401,"url":"https://github.com/o/r/pull/401"}"#.to_vec())
+		};
+		assert!(issue(gh, "o/r", 401).expect("reads").is_pull());
+
+		let calls = std::cell::Cell::new(0);
+		let missing = Fail::Gh(String::from(
+			"GraphQL: Could not resolve to an issue or pull request with the number of 9.",
+		));
+		let gh = |_: &[&str], _: &str| {
+			calls.set(calls.get() + 1);
+			Err(missing.clone())
+		};
+		assert_eq!(issue(gh, "o/r", 9), Err(missing.clone()));
+		assert_eq!(calls.get(), 1, "asked once");
 	}
 }

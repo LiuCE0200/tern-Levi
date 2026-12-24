@@ -1,37 +1,44 @@
 //! Glyph atlases: texture-array pages (2048² by default) with shelf packing
-//! and page-granular LRU eviction. Each array starts small and grows toward
-//! its page count as glyphs fill it ([`Sheet::grow`]).
+//! and page-granular LRU eviction. Each array allocates the top of its first
+//! page on demand, then grows to the whole page and toward its page limit as
+//! glyphs fill it ([`Sheet::grow`]).
 //! Glyphs use exact level-zero fetches. Scalable image sprites own isolated,
 //! mipmapped textures rather than sharing these packed pages.
 
 use std::collections::hash_map::Entry;
 
+#[cfg(windows)]
+use stencil_color::Rgb8;
 use stencil_hash::HashMap;
 use stencil_math::Rect;
 
 use crate::{
 	Filter, Gpu, Layer, Renderer,
 	gpu::{self, Format, TextureCopy, TextureDesc, TextureWrite, Uses},
-	scene::{GlyphImage, GlyphKey, GlyphScene, GlyphSource, Scene},
+	scene::{GlyphFormat, GlyphImage, GlyphKey, GlyphScene, GlyphSource, Scene},
 };
 
 /// Atlas page edge in texels.
 const PAGE: u32 = 2048;
+/// Rows the first page starts with: a few emoji or a window's labels do not
+/// hold a whole page (16 MiB of RGBA).
+const FIRST_ROWS: u32 = 256;
 /// Pages in the A8 atlas.
 const MONO_PAGES: u32 = 4;
-/// Pages in the RGBA atlas.
-const COLOR_PAGES: u32 = 2;
+/// Pages in the RGBA atlas: on Windows it also holds `ClearType` text
+/// (`GlyphFormat::Lcd`), four bytes a texel.
+const COLOR_PAGES: u32 = if cfg!(windows) { 4 } else { 2 };
 /// Most frames between atlas compactions that do not make room.
 const MAX_BACKOFF: u64 = 512;
 
-/// Page size and page counts of the two atlases.
+/// Page size and independent page limits of the two glyph atlases.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct AtlasGeometry {
 	/// Page edge in texels.
 	pub page:        u32,
-	/// Pages in the A8 atlas.
+	/// Maximum pages in the A8 atlas.
 	pub mono_pages:  u32,
-	/// Pages in the RGBA atlas.
+	/// Maximum pages in the RGBA atlas.
 	pub color_pages: u32,
 }
 
@@ -45,31 +52,31 @@ impl Default for AtlasGeometry {
 #[derive(Copy, Clone, Debug)]
 pub struct GlyphSlot {
 	/// Array layer (page).
-	pub page:  u32,
+	pub page:   u32,
 	/// Texel x.
-	pub x:     u32,
+	pub x:      u32,
 	/// Texel y.
-	pub y:     u32,
+	pub y:      u32,
 	/// Width in texels.
-	pub w:     u32,
+	pub w:      u32,
 	/// Height in texels.
-	pub h:     u32,
+	pub h:      u32,
 	/// Bitmap left minus pen x.
-	pub left:  i32,
+	pub left:   i32,
 	/// Baseline to bitmap top.
-	pub top:   i32,
-	/// True when stored in the color atlas.
-	pub color: bool,
+	pub top:    i32,
+	/// What its texels hold, and so its atlas ([`GlyphFormat::rgba`]).
+	pub format: GlyphFormat,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Shelf {
 	y: u32,
 	h: u32,
 	x: u32,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Page {
 	shelves:   Vec<Shelf>,
 	next_y:    u32,
@@ -77,8 +84,10 @@ struct Page {
 }
 
 impl Page {
-	/// Shelf-allocates `w x h` (plus a 1 texel gutter) on a `edge`² page.
-	fn alloc(&mut self, w: u32, h: u32, edge: u32) -> Option<(u32, u32)> {
+	/// Shelf-allocates `w x h` (plus a 1 texel gutter) on a page `edge`
+	/// texels wide and `rows` high. Shelves stack downward, so a page given
+	/// more rows keeps what it holds.
+	fn alloc(&mut self, w: u32, h: u32, edge: u32, rows: u32) -> Option<(u32, u32)> {
 		let (w, h) = (w + 1, h + 1);
 		let mut best: Option<usize> = None;
 		for (i, s) in self.shelves.iter().enumerate() {
@@ -93,7 +102,7 @@ impl Page {
 			s.x += w;
 			return Some((x, s.y));
 		}
-		if self.next_y + h > edge || w > edge {
+		if self.next_y + h > rows || w > edge {
 			return None;
 		}
 		let y = self.next_y;
@@ -103,8 +112,8 @@ impl Page {
 	}
 }
 
-/// One texture array (A8 or RGBA) with its pages: as many layers as
-/// `pages`, grown up to `max_pages` when every page is full.
+/// One texture array (A8 or RGBA), with one layer per page. With no pages
+/// a single 1×1 layer keeps the array binding valid.
 #[derive(Debug)]
 struct Sheet {
 	texture:   gpu::Texture,
@@ -113,7 +122,12 @@ struct Sheet {
 	/// Most layers the array grows to; beyond, full pages are evicted.
 	max_pages: u32,
 	bpp:       u32,
+	/// Width of a page, and its height once whole.
 	edge:      u32,
+	/// Rows the pages have: fewer than `edge` only while there is one.
+	rows:      u32,
+	/// Last frame in which [`Self::alloc`] grew it (0: none yet).
+	grown:     u64,
 	/// Last frame in which a glyph found no room (0: none yet).
 	overflow:  u64,
 	/// Last frame that started with a compaction (0: none yet).
@@ -122,87 +136,125 @@ struct Sheet {
 	backoff:   u64,
 }
 
-/// A `layers`-layer `edge`² array texture of `format`.
-fn array_texture(device: &gpu::Device, format: Format, edge: u32, layers: u32) -> gpu::Texture {
+/// A `layers`-layer array texture of `format`, each layer `size` texels.
+fn array_texture(
+	device: &gpu::Device,
+	format: Format,
+	size: [u32; 2],
+	layers: u32,
+) -> gpu::Texture {
 	device.texture(&TextureDesc {
 		layers: Some(layers),
 		..TextureDesc::new(
 			"glyph atlas",
 			format,
-			[edge, edge],
+			size,
 			Uses::SAMPLED | Uses::COPY_DST | Uses::COPY_SRC,
 		)
 	})
 }
 
 impl Sheet {
-	/// An array of `layers` pages that grows up to `max_pages`.
-	fn new(device: &gpu::Device, format: Format, edge: u32, layers: u32, max_pages: u32) -> Self {
-		let texture = array_texture(device, format, edge, layers);
-		let pages = (0..layers).map(|_| Page::default()).collect();
+	/// An empty array that grows up to `max_pages`.
+	fn new(device: &gpu::Device, format: Format, edge: u32, max_pages: u32) -> Self {
 		Self {
-			texture,
+			texture: array_texture(device, format, [1, 1], 1),
 			format,
-			pages,
+			pages: Vec::new(),
 			max_pages,
 			bpp: format.texel_bytes(),
 			edge,
+			// Growing copies in submissions of its own, which D3D11 has a frame
+			// wait for once enough are in flight.
+			rows: match device.info().api {
+				gpu::Api::Direct3D11 => edge,
+				_ => FIRST_ROWS.min(edge),
+			},
+			grown: 0,
 			overflow: 0,
 			compacted: 0,
 			backoff: 1,
 		}
 	}
 
-	/// Doubles the layers (at most `max_pages`) into a new texture holding
-	/// the old one's pages, copied on the GPU. Its own submission runs after
+	/// Allocates the first page's top rows, doubles its rows up to a whole
+	/// page, then doubles the layers (at most `max_pages`), copying what
+	/// exists on the GPU. The copy's submission runs after
 	/// the uploads queued so far (they reach the old texture first, then the
 	/// copy) and before the frame's work, which samples the new texture
-	/// once a canvas rebinds it ([`Atlas::textures`]). Returns whether it
-	/// grew.
-	fn grow(&mut self, gpu: &Gpu) -> bool {
+	/// once a canvas rebinds it ([`Atlas::textures`]). The first page gets at
+	/// least `need` rows, at most all. Returns whether it grew.
+	fn grow(&mut self, gpu: &Gpu, need: u32) -> bool {
 		let old = self.pages.len() as u32;
-		let layers = (old * 2).min(self.max_pages);
-		if layers <= old {
+		let (layers, rows) = if old == 0 {
+			(1, self.rows.max(need).min(self.edge))
+		} else if self.rows < self.edge {
+			(old, (self.rows * 2).max(need).min(self.edge))
+		} else {
+			((old * 2).min(self.max_pages), self.rows)
+		};
+		if (layers, rows) == (old, self.rows) {
 			return false;
 		}
-		tracing::debug!(from = old, to = layers, format = ?self.format, "growing the glyph atlas");
-		let texture = array_texture(&gpu.device, self.format, self.edge, layers);
+		tracing::debug!(from = old, to = layers, rows, format = ?self.format, "growing the glyph atlas");
+		let texture = array_texture(&gpu.device, self.format, [self.edge, rows], layers);
 		// No room for more pages: the ones it has stay, and evict as full ones
 		// do.
 		if texture.is_void() {
 			return false;
 		}
-		let mut commands = gpu.device.commands();
-		commands.copy(&TextureCopy {
-			src:       &self.texture,
-			src_at:    [0, 0],
-			dst:       &texture,
-			dst_at:    [0, 0],
-			size:      [self.edge, self.edge],
-			layers:    old,
-			dst_layer: 0,
-		});
-		gpu.device.submit([commands], None);
+		if old != 0 {
+			let mut commands = gpu.device.commands();
+			commands.copy(&TextureCopy {
+				src:       &self.texture,
+				src_at:    [0, 0],
+				dst:       &texture,
+				dst_at:    [0, 0],
+				size:      [self.edge, self.rows],
+				layers:    old,
+				dst_layer: 0,
+			});
+			gpu.device.submit([commands], None);
+		}
 		self.texture = texture;
+		self.rows = rows;
 		self.pages.resize_with(layers as usize, Page::default);
 		true
 	}
 
-	/// Gives the array back its first layer alone, into a new texture (the
-	/// pages were emptied): the glyphs drawn next fill it and grow it again
-	/// ([`Self::grow`]). Returns whether it shrank.
+	/// Gives the first page the rows that glyphs of `sizes`, placed next and
+	/// in this order, take: growing step by step meanwhile would submit a
+	/// copy at each.
+	fn reserve(&mut self, gpu: &Gpu, sizes: impl Iterator<Item = (u32, u32)>) {
+		if !self.pages.is_empty() && self.rows == self.edge {
+			return;
+		}
+		let mut page = self.pages.first().cloned().unwrap_or_default();
+		let mut need = 0;
+		for (w, h) in sizes {
+			if page.alloc(w, h, self.edge, self.edge).is_none() {
+				need = self.edge;
+				break;
+			}
+			need = page.next_y;
+		}
+		if need > 0 && (self.pages.is_empty() || need > self.rows) {
+			self.grow(gpu, need.next_power_of_two());
+		}
+	}
+
+	/// Replaces all pages with the empty binding. Keeps the cleared pages
+	/// usable if even that allocation fails. Returns whether it shrank.
 	fn shrink(&mut self, gpu: &Gpu) -> bool {
-		if self.pages.len() <= 1 {
+		if self.pages.is_empty() {
 			return false;
 		}
-		let texture = array_texture(&gpu.device, self.format, self.edge, 1);
-		if texture.is_void() {
+		let empty = Self::new(&gpu.device, self.format, self.edge, self.max_pages);
+		if empty.texture.is_void() {
 			return false;
 		}
 		tracing::debug!(from = self.pages.len(), format = ?self.format, "shrinking the glyph atlas");
-		self.texture = texture;
-		self.pages = vec![Page::default()];
-		self.overflow = 0;
+		*self = empty;
 		true
 	}
 
@@ -246,16 +298,34 @@ impl Sheet {
 		let mut from = 0;
 		loop {
 			for (i, p) in self.pages.iter_mut().enumerate().skip(from) {
-				if let Some((x, y)) = p.alloc(w, h, self.edge) {
+				if let Some((x, y)) = p.alloc(w, h, self.edge, self.rows) {
 					p.last_used = frame;
 					return Some((i as u32, x, y, None));
 				}
 			}
-			// Only the new pages can take it.
-			from = self.pages.len();
-			if !self.grow(gpu) {
+			// Only new pages can take it, once the first has all its rows.
+			from = if self.rows < self.edge {
+				0
+			} else {
+				self.pages.len()
+			};
+			// A second growth in one frame takes the whole page: a run of new
+			// glyphs no batch announced ([`Self::reserve`]) copies a few times at
+			// most.
+			let need = if self.grown == frame {
+				self.edge
+			} else {
+				let used = self.pages.first().map_or(0, |page| page.next_y);
+				(used + h + 1).min(self.edge).next_power_of_two()
+			};
+			if !self.grow(gpu, need) {
 				break;
 			}
+			self.grown = frame;
+		}
+		// Too tall for a page that could not grow: emptying one would not help.
+		if h >= self.rows {
+			return None;
 		}
 		let (victim, _) = self
 			.pages
@@ -265,7 +335,7 @@ impl Sheet {
 			.min_by_key(|(_, p)| p.last_used)?;
 		let page = &mut self.pages[victim];
 		*page = Page { last_used: frame, ..Page::default() };
-		let (x, y) = page.alloc(w, h, self.edge)?;
+		let (x, y) = page.alloc(w, h, self.edge, self.rows)?;
 		Some((victim as u32, x, y, Some(victim as u32)))
 	}
 }
@@ -297,10 +367,11 @@ impl<'a> GlyphPass<'a> {
 	/// Rasterizes `key`, or takes the scene the GPU draws it from, collecting
 	/// (and rasterizing the batch) on the first miss if collecting. Another
 	/// page eviction can expose misses after collection.
-	fn rasterize(&mut self, atlas: &mut Atlas, key: GlyphKey) -> Option<Miss> {
+	fn rasterize(&mut self, gpu: &Gpu, atlas: &mut Atlas, key: GlyphKey) -> Option<Miss> {
 		if let Some(collect) = self.collect.take() {
 			collect(atlas);
 			atlas.rasterize_queued(self.source);
+			atlas.reserve_batch(gpu);
 		}
 		let batched = atlas.batch_keys.remove(&key);
 		if let Some(scene) = self.source.scene(key) {
@@ -352,13 +423,18 @@ pub struct Atlas {
 	/// Bumped whenever placed glyphs move or vanish (page eviction, clear):
 	/// slots read under one epoch stay valid while it lasts.
 	epoch:      u64,
-	/// Bumped whenever a sheet grows into a new texture: bindings made
-	/// under an earlier count sample the old textures.
+	/// Bumped whenever a sheet's texture is replaced: bindings made under an
+	/// earlier count sample the old textures.
 	textures:   u64,
 	/// Glyphs that found no room (every page in use this frame) so far.
 	unplaced:   u64,
 	/// Draws [`GlyphScene`]s for their slots, made on the first one.
 	painter:    Option<Box<Painter>>,
+	/// The subpixel variants the source named ([`GlyphSource::subpixel`]):
+	/// each grayscale glyph and ink to its variant's key. Dropped with the
+	/// glyphs a compaction or clear forgets, as every run is placed again.
+	#[cfg(windows)]
+	subpixel:   HashMap<(GlyphKey, Rgb8), GlyphKey>,
 	#[cfg(test)]
 	lookups:    usize,
 }
@@ -387,44 +463,42 @@ impl GlyphSlot {
 		if self.page >= SET_PAGES {
 			return None;
 		}
-		Some(1 << (self.page + if self.color { SET_PAGES } else { 0 }))
+		Some(1 << (self.page + if self.format.rgba() { SET_PAGES } else { 0 }))
 	}
 }
 
 impl Atlas {
-	/// Creates both texture arrays with `geo`'s page size, each with its
-	/// first page; they grow to `geo`'s counts on demand.
+	/// Creates two empty arrays. Each grows independently up to `geo`'s
+	/// page limit as glyphs of its format arrive.
 	pub fn new(device: &gpu::Device, geo: AtlasGeometry) -> Self {
 		let caps = device.caps();
 		let edge = geo.page.clamp(16, caps.max_texture_size);
 		let sheet =
-			|format, pages: u32| Sheet::new(device, format, edge, 1, pages.clamp(1, caps.max_layers));
+			|format, pages: u32| Sheet::new(device, format, edge, pages.clamp(1, caps.max_layers));
 		Self {
-			mono:                 sheet(Format::R8, geo.mono_pages),
-			color:                sheet(Format::Rgba8, geo.color_pages),
-			glyphs:               HashMap::default(),
-			batch_keys:           HashMap::default(),
-			batch:                Vec::new(),
-			epoch:                0,
-			textures:             0,
-			unplaced:             0,
-			painter:              None,
+			mono:                     sheet(Format::R8, geo.mono_pages),
+			color:                    sheet(Format::Rgba8, geo.color_pages),
+			glyphs:                   HashMap::default(),
+			batch_keys:               HashMap::default(),
+			batch:                    Vec::new(),
+			epoch:                    0,
+			textures:                 0,
+			unplaced:                 0,
+			painter:                  None,
+			#[cfg(windows)]
+			subpixel:                 HashMap::default(),
 			#[cfg(test)]
-			lookups:              0,
+			lookups:                  0,
 		}
 	}
 
-	/// Texel bytes of both texture arrays.
+	/// Texel bytes of both arrays, including the 1×1 bindings when empty.
 	pub fn bytes(&self) -> u64 {
-		[&self.mono, &self.color]
-			.iter()
-			.map(|s| u64::from(s.edge).pow(2) * s.pages.len() as u64 * u64::from(s.bpp))
-			.sum()
+		self.mono.texture.bytes() + self.color.texture.bytes()
 	}
 
-	/// Forgets every glyph and gives each array back its first layer (the
-	/// system is short of memory): the glyphs the next frames draw are
-	/// rasterized again into arrays as large as they need. Between frames.
+	/// Forgets every glyph and releases both arrays' pages under memory
+	/// pressure. Later frames allocate pages again on demand. Between frames.
 	pub fn shrink(&mut self, gpu: &Gpu) {
 		self.clear();
 		let mono = self.mono.shrink(gpu);
@@ -438,6 +512,8 @@ impl Atlas {
 	pub fn clear(&mut self) {
 		tracing::debug!(glyphs = self.glyphs.len(), "clearing the glyph atlas");
 		self.glyphs.clear();
+		#[cfg(windows)]
+		self.subpixel.clear();
 		self.epoch += 1;
 		for sheet in [&mut self.mono, &mut self.color] {
 			for page in &mut sheet.pages {
@@ -470,17 +546,19 @@ impl Atlas {
 	/// Starts `frame`: compacts each atlas that ran out of room in the frame
 	/// before ([`Sheet::begin_frame`]), forgetting its glyphs (a new epoch).
 	pub fn begin_frame(&mut self, frame: u64) {
-		for color in [false, true] {
-			let sheet = if color {
+		for rgba in [false, true] {
+			let sheet = if rgba {
 				&mut self.color
 			} else {
 				&mut self.mono
 			};
 			if sheet.begin_frame(frame) {
-				tracing::debug!(color, "compacting the glyph atlas: the last frame ran out of room");
+				tracing::debug!(rgba, "compacting the glyph atlas: the last frame ran out of room");
 				self
 					.glyphs
-					.retain(|_, slot| slot.is_none_or(|slot| slot.color != color));
+					.retain(|_, slot| slot.is_none_or(|slot| slot.format.rgba() != rgba));
+				#[cfg(windows)]
+				self.subpixel.clear();
 				self.epoch += 1;
 			}
 		}
@@ -521,8 +599,8 @@ impl Atlas {
 
 	/// Queues a scene's absent glyphs through [`Self::queue_raster`].
 	pub(crate) fn queue_scene(&mut self, scene: &Scene) {
-		for (_, run) in scene.glyph_runs() {
-			for glyph in run {
+		for run in scene.glyph_runs() {
+			for glyph in run.glyphs {
 				self.queue_raster(glyph.key);
 			}
 		}
@@ -553,6 +631,26 @@ impl Atlas {
 		}
 	}
 
+	/// Gives each atlas's first page the rows the batch's rasters take
+	/// ([`Sheet::reserve`]).
+	fn reserve_batch(&mut self, gpu: &Gpu) {
+		for sheet in [&mut self.mono, &mut self.color] {
+			let rgba = sheet.format == Format::Rgba8;
+			let most = sheet.edge - 1;
+			let sizes = self
+				.batch
+				.iter()
+				.filter_map(|(_, image)| image.as_ref())
+				.filter(|image| image.format.rgba() == rgba && image.width > 0 && image.height > 0)
+				.map(|image| (image.width.min(most), image.height.min(most)));
+			let before = (sheet.pages.len(), sheet.rows);
+			sheet.reserve(gpu, sizes);
+			if (sheet.pages.len(), sheet.rows) != before {
+				self.textures += 1;
+			}
+		}
+	}
+
 	/// Drops every pending raster and its key.
 	pub(crate) fn clear_rasters(&mut self) {
 		self.batch_keys.clear();
@@ -567,6 +665,35 @@ impl Atlas {
 			Some(None) => Lookup::Inkless,
 			None => Lookup::Absent,
 		}
+	}
+
+	/// Places the subpixel variant of grayscale glyph `key` for text in
+	/// `ink` as [`Self::get`] places a key, when the source names one
+	/// ([`GlyphSource::subpixel`]).
+	#[cfg(windows)]
+	pub(crate) fn get_subpixel(
+		&mut self,
+		gpu: &Gpu,
+		glyphs: &mut GlyphPass<'_>,
+		key: GlyphKey,
+		ink: Rgb8,
+		frame: u64,
+	) -> Option<GlyphSlot> {
+		let variant = match self.subpixel.entry((key, ink)) {
+			Entry::Occupied(entry) => *entry.get(),
+			Entry::Vacant(entry) => *entry.insert(glyphs.source.subpixel(key, ink)?),
+		};
+		self.get(gpu, glyphs, variant, frame)
+	}
+
+	/// What [`Self::get_subpixel`] did with `key` and `ink`, read-only:
+	/// `None` when the source named no variant.
+	#[cfg(windows)]
+	pub(crate) fn lookup_subpixel(&self, key: GlyphKey, ink: Rgb8) -> Option<Lookup> {
+		self
+			.subpixel
+			.get(&(key, ink))
+			.map(|&variant| self.lookup(variant))
 	}
 
 	/// Looks up (rasterizing and uploading on a miss) the slot for `key`.
@@ -584,7 +711,7 @@ impl Atlas {
 		}
 		if let Some(entry) = self.glyphs.get(&key.0) {
 			let slot = (*entry)?;
-			let sheet = if slot.color {
+			let sheet = if slot.format.rgba() {
 				&mut self.color
 			} else {
 				&mut self.mono
@@ -592,19 +719,27 @@ impl Atlas {
 			sheet.pages[slot.page as usize].last_used = frame;
 			return Some(slot);
 		}
-		let Some(miss) = glyphs.rasterize(self, key) else {
+		let Some(miss) = glyphs.rasterize(gpu, self, key) else {
 			self.glyphs.insert(key.0, None);
 			return None;
 		};
-		let (width, height, left, top, color) = match &miss {
-			Miss::Image(img) => (img.width, img.height, img.left, img.top, img.color),
-			Miss::Scene(glyph) => (glyph.width, glyph.height, glyph.left, glyph.top, glyph.color),
+		let (width, height, left, top, format) = match &miss {
+			Miss::Image(img) => (img.width, img.height, img.left, img.top, img.format),
+			Miss::Scene(glyph) => {
+				let format = if glyph.color {
+					GlyphFormat::Color
+				} else {
+					GlyphFormat::Mask
+				};
+				(glyph.width, glyph.height, glyph.left, glyph.top, format)
+			},
 		};
 		if width == 0 || height == 0 {
 			self.glyphs.insert(key.0, None);
 			return None;
 		}
-		let sheet = if color {
+		let rgba = format.rgba();
+		let sheet = if rgba {
 			&mut self.color
 		} else {
 			&mut self.mono
@@ -627,9 +762,9 @@ impl Atlas {
 			self.glyphs.insert(key.0, None);
 			return None;
 		}
-		let layers = sheet.pages.len();
+		let extent = (sheet.pages.len(), sheet.rows);
 		let placed = sheet.alloc(gpu, w, h, frame);
-		if sheet.pages.len() != layers {
+		if (sheet.pages.len(), sheet.rows) != extent {
 			self.textures += 1;
 		}
 		let Some((page, x, y, evicted)) = placed else {
@@ -638,7 +773,7 @@ impl Atlas {
 				tracing::warn!(
 					width = w,
 					height = h,
-					color,
+					rgba,
 					"no room in the glyph atlas: every page is in use"
 				);
 			}
@@ -659,13 +794,13 @@ impl Atlas {
 			},
 		}
 		if let Some(p) = evicted {
-			tracing::debug!(page = p, color, "evicting a glyph atlas page");
+			tracing::debug!(page = p, rgba, "evicting a glyph atlas page");
 			self
 				.glyphs
-				.retain(|_, s| s.is_none_or(|s| s.color != color || s.page != p));
+				.retain(|_, s| s.is_none_or(|s| s.format.rgba() != rgba || s.page != p));
 			self.epoch += 1;
 		}
-		let slot = GlyphSlot { page, x, y, w, h, left, top, color };
+		let slot = GlyphSlot { page, x, y, w, h, left, top, format };
 		self.glyphs.insert(key.0, Some(slot));
 		Some(slot)
 	}

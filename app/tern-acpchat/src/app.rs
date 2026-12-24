@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::Value;
 use stencil_acp::{
 	Client, RpcError, acp,
+	catalog::Source,
 	ext::{self, legacy},
 	launch, traffic,
 };
@@ -43,7 +44,7 @@ use crate::{
 	},
 	paste::Paste,
 	sessions::Index,
-	transcript::Transcript,
+	transcript::{Limits, Transcript},
 	view::{self, Main, dock::Queued},
 };
 
@@ -52,7 +53,9 @@ mod answers;
 mod commands;
 mod events;
 mod input;
+mod news;
 mod prompts;
+mod quota;
 mod render;
 mod requests;
 mod rewind;
@@ -60,6 +63,7 @@ mod session;
 mod sign_in;
 
 use agent::Installing;
+use news::News;
 use prompts::Steer;
 use requests::{Request, Requests};
 use session::Place;
@@ -140,6 +144,7 @@ fn chat(launch: Launch) -> Exit {
 			app.leave.exit = Some(Exit::Quit(code));
 		}
 		app.drain_install();
+		app.drain_news();
 		app.poll(&mut ui);
 		if let Some(method) = app.sign_in.login.take() {
 			let Some(next) = app.sign_in_here(ui, method) else {
@@ -212,6 +217,15 @@ impl Ui {
 			.map_or(Wake::Noop, |waker| Wake::new(move || waker.wake()))
 	}
 
+	/// Uploads an image of type `mime`; its blob id.
+	fn blob(&mut self, bytes: Vec<u8>, mime: &str) -> Option<String> {
+		self
+			.tern
+			.blob(bytes, Some(mime))
+			.map_err(|err| tracing::warn!(%err, "an image didn't upload"))
+			.ok()
+	}
+
 	/// Writes escape sequences outside TSP.
 	fn raw(&mut self, bytes: &[u8]) {
 		if let Err(err) = self.tern.write_raw(bytes) {
@@ -248,6 +262,8 @@ struct App {
 	draft:        Draft,
 	/// What the view keeps between renders.
 	screen:       Screen,
+	/// The agent's release notes being read.
+	news:         News,
 	/// Leaving the chat.
 	leave:        Leave,
 }
@@ -274,6 +290,8 @@ struct Agent {
 	version:  String,
 	/// What images the agent takes per prompt.
 	images:   ext::ImageLimits,
+	/// The connection's quota capability and latest snapshot.
+	quota:    Quota,
 	/// The install thread's reports.
 	install:  Option<Receiver<Installing>>,
 	/// The setup card's entry.
@@ -282,6 +300,21 @@ struct Agent {
 	last_run: Option<LastRun>,
 	/// The running agent's traffic the open log viewer was last fed up to.
 	log_view: Option<LogView>,
+}
+
+/// The connection's quota capability and the limits from its latest snapshot.
+#[derive(Default)]
+struct Quota {
+	/// Whether `initialize` advertised `agentCapabilities.quota`.
+	supported: bool,
+	/// The limits from the latest `quota/status` or `quota/status_update`.
+	/// While present, they replace the transcript's legacy `_claude/rateLimit`
+	/// limits in the dock. They belong to the connection, so replaying or
+	/// restoring a session's transcript never changes them.
+	limits:    Option<Limits>,
+	/// Bound to the identity at receipt, not at render.
+	snapshot:  Option<crate::quota::Snapshot>,
+	agy:       crate::agy::quota::Reader,
 }
 
 /// Signing in: the ways the agent offers, what a sign-in would send again,
@@ -508,6 +541,7 @@ impl App {
 				escaped:    None,
 			},
 			screen: Screen { main: Main::new(), child: None, logo, dirty: true },
+			news: News::new(&launch.tern_version),
 			leave: Leave::default(),
 			launch,
 		}
@@ -516,6 +550,22 @@ impl App {
 	/// The agent's name.
 	fn name(&self) -> &str {
 		&self.launch.agent.name
+	}
+
+	/// Whether the agent is Tern's own Antigravity entry.
+	fn agy(&self) -> bool {
+		self.launch.agent.id == "agy" && self.launch.agent.source == Source::BuiltIn
+	}
+
+	/// The limits the dock shows: the connection's quota snapshot, else the
+	/// transcript's legacy `_claude/rateLimit` limits.
+	pub(super) fn limits(&self) -> &Limits {
+		self
+			.agent
+			.quota
+			.limits
+			.as_ref()
+			.unwrap_or(&self.transcript.session.limits)
 	}
 
 	/// What wakes the loop from another thread.

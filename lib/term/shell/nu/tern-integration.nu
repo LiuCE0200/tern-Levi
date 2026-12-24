@@ -30,10 +30,9 @@
 # osc133, osc7 and osc9_9, osc2) are turned off where the integration sends
 # them instead: nu's command mark carries no command line.
 #
-# `ssh` (ssh.nu, which carries the terminal's terminfo entry to the host)
-# and the ACP agent CLIs (acp.nu) are files of their own, which the terminal
-# has nu read after this one only when they apply: a nu command can't be
-# defined conditionally.
+# `ssh` (ssh.nu, which gives the host a TERM it knows) and the ACP agent
+# CLIs (acp.nu) are files of their own, which the terminal has nu read after
+# this one only when they apply: a nu command can't be defined conditionally.
 #
 # `tern`'s command line completes through the Tern that started the shell,
 # which names itself in TERN_EXE: the integration wraps nu's external
@@ -275,6 +274,19 @@ do --env {
 				} else {
 					[]
 				}
+			}
+			"jj" => {
+				let valued = [-R --repository --at-op --at-operation --config --config-file --color]
+				while ($w | is-not-empty) and ($w.0 starts-with "-") {
+					if $w.0 == "--" {
+						$w = ($w | skip 1)
+						break
+					}
+					if ($w.0 in $valued) { $w = ($w | skip 1) }
+					$w = ($w | skip 1)
+				}
+				let verb = ($w | get 0? | default "")
+				if $verb in [st status log diff] { [{name: JJ_PAGER, value: cat}] } else { [] }
 			}
 			"docker" => {
 				let first = ($w | get 0? | default "")

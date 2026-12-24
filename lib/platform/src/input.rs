@@ -218,6 +218,10 @@ pub enum Event {
 	/// Unlike Escape, this is app navigation, not a key for a focused program.
 	/// Returning false lets the host offer its usual dismissal fallback.
 	Back,
+	/// The menu bar left the key press the app held for it
+	/// (`Host::hold_key`, macOS): delivered right after that press's
+	/// [`Event::Key`], for the app to act on it.
+	KeyUnclaimed,
 	/// Raw key transition, delivered before text input and menus.
 	Key {
 		/// Logical key.
@@ -499,9 +503,7 @@ pub const LINE_PIXELS: f64 = 40.0;
 /// Greek, …), the character US ANSI key `code` types alone (upper case
 /// where Shift made the letter so), so Ctrl+С copies on a Russian layout;
 /// any other key as is. Apps read their shortcuts the same way
-/// (`stencil_ui::KeyPress::latin_key`). Every host but macOS reads chords
-/// through it; AppKit hands over the US key itself.
-#[cfg(any(not(target_os = "macos"), test))]
+/// (`stencil_ui::KeyPress::latin_key`).
 pub fn latin_key(key: Key, code: Code) -> Key {
 	let Key::Char(c) = key else {
 		return key;

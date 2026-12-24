@@ -150,21 +150,23 @@ fn adapter(answer: JsValue) -> Option<Adapter> {
 		.unwrap_or(false);
 	Some(Adapter {
 		info: AdapterInfo {
-			name:      if name.is_empty() {
+			name:        if name.is_empty() {
 				"WebGPU adapter".to_owned()
 			} else {
 				name
 			},
-			vendor:    map::vendor(&vendor),
-			kind:      if fallback {
+			vendor:      map::vendor(&vendor),
+			device_id:   None,
+			pci_address: None,
+			kind:        if fallback {
 				AdapterKind::Cpu
 			} else {
 				AdapterKind::Other
 			},
-			api:       Api::WebGpu,
-			driver:    String::new(),
-			low_power: false,
-			headless:  false,
+			api:         Api::WebGpu,
+			driver:      String::new(),
+			low_power:   false,
+			headless:    false,
 		},
 		raw,
 	})
@@ -469,6 +471,7 @@ impl Device {
 			fragment_storage: fewest(&limits, FRAGMENT_STORAGE_LIMITS) as u32,
 			timestamps,
 			parallel_pipelines: false,
+			parallel_recording: true,
 		};
 		let errors = Arc::clone(&faults);
 		let on_error = Closure::<dyn FnMut(GpuUncapturedErrorEvent)>::new(

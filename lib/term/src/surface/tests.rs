@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::{
 	Config, DecodedChunk, FrozenSurfaceArchive, FrozenSurfaceHeader, LiveQuery, ProgramFeatures,
 	Screen, ScrollBy, StandIn, Surface, SurfaceBlind, SurfaceEnv, SurfaceId, SurfaceState,
-	surface::Document,
+	surface::{Document, EpochId, Kind, Node},
 };
 
 /// `ESC _ tsp;<verb>[;<params>];<body> ESC \`.
@@ -442,6 +442,210 @@ fn blocking_overlays_follow_roles_visibility_and_subtree_removal() {
 	assert_eq!(doc.evict_settled().as_deref(), Some("turn"));
 	doc.check();
 	assert!(!doc.has_blocking_overlay(), "retention drops descendants of the evicted turn");
+}
+
+/// The `agent` nodes of `doc`'s tree in document order, with what each holds.
+fn agent_rows(doc: &Document) -> Vec<(String, EpochId)> {
+	let mut out = Vec::new();
+	doc.walk(doc.root(), &mut |n| {
+		if n.kind() == Kind::Agent {
+			out.push((n.id().to_owned(), doc.subtree_epoch(n)));
+		}
+	});
+	out
+}
+
+/// The outermost `agent` nodes under `node`, by a walk of the whole tree.
+fn outermost_agents<'a>(doc: &'a Document, node: &'a Node, out: &mut Vec<&'a str>) {
+	if node.kind() == Kind::Agent {
+		out.push(node.id());
+		return;
+	}
+	for child in doc.children(node) {
+		outermost_agents(doc, child, out);
+	}
+}
+
+/// Whether `doc`'s agents epoch moved since `seen`, which then follows it.
+fn agents_moved(doc: &Document, seen: &mut EpochId) -> bool {
+	doc.check();
+	let now = doc.agents_epoch();
+	std::mem::replace(seen, now) != now
+}
+
+#[test]
+fn the_agents_epoch_follows_agent_rows_and_not_the_text_around_them() {
+	fn apply(doc: &mut Document, seen: &mut EpochId, ops: Value, moves: bool) {
+		assert!(doc.apply_frame(ops.as_array().expect("ops"), 0).is_empty(), "{ops}");
+		assert_eq!(agents_moved(doc, seen), moves, "{ops}");
+	}
+	let mut doc = Document::new("s1");
+	let mut seen = doc.agents_epoch();
+	apply(
+		&mut doc,
+		&mut seen,
+		json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "t1", "k": "col", "c": [
+				{"id": "say", "k": "text", "p": {"text": "Looking"}},
+				{"id": "task", "k": "tool", "c": [
+					{"id": "a1", "k": "agent", "p": {"name": "Audit"}, "c": [
+						{"id": "tail", "k": "col", "c": [{"id": "ev", "k": "text", "p": {"text": "Read"}}]}
+					]}
+				]}
+			]}
+		]}]]),
+		true,
+	);
+	// The transcript streaming around the rows, its blocks and the dock.
+	apply(
+		&mut doc,
+		&mut seen,
+		json!([["text", "say", "append", " more"], ["splice", "say", 0, 1, "l"]]),
+		false,
+	);
+	apply(
+		&mut doc,
+		&mut seen,
+		json!([["set", "t1", {"tone": "dim"}], ["set", "task", {"status": "running"}]]),
+		false,
+	);
+	apply(
+		&mut doc,
+		&mut seen,
+		json!([["add", "t2", "main", null, {"id": "t2", "k": "col", "c": [
+			{"id": "t2.text", "k": "text", "p": {"text": "Done"}}
+		]}]]),
+		false,
+	);
+	apply(
+		&mut doc,
+		&mut seen,
+		json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "ed", "k": "editor", "p": {"text": ""}}
+	]}], ["text", "ed", "append", "typing"]]),
+		false,
+	);
+	apply(
+		&mut doc,
+		&mut seen,
+		json!([["move", "t2", "main", "t1"], ["del", "t2.text"], ["settle", "t1"]]),
+		false,
+	);
+	// A row's own state and anything below it.
+	apply(&mut doc, &mut seen, json!([["text", "ev", "append", " lib.rs"]]), true);
+	apply(&mut doc, &mut seen, json!([["set", "a1", {"status": "done"}]]), true);
+	apply(&mut doc, &mut seen, json!([["set", "a1", {"hidden": true}]]), true);
+	apply(&mut doc, &mut seen, json!([["set", "a1", {"hidden": null}]]), true);
+	apply(
+		&mut doc,
+		&mut seen,
+		json!([["add", "ev2", "tail", null, {"id": "ev2", "k": "text"}]]),
+		true,
+	);
+	apply(&mut doc, &mut seen, json!([["del", "ev2"]]), true);
+	// Rows inserted, reordered, carried along with their block, removed.
+	apply(
+		&mut doc,
+		&mut seen,
+		json!([["add", "a2", "task", null, {"id": "a2", "k": "agent", "p": {"name": "Lint"}}]]),
+		true,
+	);
+	apply(&mut doc, &mut seen, json!([["move", "a2", "task", "a1"]]), true);
+	apply(&mut doc, &mut seen, json!([["move", "task", "t2", null]]), true);
+	apply(&mut doc, &mut seen, json!([["move", "t2", "main", null]]), true);
+	apply(&mut doc, &mut seen, json!([["del", "a2"]]), true);
+	apply(&mut doc, &mut seen, json!([["del", "t2"]]), true);
+	assert!(agent_rows(&doc).is_empty());
+	// History retention: a settled block without rows goes quietly, one
+	// holding a row does not.
+	apply(
+		&mut doc,
+		&mut seen,
+		json!([["add", "t3", "main", null, {"id": "t3", "k": "col", "c": [
+		{"id": "a3", "k": "agent", "p": {"name": "Map"}}
+	]}], ["settle", "t1"], ["settle", "t3"]]),
+		true,
+	);
+	assert_eq!(doc.evict_settled().as_deref(), Some("t1"));
+	assert!(!agents_moved(&doc, &mut seen), "t1 held no row");
+	assert_eq!(doc.evict_settled().as_deref(), Some("t3"));
+	assert!(agents_moved(&doc, &mut seen), "t3 held a row");
+	// Live-only regions dropped with the rows they held.
+	apply(
+		&mut doc,
+		&mut seen,
+		json!([["add", "toast", "dock", null, {"id": "toast", "k": "toast", "c": [
+			{"id": "a4", "k": "agent", "p": {"name": "Toast"}}
+		]}]]),
+		true,
+	);
+	doc.hibernate();
+	assert!(agents_moved(&doc, &mut seen), "the toast held a row");
+	doc.close();
+	assert!(!agents_moved(&doc, &mut seen), "the dock held none");
+}
+
+#[test]
+fn an_unmoved_agents_epoch_means_unchanged_agent_rows() {
+	const IDS: [&str; 6] = ["a", "b", "c", "d", "e", "f"];
+	let (mut quiet, mut moved) = (0, 0);
+	for seed in 1..40_u64 {
+		let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+		let mut doc = Document::new("s1");
+		let main = json!(["add", "main", "s1", null, {"id": "main", "k": "col"}]);
+		assert!(doc.apply_frame(&[main], 0).is_empty());
+		let mut seen = doc.agents_epoch();
+		let mut rows = agent_rows(&doc);
+		for _ in 0..80 {
+			let before = doc.epoch();
+			for _ in 0..1 + rng.below(3) {
+				let id = *rng.pick(&IDS);
+				let child = format!("{id}x");
+				let parent = *rng.pick(&["main", "main", "a", "b", "c", "d", "e", "f"]);
+				let kind = *rng.pick(&["agent", "col", "text"]);
+				let op = match rng.below(8) {
+					0 | 1 => {
+						let child = json!({"id": child, "k": *rng.pick(&["agent", "text"])});
+						json!(["add", id, parent, null, {"id": id, "k": kind, "c": [child]}])
+					},
+					2 => json!(["set", id, {"n": rng.below(4)}]),
+					3 => json!(["text", child, "append", "t"]),
+					4 => json!(["move", id, parent, null]),
+					5 => json!([
+						"del",
+						if rng.below(2) == 0 {
+							id
+						} else {
+							child.as_str()
+						}
+					]),
+					6 => json!(["settle", "main"]),
+					_ => json!(["settle", id]),
+				};
+				drop(doc.apply_frame(&[op], 0));
+			}
+			if rng.below(6) == 0 {
+				drop(doc.evict_settled());
+			}
+			let mut outermost = Vec::new();
+			outermost_agents(&doc, doc.root(), &mut outermost);
+			let indexed: Vec<&str> = doc
+				.agents_in(doc.root())
+				.into_iter()
+				.map(Node::id)
+				.collect();
+			assert_eq!(indexed, outermost, "seed {seed}");
+			let now = agent_rows(&doc);
+			if agents_moved(&doc, &mut seen) {
+				moved += 1;
+			} else {
+				assert_eq!(now, rows, "seed {seed}: the rows changed under an unmoved agents epoch");
+				quiet += usize::from(doc.epoch() != before);
+			}
+			rows = now;
+		}
+	}
+	assert!(quiet > 0 && moved > 0, "both kinds of change happen ({quiet} quiet, {moved} moved)");
 }
 
 #[test]
@@ -910,7 +1114,8 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 			"inline",
 			"hold",
 			"hibernate",
-			"links"
+			"links",
+			"picker-tap"
 		])
 	);
 	let kinds = reply["kinds"].as_array().expect("the kinds");

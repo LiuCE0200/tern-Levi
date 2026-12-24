@@ -145,6 +145,7 @@ Each semantic token draws as class `.sf-t-<token>` on the span:
 | `num` | A number in code: tabular figures in `--sf-c-num`, the code-number color. For numbers in `kv` values and text use `mono` |
 | `ins` | Inserted text: `--sf-c-ins` |
 | `del` | Deleted text: `--sf-c-del`, struck through |
+| `strike` | Struck through in the text's own color, such as a list price that isn't charged |
 | `mark` | A highlight (a search match, a selected row): a tinted background, `--accent-tint-strong` |
 | `typo` | A misspelled word: a dotted underline in `--bad`, as Tern's text fields mark one |
 | `icon` | A Nerd Font glyph at icon metrics (1.2em wide, the Nerd-patched mono face, `aria-hidden`). When the next non-empty span does not start with whitespace, it also gets `.gap-after` (a small right margin); when the text before it does not end with whitespace, `.gap-before` (a small left margin) |
@@ -441,7 +442,7 @@ agent chat's transcript takes the hold there for its own menu.
 | Folds | `:::details Summary` (`:::fold`), or `<details><summary>…</summary>` | `div.md-details` closed, its `div.md-summary` (a chevron and the summary, else "Details") a button that opens and closes it |
 | Tabs | `:::tabs` around `:::tab Title` blocks, or `:::tab` blocks one after another; blocks inside `:::tabs` outside a tab join the tab before them | `div.md-tabs > div.md-tab-strip` (a `div.md-tab[role=tab]` per tab: its title, else "Tab N") then a `div.md-tab-panel` per tab; the first tab and its panel are `.on`, a click switches, and the choice stays while the message streams |
 | Columns | `:::columns` around `:::column Title` blocks, or `:::column` blocks one after another | `div.md-columns > div.md-column` (a titled one headed by `div.md-column-title`), side by side at equal widths, stacked when the column is too narrow |
-| Inline tags | `[INFERENCE]` (any case), not as a link's text, when a reference definition names it, or in code | `span.sev.md-pill.warning > i + text`: a pill reading "inference" in the warning tone |
+| Inline tags | `[INFERENCE]` or `[INFERENCE: note]` (any case), in prose or as a whole code span, but not as a link's text or when a reference definition names it | `span.md-pill.warning > b > i + text`: a pill reading "inference" in bold, in the warning tone, after a turning thinking face (still under reduced motion); a note follows the `b` in the pill, which wraps with the prose |
 | Math | `$…$`, `\(…\)` inline; `$$…$$`, `\[…\]`, a `\begin{env}…\end{env}` block display | `span.math` (`.display`) or `div.math-display` around a typeset `svg` in `currentColor`; a formula that fails shows `code.math-err` titled with the error. The wrapper holds the TeX in `data-tex`, and a text selection copies it as `$tex$` / `$$tex$$`. Words side by side between dollars with no backslash (`only with $$ ig, and on $$ close`) stay text, since math would run them together. An `md` right under a thought (a section with `chatPart = "thought"`, or omp's `omp.thinking…` role; see [Chat capabilities](../protocol/documents.md#chat-capabilities)) reads `$` and `$$` strictly, as a model thinking aloud writes shell beside its TeX: a dollar span typesets only standing apart from words (no letter or digit before its opener, no space inside its delimiters unless a `$$` span fills its line, no letter, digit, `{` or `(` after its closer), so `R=$HOME`, `${A}${B}` and `$(cmd)` stay text while `$x$` and `($\sum_i x_i$)` typeset |
 | Code fences | ```` ```lang ```` | `div.code > div.code-head (language + Copy) + pre > code` on `--bg-4`, one span per line, highlighted with `.tk-*` classes (see [`code`](#code)). The head shows only on hover or focus, at the block's top right. The label is the lowercased fence language, `text` without one |
 | Mermaid | ```` ```mermaid ```` | `figure.mfig[data-m] > div.mfig-head (icon, "mermaid · <kind>", Source, Copy, Open) + div.mfig-body` with the diagram at natural size; wide diagrams scroll sideways |
@@ -587,6 +588,11 @@ it is its own scroller once its box is height-bound (comment cards scroll with t
 **Reading.** Without editing, the text is selectable like any surface text and the copy shortcut copies the
 selection; keys go to the program as usual. A mermaid fence draws as its diagram, as in an `md` node (with its
 Source toggle and Copy); editing shows its source.
+Pictures draw as in an `md` node
+(`![alt](path)`, or an `<img src=…>` tag with its `width` and `height`, in a block of only such tags or inside a line
+of text) and a click on one opens it large; editing shows their source. A block that starts with an HTML tag and holds
+anything but `<img>` tags (`<details>`, `<div align>`, a linked badge, a tag with a caption under it) stays as source. A relative path resolves against the pane's folder (a `doc` has no
+`cwd`).
 
 **Editing** (`edit: true`). A double click makes the text editable in place with Tern's rich Markdown editor,
 the caret at the double-clicked point (`.editing`, an `editing` event); it selects no word on the way. While
@@ -1098,6 +1104,7 @@ diff with no changes shows "No changes".
 | `mode` | `"unified"` \| `"split"` \| `"auto"` | `"auto"` | `unified`: one column, numbered once per line (a removed line by its old number, the rest by their new one). `split`: old \| new side by side, the missing side of an unpaired line left blank. Absent, `auto` or any other value: the user's setting |
 | `stream` | bool | `false` | The diff is still arriving: under the Edits setting it stays unified until `stream` goes off, then takes side by side if it fits, so a long line arriving late never flips it. Like `md`'s `stream` |
 | `wrap` | bool | `true` | `true`: a long line wraps inside its row (or its half) under its text. `false`: every row stays one line tall and the lines scroll sideways together (a sideways wheel or Shift+wheel over the diff): one offset moves the text of every row, both halves of a split included, while the numbers and markers stay. The scroll stops at the widest line's end |
+| `actions.line` | string | none | Makes the lines clickable: a click on one sends this act with the line (see Events). `act=value` sends `value` apart, as any action |
 
 **The Edits setting.** For any `mode` but `unified` and `split`, Tern's "Edits" setting decides: Inline (the
 default) draws unified; Split draws side by side when the block is wider than 112 cells and each half holds the
@@ -1120,12 +1127,20 @@ columns, N being Tern's "Tab width in replies" setting (3 by default).
 
 **Children:** none (ignored).
 
-**Events:** none of its own; `actions` work as on any node.
+**Events:** `actions` work as on any node. With `actions.line`, a click on a line (not one that ends a text
+selection or opens a link) sends `{ev = "action", id, act, value?, side, old?, new?, mods?, values?}`: `side` is
+`"old"` or `"new"`, `old`/`new` the 1-based line numbers. A removed line sends `side = "old"` and `old`, an added
+one `side = "new"` and `new`, a context line `side = "new"` and both numbers. Split, `side` is the half clicked:
+a change row sends only that half's number, a context row both, and a blank half nothing. Hunk headers and fold
+rows send nothing. `mods` and a form's `values` come as on any action. A line's click sends only `actions.line`;
+`actions.click` still runs on the rest of the diff. ⇧-click extends the text selection as in any text, so once
+the diff holds a caret it sends nothing: a range gesture needs another modifier (⌥, ⌃ or ⌘) or keys.
 
 **Styling:**
 
 ```html
 <!-- `wrap = false` adds .nowrap and --sf-dx (the sideways offset); each .sf-dt then holds its text in a span.sf-dx -->
+<!-- `actions.line` adds .sf-line-act (lines take a pointer cursor) -->
 <div class="sf sf-diff split" data-id="…" style="--sf-gw:…">
 	<div class="sf-diff-body">
 		<div class="sf-dsep">⋯ 12 unchanged lines<span class="fn">fn main()</span></div>

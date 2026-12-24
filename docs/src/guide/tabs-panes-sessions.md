@@ -17,6 +17,24 @@ file, a browser page or another kind of [block](blocks.md).
 | **Show previous tab** | ⌃⇧Tab (Ctrl+Shift+Tab) |
 | **Rename tab…** | ⇧⌘R (Ctrl+Alt+Shift+T) |
 
+To step through tabs with ⌃Tab and ⌃⇧Tab (Ctrl+Tab and Ctrl+Shift+Tab), as
+in a browser, record them in Settings › Keyboard: **+** on **Next tab**,
+press ⌃Tab, then **+** on **Previous tab**, press ⌃⇧Tab. They step through
+the current session's tabs and wrap from the last tab to the first. A
+browser block with tabs keeps the keys for its own tabs, and the SQL editor
+keeps ⌃Tab for its next query. ⌃⇧Tab no longer runs **Show previous tab**.
+In `settings.json` the same is:
+
+```json
+"keybinds": {
+  "ctrl+tab": ["browser.next_tab", "sqlite.execute.next_tab", "next_tab"],
+  "ctrl+shift+tab": ["browser.previous_tab", "previous_tab"]
+}
+```
+
+The Ghostty and kitty presets (Settings › Keyboard › Preset) bind them that
+way too.
+
 Settings › General › Tabs and splits sets what new tabs and splits start
 (a shell, an agent, or **Ask every time**) and whether new tabs start in the
 current directory or in your start folder. Splits always start in the
@@ -37,8 +55,10 @@ style › Tabs, or **Toggle tab orientation** ⇧⌘S (Ctrl+Shift+\\). Side tabs
 list every session's tabs. With **Hide side tabs** on, the list tucks into
 a strip at the window's edge and slides out while the pointer rests there;
 **Show/hide sidebar** ⌘B (Ctrl+Alt+Shift+\\) hides or shows it. The same
-section has **Scroll over side tabs to switch tabs** and **Number side tabs
-across sessions**.
+section has **Scroll over side tabs to switch tabs**, **Number side tabs
+across sessions** and **Show agent activity in tabs**: while an agent works
+or waits on you, its tab says under its name what the agent reports doing
+(its OSC 7501 status message). Side tabs and the Rail layout show it.
 
 **Peek at tabs** ⌃⌥↓ (Ctrl+Alt+↓) and **Mission Control** ⌃⌥↑ (Ctrl+Alt+↑)
 show your tabs at a glance. On a Mac trackpad, Settings › Terminal ›
@@ -102,9 +122,11 @@ unfocused ones dim.
 ## Sessions
 
 A session is a set of tabs with a name, like a tmux session.
-**Switch session…** ⌃⌘K (Ctrl+Shift+Space) lists them; **New session**,
-**Rename session…** and **Close session** do what they say. **Lock session**
-keeps a session from being closed.
+**Switch session…** ⌃⌘K (Ctrl+Shift+Space) lists them; **New session** ⇧⌘N
+(Ctrl+Shift+F9), **Rename session…** and **Close session** do what
+they say. While Files has focus, ⇧⌘N makes a new folder there instead.
+**Lock session** keeps a session from being closed. With tabs down the side,
+drag a tab onto another session on the same computer to move it there.
 
 With **New tabs start in** set to **Current directory**, an empty session
 remembers its last directory for new tabs until you close the window.

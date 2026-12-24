@@ -194,6 +194,14 @@ impl Pane {
 			.unwrap_or(self.cwd.as_path())
 	}
 
+	/// The live PTY child, not a proxy, plugin block, or frozen terminal.
+	pub(super) fn live_child_pid(&self) -> Option<u32> {
+		if self.exited.is_some() || !self.sleep.is_awake() {
+			return None;
+		}
+		self.term.child_pid()
+	}
+
 	/// Whether its program, still running, waits for a password.
 	pub(super) fn password_input(&self) -> bool {
 		self.open && self.exited.is_none() && self.term.password_input()
@@ -253,6 +261,7 @@ impl Pane {
 				hibernated,
 				can_sleep,
 				keep_awake: self.keep_awake,
+				settled: false,
 			};
 		}
 		let screen = self.term.screen();
@@ -282,6 +291,7 @@ impl Pane {
 			hibernated,
 			can_sleep,
 			keep_awake: self.keep_awake,
+			settled: self.attention.settled(screen, Instant::now()),
 		}
 	}
 

@@ -25,7 +25,9 @@ use super::{
 use crate::{
 	Atom, ComputedStyle, Dirty, Document, NodeId, NodeKind, Tag,
 	css::{Calc, Keyword as K, Length, Property as P, PseudoElement, Value},
-	gfx, style, text,
+	gfx,
+	lazy::{Lazy, vacant},
+	style, text,
 };
 
 /// What kind of box a node generates.
@@ -63,12 +65,17 @@ pub(super) enum Kind {
 	Skipped,
 }
 
-/// A node's [`BoxData`], stored while it takes part in layout. A node whose
-/// state was dropped ([`shed`]) or never built reads as the default state
-/// (unstyled, hidden) and allocates on its first write, so the skipped
-/// contents of a `content-visibility` element cost a pointer each.
+/// Inline text is laid out by its holder. It needs classification and
+/// visibility, but no converted styles, child lists or engine caches.
+/// A node never laid out or reset by [`shed`] reads as unstyled and hidden.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Slot(Option<Box<BoxData>>);
+pub(super) struct Slot {
+	boxed:       Option<Box<BoxData>>,
+	pub kind:    Kind,
+	pub visible: bool,
+	/// `order`, by which a flex or grid container sorts its items.
+	pub order:   i32,
+}
 
 /// What a [`Slot`] without state reads as.
 struct Empty(BoxData);
@@ -159,20 +166,26 @@ impl std::ops::Deref for Slot {
 	type Target = BoxData;
 
 	fn deref(&self) -> &BoxData {
-		self.0.as_deref().unwrap_or(&EMPTY.0)
+		self.boxed.as_deref().unwrap_or(&EMPTY.0)
 	}
 }
 
 impl std::ops::DerefMut for Slot {
 	fn deref_mut(&mut self) -> &mut BoxData {
-		self.0.get_or_insert_default()
+		self.boxed.get_or_insert_default()
 	}
 }
 
 impl Slot {
 	/// Whether the node holds state of its own.
 	const fn held(&self) -> bool {
-		self.0.is_some()
+		self.boxed.is_some() || matches!(self.kind, Kind::Text)
+	}
+
+	/// Only an unconverted slot and a converted `display: none` box
+	/// classify as hidden. The latter has a conversion stamp.
+	fn unstyled(&self) -> bool {
+		self.kind == Kind::Hidden && self.styled == 0
 	}
 }
 
@@ -180,16 +193,14 @@ impl BoxData {
 	/// The state of a node never laid out.
 	const EMPTY: Self = Self {
 		style:       SharedStyle(None),
-		calcs:       Vec::new(),
-		kind:        Kind::Hidden,
+		calcs:       Lazy::new(),
 		atomic:      false,
 		absolute:    false,
 		fixed:       false,
 		definite:    false,
-		order:       0,
 		children:    Vec::new(),
 		anons:       Vec::new(),
-		out_of_flow: Vec::new(),
+		out_of_flow: Lazy::new(),
 		lists:       0,
 		listed:      None,
 		engine:      EngineSlot(None),
@@ -204,7 +215,6 @@ impl BoxData {
 		written:     0,
 		escapes:     false,
 		placed:      false,
-		visible:     false,
 	};
 }
 
@@ -215,9 +225,7 @@ pub(super) struct BoxData {
 	pub style:       SharedStyle,
 	/// The handles of the `calc()` expressions in `style`, which this box
 	/// owns ([`convert::Calcs`]).
-	pub calcs:       Vec<engine::Calc>,
-	/// Box kind.
-	pub kind:        Kind,
+	pub calcs:       Lazy<Vec<engine::Calc>>,
 	/// Inline-level atomic box (inline-block/flex/grid, inline replaced).
 	pub atomic:      bool,
 	/// `position: absolute` or `fixed`.
@@ -227,14 +235,12 @@ pub(super) struct BoxData {
 	/// Absolutely positioned with a border-box size that does not depend on
 	/// its content (definite `width`/`height`, or both insets of an axis).
 	pub definite:    bool,
-	/// `order`, by which a flex or grid container sorts its items.
-	pub order:       i32,
 	/// Layout children (element boxes and anonymous boxes).
 	pub children:    Vec<engine::NodeId>,
 	/// Anonymous boxes among `children`.
 	pub anons:       Vec<AnonKey>,
 	/// Boxes laid out after the flow: fixed descendants and outside markers.
-	pub out_of_flow: Vec<NodeId>,
+	pub out_of_flow: Lazy<Vec<NodeId>>,
 	/// The build that last wrote `children` and `out_of_flow`
 	/// ([`build_children`]), unique in the document; 0 before any.
 	pub lists:       u64,
@@ -278,9 +284,13 @@ pub(super) struct BoxData {
 	pub escapes:     bool,
 	/// Whether an atomic inline box was placed on a line.
 	pub placed:      bool,
-	/// Whether the node was reported as rendered.
-	pub visible:     bool,
 }
+
+// Every box holds one: past 256 bytes the allocator rounds it up to 320.
+const _: () = assert!(size_of::<BoxData>() <= 256);
+
+vacant!(Vec<engine::Calc>, Vec::new());
+vacant!(Vec<NodeId>, Vec::new());
 
 /// Where a build put a box: in the `children` (`flow`) or `out_of_flow` of
 /// box `owner` as build `lists` wrote them ([`BoxData::lists`]).
@@ -331,8 +341,11 @@ pub(super) struct Engine {
 	/// was last reset ([`Tree::asked`]).
 	pub last:  Option<(LayoutInput, LayoutOutput)>,
 	/// Text-field content, shaped.
-	pub input: Option<FieldText>,
+	pub input: Option<Box<FieldText>>,
 }
+
+// As for `BoxData`: every box the engine lays out holds one.
+const _: () = assert!(size_of::<Engine>() <= 256);
 
 impl Engine {
 	/// The state of a box never laid out.
@@ -1483,7 +1496,7 @@ impl<'a> Tree<'a> {
 			paragraph.height
 		};
 		self.doc.nodes[n].layout.data.engine.input =
-			Some(FieldText { paragraph: Rc::new(paragraph), line, wrap, cut, natural });
+			Some(Box::new(FieldText { paragraph: Rc::new(paragraph), line, wrap, cut, natural }));
 		line
 	}
 
@@ -1936,9 +1949,10 @@ impl<'a> Tree<'a> {
 		);
 		let old = ifcs.get(index);
 		let paragraph = a.paragraph.get_or_insert_default();
-		let text_changed =
-			old.is_none_or(|old| old.spans != a.spans || !old.has_paragraph(paragraph));
-		let same_content = !text_changed && old.is_some_and(|old| old.elements == a.elements);
+		let same_spans = old.is_some_and(|old| old.spans == a.spans);
+		let text_changed = !same_spans || old.is_none_or(|old| !old.has_paragraph(paragraph));
+		let same_nodes = same_spans && old.is_some_and(|old| old.elements == a.elements);
+		let same_content = !text_changed && same_nodes;
 		let moved = same_content && old.is_some_and(|old| old.origin != origin);
 		let mut changed = false;
 		if moved {
@@ -1951,10 +1965,14 @@ impl<'a> Tree<'a> {
 			self.doc.mark_moved(owner);
 			self.doc.changed_layout(owner);
 		} else if !same_content {
-			let ifc =
-				InlineLayout::new(Rc::clone(paragraph), a.spans.clone(), origin, a.elements.clone());
-			changed = old.is_none_or(|old| !old.same_geometry(&ifc));
-			ifcs.set(index, ifc);
+			if same_nodes && let Some(ifc) = ifcs.get_mut(index) {
+				changed = ifc.reflow(Rc::clone(paragraph), origin);
+			} else {
+				let ifc =
+					InlineLayout::new(Rc::clone(paragraph), a.spans.clone(), origin, a.elements.clone());
+				ifcs.set(index, ifc);
+				changed = true;
+			}
 			self.doc.nodes[owner].layout.inline_changed();
 			if changed {
 				self.doc.mark_moved(owner);
@@ -2581,6 +2599,12 @@ fn classify(doc: &Document, n: NodeId) -> (Kind, bool, bool, bool) {
 /// Re-converts `n`'s style and classification.
 fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	let (kind, atomic, absolute, fixed) = classify(doc, n);
+	let data = &mut doc.nodes[n].layout.data;
+	if kind == Kind::Text && data.boxed.is_none() {
+		// The anonymous run, not an individual span, is the flex/grid item.
+		data.kind = kind;
+		return;
+	}
 	let cs = computed(doc, n);
 	let display = match kind {
 		Kind::Hidden => Display::None,
@@ -2596,7 +2620,7 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 		_ => BoxKind::Plain,
 	};
 	let flags = BoxFlags { display, absolute, kind: kind_of_box };
-	let old = std::mem::take(&mut doc.nodes[n].layout.data.calcs);
+	let old = doc.nodes[n].layout.data.calcs.take();
 	let (style, calcs) = if matches!(kind, Kind::Text | Kind::Inline | Kind::Contents | Kind::Marker)
 	{
 		doc.layout.calcs.release(&old);
@@ -2644,7 +2668,7 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	}
 	let data = &mut doc.nodes[n].layout.data;
 	data.style = style;
-	data.calcs = calcs;
+	data.calcs.put(calcs);
 	data.kind = kind;
 	data.atomic = atomic;
 	data.absolute = absolute;
@@ -2712,7 +2736,7 @@ fn whitespace_only(doc: &Document, run: &[NodeId]) -> bool {
 
 /// Whether the box of `data` floats: a block container's child or one in
 /// its inline content (a flex or grid container's items ignore `float`).
-pub(super) fn is_float(data: &BoxData) -> bool {
+pub(super) fn is_float(data: &Slot) -> bool {
 	data.style.float != Float::None && data.kind != Kind::Hidden
 }
 
@@ -2758,7 +2782,7 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	let mut old_anons = std::mem::take(&mut doc.nodes[n].layout.data.anons);
 	let mut kept = 0;
 	let mut children = std::mem::take(&mut doc.nodes[n].layout.data.children);
-	let mut out_of_flow = std::mem::take(&mut doc.nodes[n].layout.data.out_of_flow);
+	let mut out_of_flow = doc.nodes[n].layout.data.out_of_flow.take();
 	let old_count = children.len() + out_of_flow.len();
 	children.clear();
 	out_of_flow.clear();
@@ -2867,13 +2891,18 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 							let a = &mut doc.layout.anon[k];
 							if !a.built_from(holder) || a.flex_item != flex_like {
 								a.stale();
-							} else if run.iter().any(|&c| doc.nodes[c].layout.data.stamp == pass) {
+							} else if run.iter().any(|&c| {
+								let node = &doc.nodes[c];
+								node.dirty.contains(Dirty::LAYOUT) || node.layout.data.stamp == pass
+							}) {
 								a.refresh_content(&doc.nodes);
 							}
 							a.flex_item = flex_like;
 							k
 						} else {
-							doc.layout.anon.insert(AnonBox::new(n, run, flex_like))
+							doc.layout
+								.anon
+								.insert(Box::new(AnonBox::new(n, run, flex_like)))
 						};
 						anons.push(key);
 						children.push(aid(key));
@@ -2924,7 +2953,7 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	let data = &mut doc.nodes[n].layout.data;
 	data.children = children;
 	data.anons = anons;
-	data.out_of_flow = out_of_flow;
+	data.out_of_flow.put(out_of_flow);
 	data.lists = lists;
 	data.built = pass;
 }
@@ -3183,7 +3212,7 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 	while let Some(n) = stack.pop() {
 		let node = &mut doc.nodes[n];
 		node.dirty.remove(Dirty::LAYOUT_DESCENDANT);
-		let own = node.dirty.contains(Dirty::LAYOUT) || node.layout.data.styled == 0;
+		let own = node.dirty.contains(Dirty::LAYOUT) || node.layout.data.unstyled();
 		if own {
 			dirty.push(n);
 		}
@@ -3203,7 +3232,7 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 				if child
 					.dirty
 					.intersects(Dirty::LAYOUT | Dirty::LAYOUT_DESCENDANT)
-					|| (own && child.layout.data.styled == 0)
+					|| (own && child.layout.data.unstyled())
 				{
 					stack.push(c);
 				}
@@ -3229,7 +3258,6 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 			(data.style.clone(), calc_pairs(doc, n), class, data.order)
 		});
 		convert_node(doc, n, pass);
-		doc.nodes[n].dirty.remove(Dirty::LAYOUT);
 		let data = &doc.nodes[n].layout.data;
 		if let Some((style, calcs, class, order)) = before
 			&& class == (data.kind, data.atomic, data.absolute, data.fixed)
@@ -3256,7 +3284,15 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 		// one re-converted, or none of its boxes (inline content, `display:
 		// contents`).
 		let mut structural = true;
-		let mut at = Some(n);
+		let node = &mut doc.nodes[n];
+		// A text leaf has no caches to invalidate. Keep its layout flag
+		// in place of a stamp until the holder refreshes its anonymous run.
+		let mut at = if node.layout.data.kind == Kind::Text && node.layout.data.boxed.is_none() {
+			node.dirty.insert(Dirty::LAYOUT);
+			node.parent
+		} else {
+			Some(n)
+		};
 		while let Some(node) = at {
 			let data = &mut doc.nodes[node].layout.data;
 			if structural && data.built != pass {
@@ -3298,6 +3334,9 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 	}
 	for n in rebuild {
 		build_children(doc, n, pass);
+	}
+	for &n in &dirty {
+		doc.nodes[n].dirty.remove(Dirty::LAYOUT);
 	}
 	doc.layout.dirty_nodes = dirty;
 	pending
@@ -3757,10 +3796,13 @@ pub(crate) fn place_layer_anchors(doc: &mut Document) {
 			},
 			AnchorSizing::Menu { .. } => None,
 		};
+		let mut joined = seam.is_some();
 		let (placed, height, constrained) = if let AnchorSizing::EndAt(edge) = sizing
 			&& tree.doc.contains(edge)
 		{
-			let height = (tree.doc.rect_now(edge).raw().y - l.location.y).max(0.0);
+			let at = tree.doc.rect_now(edge).raw();
+			joined = l.location.x < at.right() && l.location.x + width > at.x;
+			let height = (at.y - l.location.y).max(0.0);
 			(
 				crate::placement::Placement {
 					x:     l.location.x,
@@ -3827,7 +3869,7 @@ pub(crate) fn place_layer_anchors(doc: &mut Document) {
 				bounds: gfx::Rect::new(placed.x, placed.y, width, height),
 				reference,
 				side: placed.side,
-				joined: seam.is_some(),
+				joined,
 				constrained,
 				zoom,
 			};
@@ -3876,7 +3918,7 @@ pub(crate) fn place_over(doc: &mut Document, node: NodeId, parent: NodeId, rect:
 /// Drop the relayout boundary so [`prepare`] invalidates up to the parent
 /// that sizes and positions the box.
 pub(crate) fn release_placement(doc: &mut Document, node: NodeId) {
-	if let Some(data) = &mut doc.nodes[node].layout.data.0 {
+	if let Some(data) = &mut doc.nodes[node].layout.data.boxed {
 		data.engine.forget_last();
 	}
 	doc.mark_layout(node);
@@ -4261,6 +4303,40 @@ mod tests {
 		d.remove_class(side, "wide");
 		d.set_text(text, "short");
 		assert_current(&mut d, "the label fits again");
+	}
+
+	#[test]
+	fn flattened_text_refreshes_reused_runs_and_survives_shedding() {
+		let mut d = doc(
+			".flow{width:120px;font:14px/20px sans-serif}.contents{display:contents} \
+			 .hide{content-visibility:hidden}",
+		);
+		let body = d.body();
+		let flow = el(&mut d, body, Tag::Div, "flow");
+		let contents = el(&mut d, flow, Tag::Span, "contents");
+		let first = d.append_text(contents, "one");
+		let gap = el(&mut d, flow, Tag::Div, "gap");
+		let last = d.append_text(flow, "two");
+		d.flush();
+		let before = rect(&d, gap)[1];
+
+		d.set_text(first, LONG);
+		d.set_text(last, " ");
+		d.flush();
+		assert!(rect(&d, gap)[1] > before);
+		assert_current(&mut d, "flattened text wrapped and the trailing run collapsed");
+
+		d.add_class(flow, "hide");
+		d.flush();
+		assert!(!d.visible(first));
+		d.set_text(first, "short");
+		d.set_text(last, LONG);
+		d.flush();
+		d.remove_class(flow, "hide");
+		d.flush();
+		assert_eq!(rect(&d, gap)[1], before);
+		assert!(d.visible(first) && d.visible(last));
+		assert_current(&mut d, "the revealed runs use both replacements");
 	}
 
 	#[test]

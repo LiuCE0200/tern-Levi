@@ -1,5 +1,5 @@
 // bun tools/smoke/launch.ts PACKAGE_OR_BINARY [LOG_DIRECTORY]
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import type { Subprocess } from 'bun';
 import { tmpdir } from 'node:os';
@@ -192,11 +192,13 @@ async function alive(label: string, port: number, start: Stats) {
    console.log(`PASS ${label}: alive for ${Math.floor((performance.now() - since) / 1000)} s, frames ${start.frames} -> ${frames}`);
 }
 
+// The compositor can present a frame before the newly focused tab paints.
+// On software GL even a tree or state read can queue behind that first draw.
 async function treeContains(port: number, marker: string) {
-   await waitFor(`visible content ${JSON.stringify(marker)}`, async () => {
-      const tree = await ctl<Tree>(port, 'tree');
+   await waitFor(`visible content ${JSON.stringify(marker)}`, async remaining => {
+      const tree = await ctl<Tree>(port, 'tree', remaining);
       if (JSON.stringify(tree.tree).includes(marker)) return true;
-   });
+   }, firstDrawTimeout);
 }
 
 async function cli(...args: string[]) {
@@ -228,12 +230,12 @@ async function draw(port: number, name: string) {
 
 async function verifyFiles(port: number, label: string) {
    await treeContains(port, markdownHeading);
-   await waitFor(`${label}: Markdown and image files`, async () => {
-      const { file_blocks: blocks } = await ctl<State>(port, 'state');
+   await waitFor(`${label}: Markdown and image files`, async remaining => {
+      const { file_blocks: blocks } = await ctl<State>(port, 'state', remaining);
       const opened = blocks.filter(block => block.load === 'ready');
       if (opened.some(block => block.path.endsWith('smoke-note.md') && block.kind === 'markdown' && block.mode === 'rendered') &&
           opened.some(block => block.path.endsWith('smoke-image.svg') && block.kind === 'vector' && block.mode === 'image')) return true;
-   });
+   }, firstDrawTimeout);
    await draw(port, `${label}-files`);
 }
 
@@ -276,11 +278,11 @@ async function verifyLayout(label: string, port: number) {
    try {
       // A first frame can precede the daemon attach, especially when
       // software-rendered startup presents its splash quickly.
-      await waitFor(`${label}: restored layout`, async () => {
-         snapshot = await ctl<State>(port, 'state');
+      await waitFor(`${label}: restored layout`, async remaining => {
+         snapshot = await ctl<State>(port, 'state', remaining);
          const tabs = snapshot.tabs.map(tab => [tab.title, tab.panes]);
          if (JSON.stringify(tabs) === JSON.stringify(layout) && snapshot.tabs[2]?.active) return true;
-      });
+      }, firstDrawTimeout);
    } catch (error) {
       const tabs = snapshot?.tabs.map(tab => [tab.title, tab.panes, tab.active ? 'active' : 'inactive']);
       throw new Error(`${error}; expected tabs and splits ${JSON.stringify(layout)} with chat active, got ${JSON.stringify(tabs)}`);
@@ -385,6 +387,8 @@ try {
       if (text) console.error(`${label}.log (tail):\n${text.split('\n').slice(-14).join('\n')}`);
    }
    try { await stopDaemon('cleanup'); } catch (cleanup) { console.error(cleanup); }
+   const reports = join(logDir, 'crashes');
+   if (existsSync(reports)) cpSync(reports, join(logs, 'crashes'), { recursive: true });
    process.exitCode = 1;
 } finally {
    if (existsSync(daemonLog)) copyFileSync(daemonLog, join(logs, 'tern-daemon.log'));

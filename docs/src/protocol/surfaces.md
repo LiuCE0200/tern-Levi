@@ -247,7 +247,7 @@ with fixed ids:
 | Id | Holds |
 | --- | --- |
 | `main` | The flowing document (a transcript). It scrolls with the pane. |
-| `dock` | Sticky at the pane's bottom while the surface is live: an editor, a status line, a working indicator. Removed on close. The pane lays `main` out above it and keeps the tail in view until the user scrolls up. |
+| `dock` | Sticky at the pane's bottom while the surface is live: an editor, a status line, a working indicator. Removed on close. The pane lays `main` out above it and keeps the tail in view until the user scrolls up or opens a fold. After a fold has settled with the tail in view, the pane follows it again. |
 | `layer` | Overlays floating above everything ([Overlays](../elements/chrome.md#overlay)). Removed on close. |
 
 ```text

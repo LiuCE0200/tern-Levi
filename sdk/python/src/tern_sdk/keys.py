@@ -42,6 +42,7 @@ _CSI_LETTER: Final = {
     "A": "up", "B": "down", "C": "right", "D": "left", "E": "begin", "H": "home", "F": "end",
     "P": "f1", "Q": "f2", "R": "f3", "S": "f4",
 }  # fmt: skip
+_F3_MODS: Final = frozenset(str(m) for m in range(2, 17))
 _TILDE: Final = {
     1: "home", 2: "insert", 3: "delete", 4: "end", 5: "page_up", 6: "page_down", 7: "home",
     8: "end", 11: "f1", 12: "f2", 13: "f3", 14: "f4", 15: "f5", 17: "f6", 18: "f7", 19: "f8",
@@ -101,12 +102,38 @@ def _with_alt(key: Key) -> Key:
     return Key(key.name, None, key.ctrl, True, key.shift, key.meta)
 
 
+def _other_key(code: int, mods: tuple[bool, bool, bool, bool]) -> Key | None:
+    """The key of a `modifyOtherKeys` sequence (`CSI 27;mods;code ~`)."""
+    shift, alt, ctrl, meta = mods
+    named = {27: "escape", 13: "enter", 9: "tab", 8: "backspace", 127: "backspace"}.get(code)
+    if named is not None:
+        return Key(named, ctrl=ctrl, alt=alt, shift=shift, meta=meta)
+    if code == 32:
+        text = None if (ctrl or alt or meta) else " "
+        return Key("space", text, ctrl=ctrl, alt=alt, shift=shift, meta=meta)
+    if code < 32 or 0x7F <= code < 0xA0 or code > 0x10FFFF:
+        return None
+    if 0xD800 <= code <= 0xDFFF or 57344 <= code <= 57454:
+        return None
+    ch = chr(code)
+    lower = ch.lower()
+    shift = shift or ch != lower
+    name = lower if len(lower) == 1 else ch
+    if ctrl or alt or meta:
+        return Key(name, ctrl=ctrl, alt=alt, shift=shift, meta=meta)
+    text = ch.upper() if shift else ch
+    return Key(name, text, shift=shift)
+
+
 def _csi(seq: str) -> Key | None:
     """Decodes the body of a CSI sequence (between `ESC [` and its end)."""
     final, body = seq[-1], seq[:-1]
     if body[:1] in ("?", "<", ">", "="):
         return None
     params = body.split(";") if body else []
+    # `CSI row;col R` is a cursor report, except tmux's modified F3, `CSI 1;mods R`.
+    if final == "R" and not (len(params) == 2 and params[0] == "1" and params[1] in _F3_MODS):
+        return None
     if final in _CSI_LETTER or final == "Z":
         mods = _mods(params[1]) if len(params) > 1 else _mods("")
         if mods is None:
@@ -118,9 +145,15 @@ def _csi(seq: str) -> Key | None:
     if final == "~":
         if not params or not params[0].isdigit():
             return None
-        name = _TILDE.get(int(params[0]))
         mods = _mods(params[1]) if len(params) > 1 else _mods("")
-        if name is None or mods is None:
+        if mods is None:
+            return None
+        if params[0] == "27":
+            if len(params) < 3 or not params[2].isdigit() or len(params[2]) > 7:
+                return None
+            return _other_key(int(params[2]), mods)
+        name = _TILDE.get(int(params[0]))
+        if name is None:
             return None
         shift, alt, ctrl, meta = mods
         return Key(name, ctrl=ctrl, alt=alt, shift=shift, meta=meta)
@@ -150,7 +183,7 @@ def _kitty(params: list[str]) -> Key | None:
         return Key(f"f{code - 57376 + 13}", ctrl=ctrl, alt=alt, shift=shift, meta=meta)
     text = _KEYPAD_TEXT.get(code)
     if text is None:
-        if 57344 <= code <= 63743 or code < 32 or code > 0x10FFFF:
+        if 57344 <= code <= 57454 or code < 32 or code > 0x10FFFF:
             return None
         ch = chr(code)
         text = chr(shifted) if shift and shifted else (ch.upper() if shift else ch)
@@ -242,11 +275,24 @@ class KeyDecoder:
         if nxt == 0x4F:  # SS3
             if i + 2 >= n:
                 return (None, n - i) if final else (None, 0)
-            name = _CSI_LETTER.get(chr(buf[i + 2]))
+            ch = chr(buf[i + 2])
+            name = "enter" if ch == "M" else _CSI_LETTER.get(ch)
             return (Key(name) if name else None), 3
-        if nxt == 0x1B and i + 2 >= n and not final:
-            return None, 0
-        key, used = self._one(buf, i + 1, final) if nxt == 0x1B else _plain(buf, i + 1, final)
+        if nxt == 0x1B:
+            if i + 2 >= n:
+                return (Key("escape", alt=True), 2) if final else (None, 0)
+            if buf[i + 2] in (0x5B, 0x4F):
+                # One non-final call decodes a complete sequence once. On flush a
+                # bare introducer is Alt+Escape and a literal `[`/`O`; a sequence
+                # cut in its parameters is dropped, not typed.
+                key, used = self._one(buf, i + 1, False)
+                if used == 0:
+                    if not final:
+                        return None, 0
+                    return (Key("escape", alt=True), 2) if n == i + 3 else (None, n - i)
+                return (_with_alt(key) if key is not None else None), used + 1
+            return Key("escape", alt=True), 2
+        key, used = _plain(buf, i + 1, final)
         if used == 0:
             return None, 0
         return (_with_alt(key) if key is not None else None), used + 1

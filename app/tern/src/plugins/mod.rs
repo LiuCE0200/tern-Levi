@@ -40,21 +40,91 @@ use crate::settings::Settings;
 #[cfg(wasm)]
 use crate::view::Tern;
 
-/// The plugins directory [`use_dir`] put in place of the user's, for
-/// goldens and tests (world command `plugins fixtures`).
+/// The directories [`use_dir`] or [`use_paths`] put in place of the user's,
+/// for goldens and tests (world commands `plugins fixtures` and `plugins
+/// load`).
 #[cfg(native)]
-static OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
+static OVERRIDE: Mutex<Option<Override>> = Mutex::new(None);
+
+/// What [`OVERRIDE`] holds.
+#[cfg(native)]
+#[derive(Clone)]
+struct Override {
+	/// The plugins directory.
+	plugins: PathBuf,
+	/// The root of the plugins' data directories (`None`: the user's).
+	data:    Option<PathBuf>,
+}
 
 /// Makes [`dir`] answer `dir` in this process from now on (world command
 /// `plugins fixtures`, tests); the runtimes see it at their next load.
 #[cfg(native)]
 pub fn use_dir(dir: PathBuf) {
-	*OVERRIDE.lock() = Some(dir);
+	*OVERRIDE.lock() = Some(Override { plugins: dir, data: None });
 }
 
-/// Whether [`use_dir`] put a directory in place of the user's.
+/// Makes [`paths`] answer `paths` in this process from now on (world
+/// command `plugins load`).
+///
+/// With the root of the data directories replaced too, the plugins never
+/// read or write the user's data. The runtimes see both at their next load.
+#[cfg(native)]
+pub fn use_paths(paths: Paths) {
+	*OVERRIDE.lock() = Some(Override { plugins: paths.plugins, data: Some(paths.data) });
+}
+
+#[cfg(test)]
+thread_local! {
+	/// [`use_dir_here`]'s directory: this test's thread only, so tests that
+	/// load packages never see each other's or leave one behind.
+	static OVERRIDE_HERE: std::cell::RefCell<Option<PathBuf>> =
+		const { std::cell::RefCell::new(None) };
+}
+
+/// [`use_dir`] for the calling thread only, as unit tests run on one thread
+/// each in a shared process.
+#[cfg(test)]
+pub(crate) fn use_dir_here(dir: PathBuf) {
+	OVERRIDE_HERE.with_borrow_mut(|here| *here = Some(dir));
+}
+
+/// The directory [`use_dir_here`] put in place on this thread.
+#[cfg(test)]
+fn dir_here() -> Option<PathBuf> {
+	OVERRIDE_HERE.with_borrow(Clone::clone)
+}
+
+/// A bare window-plugin VM with id `id`, for unit tests in `plugins::*`.
+#[cfg(all(test, native))]
+pub(crate) fn test_vm(id: &str) -> tern_plugins::vm::Vm {
+	use tern_plugins::{
+		clock::Clock,
+		vm::{Context, Owner, Profile, Setup, Vm},
+	};
+	Vm::new(Setup {
+		context: Context::Window,
+		owner:   Owner {
+			id: id.into(),
+			name: id.into(),
+			dir: std::env::temp_dir(),
+			..Owner::default()
+		},
+		data:    std::env::temp_dir(),
+		clock:   Clock::default(),
+		wake:    stencil_thread::Wake::Noop,
+		profile: Profile::Plugin,
+	})
+	.unwrap()
+}
+
+/// Whether [`use_dir`] or [`use_paths`] put a directory in place of the
+/// user's.
 #[cfg(native)]
 pub(crate) fn overridden() -> bool {
+	#[cfg(test)]
+	if dir_here().is_some() {
+		return true;
+	}
 	OVERRIDE.lock().is_some()
 }
 
@@ -65,9 +135,13 @@ pub(crate) fn overridden() -> bool {
 /// the Files app's "On My iPhone/iPad › Tern › Plugins").
 #[cfg(native)]
 pub fn dir() -> Option<PathBuf> {
+	#[cfg(test)]
+	if let Some(here) = dir_here() {
+		return Some(here);
+	}
 	let overridden = OVERRIDE.lock().clone();
-	if overridden.is_some() {
-		return overridden;
+	if let Some(Override { plugins, .. }) = overridden {
+		return Some(plugins);
 	}
 	if cfg!(not(hosts)) {
 		return stencil_os::user::home().map(|home| home.join("Documents").join("Plugins"));
@@ -76,10 +150,16 @@ pub fn dir() -> Option<PathBuf> {
 }
 
 /// The plugins directory and the root of their data directories
-/// (`<state>/plugin-data`, each plugin's `TERN_PLUGIN_DATA` beneath it).
+/// (`<state>/plugin-data`, each plugin's `TERN_PLUGIN_DATA` beneath it), or
+/// the ones [`use_paths`] put in their place.
 #[cfg(native)]
 pub fn paths() -> Option<Paths> {
-	Some(Paths { plugins: dir()?, data: crate::daemon::state_dir()?.join("plugin-data") })
+	let data = OVERRIDE.lock().as_ref().and_then(|over| over.data.clone());
+	let data = match data {
+		Some(data) => data,
+		None => crate::daemon::state_dir()?.join("plugin-data"),
+	};
+	Some(Paths { plugins: dir()?, data })
 }
 
 /// Which plugins `settings` lets load.
@@ -135,14 +215,14 @@ pub fn lens_seed(surface: &stencil_term::surface::Surface) -> Option<tern_plugin
 
 #[cfg(native)]
 pub(crate) use window::carly::install_tasks as install_carly_tasks;
-#[cfg(all(test, native))]
-pub(crate) use window::load_entry;
 #[cfg(native)]
 pub use window::{
-	Window, editor_hover, files_button, load, locale_changed, notification_action, override_command,
-	palette_commands, poll, reload, reload_one, route_link, route_open, run_action, set_wake,
-	window_start,
+	Window, editor_hover, files_button, focused_block, git_entry, load, locale_changed,
+	notification_action, override_command, palette_commands, poll, reload, reload_one,
+	reviews_rendered, route_link, route_open, run_action, set_wake, window_start,
 };
+#[cfg(all(test, native))]
+pub(crate) use window::{load_entry, plugin_strings, watches_reviews};
 
 /// Cancels pending exports from one cancelled Carly Lua tool.
 #[cfg(native)]
@@ -359,7 +439,7 @@ pub(crate) fn canvas_table(
 /// Something the window's plugins hear about through `tern.on`, pushed by
 /// the session where it happens and handed to them after the render
 /// ([`poll`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Event {
 	/// The focused pane changed (`focus`).
 	Focus {
@@ -437,6 +517,17 @@ pub enum Event {
 		/// The state now.
 		new:  &'static str,
 	},
+	/// What a git review shows changed (`review_changed`).
+	ReviewChanged {
+		/// The review's pane.
+		pane: u64,
+	},
+	/// A repository's refs, working tree or running operation changed
+	/// (`git_changed`).
+	GitChanged {
+		/// Its worktree root.
+		repo: String,
+	},
 	/// A drag (or throw) let a floating block go (`float_moved`).
 	FloatMoved {
 		/// The block.
@@ -451,6 +542,23 @@ pub enum Event {
 		stashed: Option<crate::layout::Side>,
 		/// Docked into the tree on this side of `over` (no longer floating).
 		docked:  Option<crate::layout::Dir>,
+	},
+	/// The user let go of a tab divider they dragged, or double-clicked it
+	/// back to even (`split_resized`); plugin moves never send it.
+	SplitResized {
+		/// The tab.
+		tab:   u64,
+		/// The split's id, as `cx.session:layout` gives it.
+		split: u64,
+		/// Its first side's share now.
+		ratio: f32,
+	},
+	/// A tab's focused block began or stopped filling it (`zoom_changed`).
+	ZoomChanged {
+		/// The tab.
+		tab:    u64,
+		/// Zoomed now.
+		zoomed: bool,
 	},
 	/// A session went away: closed here or by another window or `tern`
 	/// command, or ended by a block that succeeded (`session_ended`).
@@ -505,7 +613,11 @@ impl Event {
 			Self::Title { .. } => "title",
 			Self::AgentFinished { .. } => "agent_finished",
 			Self::AgentState { .. } => "agent_state",
+			Self::ReviewChanged { .. } => "review_changed",
+			Self::GitChanged { .. } => "git_changed",
 			Self::FloatMoved { .. } => "float_moved",
+			Self::SplitResized { .. } => "split_resized",
+			Self::ZoomChanged { .. } => "zoom_changed",
 			Self::SessionEnded { .. } => "session_ended",
 		}
 	}
@@ -610,19 +722,34 @@ pub struct LinkRequest {
 	pub mods: Mods,
 }
 
+/// Plugin contributions to the window keymap.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginKeys {
+	/// The keymap's plugin layer: chord, action name.
+	pub binds:   Vec<(String, String)>,
+	/// Actions registered by loaded commands and bindings.
+	pub actions: stencil_hash::HashSet<String>,
+	/// Block-scoped actions: action name to `<plugin>.<block>`.
+	pub scopes:  stencil_hash::HashMap<String, String>,
+}
+
 /// A palette row a plugin registered (`tern.command`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Command {
 	/// Its action name, `plugin.<plugin>.<id>`.
-	pub action:      String,
+	pub action:             String,
+	/// The block kind this command requires, if any.
+	pub block:              Option<String>,
+	/// Listing this command as available requires calling a Lua predicate.
+	pub(crate) conditional: bool,
 	/// The row's label.
-	pub title:       String,
+	pub title:              String,
 	/// The command's hint in Settings › Keyboard.
-	pub description: Option<String>,
+	pub description:        Option<String>,
 	/// Its icon's name (`tern_surface::icons::resolve`).
-	pub icon:        String,
+	pub icon:               String,
 	/// The group it lists under (default: the plugin's name).
-	pub group:       String,
+	pub group:              String,
 }
 
 /// A segment a plugin's `tern.chrome.status` formatter added; the `status`
@@ -837,18 +964,43 @@ pub fn widget_action(
 	app.session.widget_action(host, plugin, action);
 }
 
-/// A button a plugin added to the Files pane's header
-/// (`tern.files.button`).
+/// A button or menu item a plugin added to a built-in pane's own: the Files
+/// pane's header (`tern.files.button`) or the git blocks ([`GitSpot`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FilesButton {
+pub struct PaneButton {
 	/// The plugin's id (`data-plugin` on the button).
 	pub plugin: String,
 	/// Its id within the plugin (`data-id`).
 	pub id:     String,
-	/// Its tooltip and accessible name.
+	/// Its tooltip and accessible name, or the menu item's label.
 	pub title:  String,
 	/// Its icon's name (`tern_surface::icons::named`).
 	pub icon:   String,
+}
+
+/// Where git blocks take plugins' buttons and menu items.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GitSpot {
+	/// The toolbar (`tern.git.button`).
+	Toolbar,
+	/// A changed file's context menu (`tern.git.file_item`).
+	File,
+	/// The context menu of picked diff lines (`tern.git.line_item`).
+	Lines,
+}
+
+impl GitSpot {
+	/// Every spot.
+	pub const ALL: [Self; 3] = [Self::Toolbar, Self::File, Self::Lines];
+
+	/// The `tern.git` function adding to it.
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Toolbar => "button",
+			Self::File => "file_item",
+			Self::Lines => "line_item",
+		}
+	}
 }
 
 /// Where `editor_hover` handlers' replies wait for the file editor: the
@@ -939,6 +1091,22 @@ pub struct FilesInput {
 	pub selection: Vec<String>,
 	/// The tab shown: `files`, `changes` or `refs`.
 	pub tab:       &'static str,
+}
+
+/// What a git block's button or menu item is about, as its handler sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitInput {
+	/// The git block (none: the Files pane's Changes tab).
+	pub pane:  Option<u64>,
+	/// The repository's root, absolute on its host.
+	pub root:  String,
+	/// That host (its name).
+	pub host:  String,
+	/// The file, relative to the root ([`GitSpot::File`] and
+	/// [`GitSpot::Lines`]).
+	pub path:  Option<String>,
+	/// The file's lines ([`GitSpot::Lines`]).
+	pub lines: Option<crate::reviews::Lines>,
 }
 
 /// Which chrome formatters the plugins registered, so the chrome builds
@@ -1240,7 +1408,9 @@ pub fn how(name: &str, focus: Option<u64>) -> Option<Where> {
 /// no plugin acted.
 #[cfg(wasm)]
 #[derive(Debug, Default)]
-pub struct Window;
+pub struct Window {
+	keys: PluginKeys,
+}
 
 #[cfg(wasm)]
 impl Window {
@@ -1250,8 +1420,13 @@ impl Window {
 	}
 
 	/// The keymap's plugin layer: none.
-	pub const fn binds(&self) -> &[(String, String)] {
-		&[]
+	pub const fn keys(&self) -> &PluginKeys {
+		&self.keys
+	}
+
+	/// No scoped commands here.
+	pub const fn scope(&self, _: &str) -> Option<&str> {
+		None
 	}
 
 	/// The plugins' palette rows: none.
@@ -1320,7 +1495,12 @@ impl Window {
 	}
 
 	/// The Files pane's plugin buttons: none.
-	pub const fn files_buttons(&self) -> &[FilesButton] {
+	pub const fn files_buttons(&self) -> &[PaneButton] {
+		&[]
+	}
+
+	/// The git blocks' plugin buttons and menu items: none.
+	pub const fn git_entries(&self, _: GitSpot) -> &[PaneButton] {
 		&[]
 	}
 }
@@ -1349,6 +1529,12 @@ pub const fn files_button(_: &mut Tern, _: &str, _: &str, _: &FilesInput) -> boo
 	false
 }
 
+/// No git block button or menu item runs here.
+#[cfg(wasm)]
+pub const fn git_entry(_: &mut Tern, _: GitSpot, _: &str, _: &str, _: &GitInput) -> bool {
+	false
+}
+
 /// No plugin hears a hover here.
 #[cfg(wasm)]
 pub const fn editor_hover(_: &mut Tern, _: &EditorHover) {}
@@ -1371,9 +1557,15 @@ pub const fn route_link(_: &mut Tern, _: &LinkRequest) -> Option<Decision> {
 	None
 }
 
+/// No plugin block here.
+#[cfg(wasm)]
+pub const fn focused_block(_: &Tern) -> Option<&str> {
+	None
+}
+
 /// No plugin rows here.
 #[cfg(wasm)]
-pub const fn palette_commands(_: &mut Tern) -> Vec<Command> {
+pub const fn palette_commands(_: &mut Tern, _: Option<&str>) -> Vec<Command> {
 	Vec::new()
 }
 

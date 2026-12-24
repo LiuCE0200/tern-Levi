@@ -647,6 +647,8 @@ pub struct Document {
 	overlays:  HashSet<Arc<str>, foldhash::fast::RandomState>,
 	/// Model chips, independently of visibility and tree order.
 	models:    HashSet<Arc<str>, foldhash::fast::RandomState>,
+	/// Every `agent` node ([`Document::agents_in`]).
+	agent_ids: HashSet<Arc<str>, foldhash::fast::RandomState>,
 	/// Every card node by id (see the module docs).
 	cards:     Index,
 	/// The focused node.
@@ -659,6 +661,10 @@ pub struct Document {
 	stamp:     u64,
 	/// Stamp of the last change anywhere (focus included).
 	version:   u64,
+	/// Stamp of the last change to an `agent` node's subtree or to where
+	/// `agent` nodes sit in the tree: one added, moved or removed, alone or
+	/// with what holds it ([`Document::agents_epoch`]).
+	agents:    u64,
 	/// Snapshot provenance boundary; not an identity or a cache key.
 	restored:  u64,
 	/// Nodes with `settled` set.
@@ -704,12 +710,14 @@ impl Document {
 			nodes,
 			overlays: HashSet::default(),
 			models: HashSet::default(),
+			agent_ids: HashSet::default(),
 			cards: Index::default(),
 			focus: None,
 			unfocused: 0,
 			suspended: false,
 			stamp: 1,
 			version: 1,
+			agents: 1,
 			restored: 0,
 			settled: 0,
 			weight,
@@ -746,7 +754,13 @@ impl Document {
 	/// ancestors need a visibility check, regardless of transcript edits.
 	#[must_use]
 	pub fn has_blocking_overlay(&self) -> bool {
-		self.overlays.iter().any(|id| self.shown(id))
+		self.blocking_overlays().next().is_some()
+	}
+
+	/// The ids of the overlays [`Self::has_blocking_overlay`] finds, in no
+	/// order.
+	pub fn blocking_overlays(&self) -> impl Iterator<Item = &Arc<str>> {
+		self.overlays.iter().filter(move |id| self.shown(id))
 	}
 
 	fn shown(&self, id: &str) -> bool {
@@ -790,6 +804,35 @@ impl Document {
 				.find(|child| paths.contains(child.id()))?;
 		}
 		Some(node)
+	}
+
+	/// The outermost `agent` nodes at or under `node` of the program's tree,
+	/// in document order. Only branches leading to one are followed, so a
+	/// long transcript around them is never walked.
+	#[must_use]
+	pub fn agents_in<'a>(&'a self, node: &'a Node) -> Vec<&'a Node> {
+		let mut paths: HashSet<&str, foldhash::fast::RandomState> = HashSet::default();
+		for id in &self.agent_ids {
+			let mut at = &self.nodes[id];
+			while paths.insert(at.id()) {
+				let Some(parent) = &at.parent else { break };
+				at = &self.nodes[parent];
+			}
+		}
+		let mut out = Vec::new();
+		let mut stack = vec![node];
+		while let Some(node) = stack.pop() {
+			if node.kind == Kind::Agent {
+				out.push(node);
+				continue;
+			}
+			for child in node.children.iter().rev() {
+				if paths.contains(&**child) {
+					stack.push(&self.nodes[child]);
+				}
+			}
+		}
+		out
 	}
 
 	/// The node that owns the caret and IME, if any.
@@ -848,6 +891,16 @@ impl Document {
 	#[must_use]
 	pub const fn subtree_epoch(&self, node: &Node) -> EpochId {
 		EpochId::new(self.instance.0, node.subtree)
+	}
+
+	/// Cache key for every `agent` node of the program's tree with its
+	/// subtree, and for their membership and order: it moves when one is
+	/// added, removed or moved (with what holds it or alone), or anything at
+	/// or below one changes, and stays while the rest of the tree (a
+	/// transcript's text streaming in) changes.
+	#[must_use]
+	pub const fn agents_epoch(&self) -> EpochId {
+		EpochId::new(self.instance.0, self.agents)
 	}
 
 	/// Whether this node's current state came from a restored snapshot,
@@ -1079,12 +1132,19 @@ impl Document {
 				assert_eq!(self.nodes[child].parent.as_deref(), Some(node.id()), "parent of {child}");
 			}
 			assert!(node.subtree >= node.version, "{} stamps", node.id);
+			assert!(
+				node.kind != Kind::Agent || self.agents >= node.subtree,
+				"{} agents stamp",
+				node.id
+			);
 			assert_eq!(self.overlays.contains(&node.id), node.blocking_overlay());
 			assert_eq!(self.models.contains(&node.id), part::model(node));
+			assert_eq!(self.agent_ids.contains(&node.id), node.kind == Kind::Agent);
 		});
 		assert_eq!(reached, self.nodes.len(), "every node is reachable from the root");
 		assert!(self.overlays.iter().all(|id| self.nodes.contains_key(id)));
 		assert!(self.models.iter().all(|id| self.nodes.contains_key(id)));
+		assert!(self.agent_ids.iter().all(|id| self.nodes.contains_key(id)));
 		let mut carded = 0;
 		for host in self.nodes.values() {
 			assert!(host.card.is_none() || host.props.contains_key(CARD), "{} card", host.id);
@@ -1499,6 +1559,10 @@ impl Document {
 			if part::model(&node) {
 				self.models.insert(Arc::clone(&node.id));
 			}
+			if node.kind == Kind::Agent {
+				self.agents = stamp;
+				self.agent_ids.insert(Arc::clone(&node.id));
+			}
 			self.nodes.insert(Arc::clone(&node.id), node);
 		}
 		for host in &hosts {
@@ -1550,6 +1614,7 @@ impl Document {
 				node = node.as_ref()
 			));
 		}
+		let agents = self.holds_agent(&node);
 		let old = self.nodes[&node].parent.clone().expect("not the root");
 		self.detach(&node, &old);
 		let index = self.insert_index(&target, before).expect("validated above");
@@ -1565,6 +1630,9 @@ impl Document {
 		self.touch(&old);
 		self.touch(&target);
 		self.touch(&node);
+		if agents {
+			self.agents = self.stamp;
+		}
 		Ok(())
 	}
 
@@ -1793,6 +1861,19 @@ impl Document {
 			.unwrap_or(0)
 	}
 
+	/// Whether `id` or a node below it is an `agent`.
+	fn holds_agent(&self, id: &str) -> bool {
+		let mut stack = vec![id];
+		while let Some(id) = stack.pop() {
+			let node = &self.nodes[id];
+			if node.kind == Kind::Agent {
+				return true;
+			}
+			stack.extend(node.children.iter().map(|c| &**c));
+		}
+		false
+	}
+
 	/// Takes `id` out of `parent`'s child list.
 	fn detach(&mut self, id: &str, parent: &str) {
 		if let Some(parent) = self.nodes.get_mut(parent)
@@ -1817,6 +1898,10 @@ impl Document {
 		}
 		if node.settled {
 			self.settled -= 1;
+		}
+		if node.kind == Kind::Agent {
+			self.agents = self.next_stamp();
+			self.agent_ids.remove(id);
 		}
 		if self.focus.as_deref() == Some(id) {
 			self.focus = None;
@@ -1849,7 +1934,8 @@ impl Document {
 		}
 	}
 
-	/// Stamps `id`'s version and the subtree stamp of it and its ancestors.
+	/// Stamps `id`'s version and the subtree stamp of it and its ancestors,
+	/// and the agents stamp when one of them is an `agent`.
 	fn touch(&mut self, id: &str) {
 		let stamp = self.next_stamp();
 		self.version = stamp;
@@ -1858,11 +1944,16 @@ impl Document {
 		};
 		node.version = stamp;
 		node.subtree = stamp;
+		let mut agent = node.kind == Kind::Agent;
 		let mut at = node.parent.clone();
 		while let Some(current) = at.take() {
 			let node = self.nodes.get_mut(&current).expect("an indexed ancestor");
 			node.subtree = stamp;
+			agent |= node.kind == Kind::Agent;
 			at.clone_from(&node.parent);
+		}
+		if agent {
+			self.agents = stamp;
 		}
 	}
 

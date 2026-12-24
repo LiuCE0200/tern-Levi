@@ -585,6 +585,16 @@ vi = "`tern dock` không kèm cạnh nào sẽ đặt nó trở lại nơi nó �
 zh-Hans = "`tern dock` 未指定方向时，会将画中画放回悬浮前的位置。"
 zh-Hant = "`tern dock` 未指定方向時，會將子母畫面放回懸浮前的位置。"
 
+[daemon.cli.park_details]
+en = "`tern park` takes the block out of its tab as Park pane does: its program keeps running, its card waits among its session's parked panes. A tab's only block takes the tab with it; a block that has its tab to itself, such as a Workplane, cannot be parked. The window showing the block's session parks it, so one must be open on this machine."
+zh-Hans = "`tern park` 将块移出其标签页，效果与“暂存窗格”相同：其中的程序会继续运行，卡片会保留在该会话已搁置的窗格中。如果标签页中只有这一个块，标签页会一并关闭；本身独占整个标签页的块（例如工作面）无法搁置。该操作由显示此块所属会话的窗口执行，因此本机上必须打开相应窗口。"
+zh-Hant = "`tern park` 會像「暫存窗格」一樣將區塊移出其分頁：程式繼續執行，其卡片會留在該工作階段的已擱置窗格中。分頁僅有的區塊會連同分頁一起移走；獨佔分頁的區塊（例如工作平面）無法擱置。由顯示該區塊工作階段的視窗負責擱置它，因此本機必須開啟至少一個這樣的視窗。"
+
+[daemon.cli.unpark_details]
+en = "`tern unpark` brings a parked block back in a new last tab of SESSION (its id or name), else of the session it was parked from, and the window shows it there. With --no-focus the window goes on showing the tab it showed."
+zh-Hans = "`tern unpark` 将已搁置的块恢复到 SESSION（按 ID 或名称指定；未指定则为原先搁置它的会话）末尾的新标签页中，并在窗口中显示。使用 --no-focus 时，窗口会保持显示当前标签页。"
+zh-Hant = "`tern unpark` 會將已擱置的區塊帶回 SESSION（其 ID 或名稱）末尾的新分頁，未指定則帶回原先擱置它的工作階段，並由視窗顯示該分頁。加上 --no-focus 時，視窗會繼續顯示原本的分頁。"
+
 [daemon.cli.open_details]
 en = "`tern open` shows files in file blocks beside the block it runs in (else\nthe focused one), the caret at LINE and COL; a file already open is\nfocused instead, unless --split or --tab asks for a new block. --preview\nputs one file in the tab's preview block and keeps the focus. With no\nTern running it starts one. --wait returns once every block it opened\ncloses (or the last window does): 0 when each was saved or clean, 1 when\nunsaved changes were discarded; so EDITOR='tern open --wait' edits a git\ncommit message beside the shell."
 ar = "يعرض `tern open` الملفات في كتل ملفات بجوار الكتلة التي يُنفَّذ فيها (أو\nالكتلة التي عليها التركيز)، ويضع مؤشر التحرير عند LINE وCOL. إذا كان الملف مفتوحًا،\nينتقل التركيز إليه بدلًا من ذلك، ما لم يطلب --split أو --tab كتلة جديدة. يفتح --preview\nملفًا واحدًا في كتلة المعاينة بعلامة التبويب دون نقل التركيز. إذا لم يكن\nTern قيد التشغيل، يشغّله الأمر. ينتهي --wait عند إغلاق كل الكتل التي فتحها\n(أو عند إغلاق النافذة الأخيرة): بالحالة 0 إذا حُفظت كلها أو لم تتضمن تغييرات، وبالحالة 1 إذا\nأُهملت تغييرات غير محفوظة؛ لذا يتيح EDITOR='tern open --wait' تحرير رسالة إيداع في git\nبجوار الصدفة."
@@ -1170,6 +1180,16 @@ vi = "một hình trong hình trở lại khung chia"
 zh-Hans = "将画中画放回分屏"
 zh-Hant = "將子母畫面放回分割畫面"
 
+[daemon.cli.park_summary]
+en = "a block out of its tab, its program running"
+zh-Hans = "将块移出标签页，同时保持其中的程序运行"
+zh-Hant = "將區塊移出分頁，程式繼續執行"
+
+[daemon.cli.unpark_summary]
+en = "a parked block back in a tab of its own"
+zh-Hans = "将已搁置的块恢复到独立标签页中"
+zh-Hant = "將已擱置的區塊帶回自己的分頁"
+
 [daemon.cli.rename_summary]
 en = "a session, or a block's tab"
 ar = "يغيّر اسم جلسة أو علامة تبويب كتلة"
@@ -1664,6 +1684,51 @@ ur = "ہر ذیلی کمانڈ [--json] [--window KEY] بھی قبول کرتی 
 vi = "mỗi lệnh cũng nhận [--json] [--window KEY]"
 zh-Hans = "所有子命令均支持 [--json] [--window KEY]"
 zh-Hant = "所有子命令均支援 [--json] [--window KEY]"
+
+[daemon.cli.agents_summary]
+en = "a window's agents, as its plugins see them"
+zh-Hans = "列出窗口中的智能体（与插件所见一致）"
+zh-Hant = "視窗中的智慧代理，依其外掛所見"
+
+[daemon.cli.agents_details]
+en = "`tern agents` prints a line for each agent of the window: its block, its state (working, waiting_input, idle or exited), its model and its title. --json prints all of each agent, as `cx.agents:list()` gives it to a plugin, with its last message; --all-windows asks every native window that accepts control commands. `transcript` prints the last N messages of AGENT's conversation (50, at most 1000). `wait` returns once AGENT is idle and prints its last message; if a chat prompt was queued, it waits for the new reply. --until idle,waiting_input also returns when AGENT needs your input, a question already open included unless you just answered it; with --until, the state it is in is printed on a line before the message, and --json has it as `state`. It fails when the agent closes, exits or could not take its prompt. The SECONDS limit (30) includes time spent waiting for the window to reply; expiry exits with 124. AGENT is a block id, @focused, a title or a program name. List and transcript give each window 10 seconds to answer."
+zh-Hans = "`tern agents` 为窗口中的每个智能体输出一行：所属块、状态（working、waiting_input、idle 或 exited）、模型和标题。--json 输出每个智能体的完整信息（与插件调用 `cx.agents:list()` 获得的数据一致，并附带最后一条消息）；--all-windows 查询所有接受控制命令的原生窗口。`transcript` 输出 AGENT 最近 N 条对话消息（默认 50，最多 1000）。`wait` 在 AGENT 进入空闲状态后返回并输出其最后一条消息；若有排队的聊天提示词，则会等待新回复完成。--until idle,waiting_input 在 AGENT 需要你输入时也会返回，包括已经提出的问题，但不包括你刚刚回答过的问题；使用 --until 时，会在消息之前单独一行输出其状态，--json 则以 `state` 给出。若智能体关闭、退出或未能接收提示词，命令会失败。SECONDS 超时上限（默认 30）包含等待窗口响应的时间，超时退出码为 124。AGENT 可以是块 ID、@focused、标题或程序名。列出智能体和 transcript 为每个窗口提供 10 秒响应时间。"
+zh-Hant = "`tern agents` 會為視窗中的每個智慧代理輸出一行：其區塊、狀態（working、waiting_input、idle 或 exited）、模型與標題。--json 會按 `cx.agents:list()` 提供給外掛的格式輸出每個智慧代理的全部資訊，包含其最後一則訊息；--all-windows 則詢問每個接受控制命令的原生視窗。`transcript` 會輸出 AGENT 對話的最後 N 則訊息（50，最多 1000）。`wait` 在 AGENT 進入空閒後返回並輸出其最後一則訊息；若已有排入佇列的聊天提示，則會等待新的回覆。--until idle,waiting_input 在 AGENT 需要你輸入時也會返回，包括已經提出的問題，但不包括你剛回答過的問題；使用 --until 時，會在訊息之前單獨一行輸出其狀態，--json 則以 `state` 提供。當智慧代理關閉、退出或無法接收其提示時會失敗。SECONDS 秒數上限（30）包含等待視窗回覆的時間；超時以狀態碼 124 結束。AGENT 可以是區塊 ID、@focused、標題或程式名稱。列出與 transcript 各給每個視窗 10 秒回答。"
+
+[daemon.cli.last_takes_a_count]
+en = "--last takes a count of messages, not {n}"
+zh-Hans = "--last 需要传入消息数量，而不是 {n}"
+zh-Hant = "--last 接受訊息數量，而非 {n}"
+
+[daemon.cli.agents_window_failed]
+en = "window {window}: {error}"
+zh-Hans = "窗口 {window}：{error}"
+zh-Hant = "視窗 {window}: {error}"
+
+[daemon.cli.agents_until]
+en = "--until takes idle, waiting_input or both joined by a comma, not {word}"
+zh-Hans = "--until 接受 idle、waiting_input 或以逗号连接的两者，而不是 {word}"
+zh-Hant = "--until 接受 idle、waiting_input 或以逗號連接的兩者，而非 {word}"
+
+[daemon.cli.agents_wait_timed_out]
+en = "timed out waiting for {agent}"
+zh-Hans = "等待 {agent} 超时"
+zh-Hant = "等待 {agent} 超時"
+
+[daemon.cli.agents_wait_exited]
+en = "the agent exited before the wait ended"
+zh-Hans = "智能体在等待结束前已退出"
+zh-Hant = "智慧代理在等待結束前已結束執行"
+
+[daemon.cli.agents_invalid_reply]
+en = "the window sent an invalid agents reply"
+zh-Hans = "窗口返回的智能体响应无效"
+zh-Hant = "視窗傳送了無效的 agents 回覆"
+
+[daemon.cli.plugin_test_summary]
+en = "runs scenarios with DIR's package loaded"
+zh-Hans = "加载 DIR 中的插件包并运行场景测试"
+zh-Hant = "載入 DIR 套件並執行場景"
 
 [daemon.cli.restart_summary]
 en = "Tern again, as installed now"
@@ -2378,7 +2443,7 @@ sk = "Zastaví {running, plural, one {1 program} few {{running} programy} many {
 sr = "Зауставља {running, plural, one {1 програм} few {{running} програма} other {{running} програма}} и прекида рад {working, plural, one {1 агента} few {{working} агента} other {{working} агената}} усред текућег корака."
 sv = "Stoppar {running, plural, one {1 program} other {{running} program}} och avbryter {working, plural, one {1 agent mitt i sitt arbete} other {{working} agenter mitt i sitt arbete}}."
 th = "หยุด {running, plural, other {{running} โปรแกรม}} และหยุด {working, plural, other {{working} เอเจนต์}} กลางรอบการทำงาน"
-tr = "Durdurur: {running, plural, one {1 program} other {{running} program}}, tur ortasında {working, plural, one {1 aracı} other {{working} aracı}}."
+tr = "Durdurur: {running, plural, one {1 program} other {{running} program}}, tur ortasında {working, plural, one {1 ajan} other {{working} ajan}}."
 uk = "Зупиняє {running, plural, one {{running} програму} few {{running} програми} many {{running} програм} other {{running} програми}} й перериває поточний хід у {working, plural, one {{working} агента} few {{working} агентів} many {{working} агентів} other {{working} агента}}."
 ur = "{running, plural, one {1 پروگرام} other {{running} پروگرام}} کو اور {working, plural, one {1 ایجنٹ} other {{working} ایجنٹس}} کو ان کی جاری باری کے دوران روکتا ہے۔"
 vi = "Dừng {running, plural,  other {{running} chương trình}}, {working, plural,  other {{working} tác nhân}} đang giữa lượt."
@@ -4815,6 +4880,11 @@ vi = "daemon phiên có từ trước `tern record`: hãy chạy Restart session
 zh-Hans = "会话守护进程的版本早于 `tern record` 命令，请先在 Tern 命令面板中执行“重启会话守护进程”"
 zh-Hant = "工作階段背景服務的版本早於 `tern record` 命令，請先在 Tern 命令面板中執行「重新啟動工作階段背景服務」"
 
+[daemon.cli.session_predates_control_relay]
+en = "the session daemon is too old for this control command: run Restart session daemon from Tern's palette first"
+zh-Hans = "会话守护进程版本过旧，不支持此控制命令：请先在 Tern 命令面板中执行“重启会话守护进程”"
+zh-Hant = "工作階段背景服務版本過舊，無法執行此控制命令：請先從 Tern 的命令面板執行「重新啟動工作階段背景服務」"
+
 [daemon.cli.recorded_into]
 en = "recorded into {dir}"
 ar = "حُفظ التسجيل في {dir}"
@@ -6074,6 +6144,11 @@ ur = "کسی ٹیب میں نہیں"
 vi = "không ở trong thẻ nào"
 zh-Hans = "不在任何标签页中"
 zh-Hant = "不在任何分頁中"
+
+[daemon.cli.parked]
+en = "  parked"
+zh-Hans = "  已搁置"
+zh-Hant = "  已擱置"
 
 [daemon.cli.no_sessions]
 en = "no sessions"
@@ -31274,6 +31349,11 @@ ur = "ڈیمَن کے ساکٹ کے لیے کوئی ڈائریکٹری نہیں"
 vi = "không có thư mục cho socket của daemon"
 zh-Hans = "没有可用于存放守护进程套接字的目录"
 zh-Hant = "沒有可用於存放背景服務通訊端的目錄"
+
+[daemon.script.no_window_shows_sessions]
+en = "no Tern window on this machine shows the sessions of window key {window}"
+zh-Hans = "本机上没有 Tern 窗口显示窗口键 {window} 对应的会话"
+zh-Hant = "此機器沒有任何 Tern 視窗顯示視窗索引鍵 {window} 的工作階段"
 
 [daemon.script.there_no_session]
 en = "there is no session"

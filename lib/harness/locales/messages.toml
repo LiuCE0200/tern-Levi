@@ -7245,9 +7245,15 @@ zh-Hant = "在控制端點上執行無介面工作階段，直到收到 `quit`�
 
 [help.film_run]
 en = "Run a trusted local Lua production script. Unlike a timeline, it can read and write files, launch programs, serve local fixtures and synthesize audio."
+tr = "Güvendiğiniz bir yerel Lua yapım betiğini çalıştırın. Zaman çizelgesinden farklı olarak bu betik dosya okuyup yazabilir, program başlatabilir, yerel test verileri sunabilir ve ses üretebilir."
+zh-Hans = "运行受信任的本地 Lua 制片脚本。与时间轴不同，它可以读写文件、启动程序、托管本地测试数据并合成音频。"
+zh-Hant = "執行可信的本機 Lua 製作指令碼。與時間軸不同，它可以讀寫檔案、啟動程式、提供本機測試資料並合成音訊。"
 
 [help.film]
 en = "Direct a native film from a trusted Lua project, scenario, or local session. Render an MP4, a PNG at a beat, a contact sheet (comma-separated beats), or an editable plan. Projects run app commands and can capture private content. Keep recordings and caches private."
+tr = "Güvendiğiniz bir Lua projesinden, senaryodan veya yerel oturumdan bir film oluşturun. MP4 video, belirli bir vuruşta PNG görüntüsü, toplu önizleme (vuruşları virgülle ayırın) veya düzenlenebilir bir plan oluşturabilirsiniz. Projeler uygulama komutlarını çalıştırır ve özel içerikleri kaydedebilir. Kayıtları ve önbellekleri gizli tutun."
+zh-Hans = "基于受信任的 Lua 项目、场景或本地会话制作原生影片。可渲染 MP4、指定节拍处的 PNG、分镜拼图（用逗号分隔多个节拍）或可编辑的剪辑方案。项目会运行应用命令并可能捕获私密内容，请对录制文件与缓存保密。"
+zh-Hant = "從可信的 Lua 專案、場景或本機工作階段製作原生影片。可渲染 MP4、某個節拍的 PNG、縮圖總覽（以逗號分隔的節拍）或可編輯的計畫。專案會執行應用程式命令，並可能擷取私密內容。請將錄製內容與快取保持私密。"
 
 [help.shot]
 en = "render scenarios offscreen: a PNG and its layout JSON per `shot` command, into DIR/<scenario>/ (--flat: DIR itself). SCENARIO is a .txt file, a directory of them or a goldens name (default: {shots}); --theme both shoots each light, then dark (`-dark` names); --css DIR reads the style sheets of the app's documents (companions included) again before each scenario, each file looked up from DIR and its parents (CSS edited since the build, as `css reload DIR`)"

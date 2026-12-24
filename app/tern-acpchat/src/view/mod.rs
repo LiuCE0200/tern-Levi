@@ -23,6 +23,7 @@
 //!   then OSC 52) and Edit, and card buttons.
 
 pub mod dock;
+mod news;
 pub mod tools;
 pub mod transcript;
 mod tray;
@@ -45,7 +46,8 @@ pub enum Action {
 	/// The user folded or unfolded the tool node `key`.
 	Toggle {
 		/// The node's fold key (a `toolCallId`, `<toolCallId>/agent`,
-		/// `plan-<entry id>`, `<compactionId>/compaction`, `<planId>/plan`).
+		/// `plan-<entry id>`, `<compactionId>/compaction`, `<planId>/plan`,
+		/// `news-<entry id>/<group index>`).
 		key:       String,
 		/// The new fold.
 		collapsed: bool,
@@ -131,20 +133,25 @@ impl Main {
 		if !agent.prompt.is_empty() {
 			nodes.push(assignment("assignment", agent.prompt));
 		}
-		for (i, part) in agent.parts().enumerate() {
+		let running = !agent.tool.status.settled();
+		let mut parts = agent.parts().enumerate().peekable();
+		while let Some((i, part)) = parts.next() {
 			nodes.push(match part {
 				ChildPart::Prompt(text) => assignment(&format!("prompt:{i}"), text),
 				ChildPart::Call(call) => tools::node(call, &tools),
-				ChildPart::Reply(text) | ChildPart::Thought(text) => {
-					let mut md = ui::md(text).key("text");
-					if matches!(part, ChildPart::Thought(_)) {
-						md = md.role("omp.think").tone("muted");
+				ChildPart::Reply(text) => reply(i).child(ui::md(text).key("text")).into(),
+				ChildPart::Thought { text, started, took } => {
+					let live = running && parts.peek().is_none();
+					let id = format!("main.reply:{i}.thought");
+					let thought = transcript::thinking(text, started, took, live, &id, "thought", cx);
+					// The answer to a thought is in its reply, as in the main chat.
+					let answer =
+						|(_, part): &(usize, ChildPart<'_>)| matches!(part, ChildPart::Reply(_));
+					let mut reply = reply(i).prop("at", started).child(thought);
+					if let Some((_, ChildPart::Reply(text))) = parts.next_if(answer) {
+						reply = reply.child(ui::md(text).key("text"));
 					}
-					ui::col()
-						.key(format!("reply:{i}"))
-						.role("omp.assistant")
-						.child(md)
-						.into()
+					reply.into()
 				},
 			});
 		}
@@ -239,6 +246,11 @@ impl Main {
 			},
 		}
 	}
+}
+
+/// The column of a child's reply that starts with its part `i`.
+fn reply(i: usize) -> ui::Col<Msg> {
+	ui::col().key(format!("reply:{i}")).role("omp.assistant")
 }
 
 /// An assignment is a message to the child, never a rewind point of the parent.
@@ -344,6 +356,20 @@ fn scaled_bytes(n: u64, unit: u64, suffix: &str) -> String {
 /// An attachment chip (role `omp.attachment`, key `key`): a file icon, the
 /// name linking to its URI, its type and size muted after it.
 pub fn attachment(a: &Attachment, key: String) -> Node<Msg> {
+	if let Some(mime) = &a.mime
+		&& let Some(kind) = stencil_filetype::FileType::from_mime(mime)
+		&& crate::composer::media_kind(kind).is_some()
+	{
+		let mut chip = ui::attachment(a.name.as_str())
+			.key(key)
+			.role("omp.attachment")
+			.prop("mime", mime)
+			.prop("size", a.size);
+		if !a.uri.is_empty() {
+			chip = chip.prop("href", a.uri.as_str());
+		}
+		return chip.into();
+	}
 	let mut detail = Vec::with_capacity(2);
 	if let Some(mime) = a.mime.as_deref().filter(|m| !m.is_empty()) {
 		detail.push(mime.to_owned());

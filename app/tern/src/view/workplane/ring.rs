@@ -19,7 +19,7 @@
 //! in front.
 
 mod card;
-mod discover;
+pub(in crate::view) mod discover;
 mod draw;
 
 use serde_json::{Value, json};

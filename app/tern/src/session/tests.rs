@@ -993,6 +993,19 @@ fn moving_the_active_tab_selects_a_source_neighbor_or_leaves_it_empty() {
 }
 
 #[test]
+fn moving_a_tab_into_the_current_empty_session_shows_it() {
+	let mut s = session();
+	s.new_tab();
+	let id = s.tab().unwrap().id;
+	let empty = s.new_space(None);
+	s.close_tab(s.nav.active);
+	assert_eq!((s.space, s.tab()), (empty, None));
+
+	assert!(s.move_tab_to_space(id, empty));
+	assert_eq!(s.tab().map(|t| t.id), Some(id));
+}
+
+#[test]
 fn empty_sessions_close_once_asked_but_locked_parked_and_last_ones_stay() {
 	let mut s = session();
 	s.settings.close_empty_sessions = false;
@@ -1385,6 +1398,85 @@ fn tab_navigation_across_sessions_runs_on_into_the_next_and_wraps() {
 }
 
 #[test]
+#[cfg(native)]
+fn vertical_tab_navigation_across_sessions_follows_host_grouping_order() {
+	let mut s = Session::new(
+		Settings { tabs: TabOrientation::Vertical, global_tab_numbers: true, ..Settings::default() },
+		PathBuf::from("/tmp"),
+		true,
+	);
+	let local_a = s.space;
+	s.new_tab();
+	let host_a = s.stage_host("me@alpha").expect("first remote host");
+	let host_b = s.stage_host("me@beta").expect("second remote host");
+	// Create sessions out of host order: local_a, remote_b, remote_a, local_b.
+	let remote_b = s.new_space_on(host_b, Some(String::from("beta")));
+	let remote_a = s.new_space_on(host_a, Some(String::from("alpha")));
+	s.new_tab();
+	let local_b = s.new_space_on(hosts::LOCAL, Some(String::from("local-2")));
+
+	let space_ids: Vec<u64> = s.spaces.iter().map(|sp| sp.id).collect();
+	assert_eq!(space_ids, [local_a, remote_b, remote_a, local_b]);
+	let listed_ids: Vec<u64> = s.listed_spaces().into_iter().map(|sp| sp.id).collect();
+	assert_eq!(listed_ids, [local_a, local_b, remote_a, remote_b]);
+
+	let expected_vertical = s.numbered_tabs();
+	assert_eq!(expected_vertical.len(), 6);
+	let tab_ids = |s: &Session, indices: &[usize]| -> Vec<(u64, u64)> {
+		indices
+			.iter()
+			.map(|&i| (s.tabs[i].space, s.tabs[i].id))
+			.collect()
+	};
+	let expected_v_pairs = tab_ids(&s, &expected_vertical);
+
+	// Vertical mode cycles in host-grouped order, matching numbered_tabs().
+	s.select_tab(expected_vertical[0]);
+	let active = |s: &Session| (s.space, s.tab().expect("active tab").id);
+	for step in 1..=expected_v_pairs.len() {
+		s.cycle_tab_across(1);
+		assert_eq!(
+			active(&s),
+			expected_v_pairs[step % expected_v_pairs.len()],
+			"vertical forward step {step}"
+		);
+	}
+	for step in 1..=expected_v_pairs.len() {
+		s.cycle_tab_across(-1);
+		let idx = expected_v_pairs.len() - (step % expected_v_pairs.len());
+		let idx = if idx == expected_v_pairs.len() {
+			0
+		} else {
+			idx
+		};
+		assert_eq!(active(&s), expected_v_pairs[idx], "vertical backward step {step}");
+	}
+
+	// Host grouping still governs vertical cycling when global tab numbers are
+	// off.
+	s.settings.global_tab_numbers = false;
+	s.select_tab(expected_vertical[1]);
+	assert_eq!(s.cycled_tab_across(1), Some(expected_vertical[2]));
+	assert_eq!(s.cycled_tab_across(-1), Some(expected_vertical[0]));
+
+	// Horizontal mode keeps raw switcher order (self.spaces).
+	s.settings.tabs = TabOrientation::Horizontal;
+	let expected_horizontal: Vec<usize> =
+		s.spaces.iter().flat_map(|sp| s.space_tabs(sp.id)).collect();
+	let expected_h_pairs = tab_ids(&s, &expected_horizontal);
+	assert_ne!(expected_h_pairs, expected_v_pairs);
+	s.select_tab(expected_horizontal[0]);
+	for step in 1..=expected_h_pairs.len() {
+		s.cycle_tab_across(1);
+		assert_eq!(
+			active(&s),
+			expected_h_pairs[step % expected_h_pairs.len()],
+			"horizontal forward step {step}"
+		);
+	}
+}
+
+#[test]
 fn closing_the_current_space_moves_to_its_neighbor_and_ends_its_panes() {
 	let mut s = session();
 	let default = s.space;
@@ -1599,8 +1691,9 @@ fn daemons_get_the_resolved_plugin_locale_on_attachment_and_on_changes() {
 
 /// A limited tab's programs start in its sandbox: its restarted pane
 /// and a split into it do, a new tab's pane doesn't, and lifting the
-/// limits restarts them unconfined. A daemon that would ignore the
-/// limits starts nothing there and the pane says why.
+/// limits restarts them unconfined. The restarted ones reopen themselves,
+/// so their chats go on. A daemon that would ignore the limits starts
+/// nothing there and the pane says why.
 #[cfg(desktop)]
 #[test]
 fn a_limited_tabs_panes_start_in_its_sandbox() {
@@ -1631,10 +1724,11 @@ fn a_limited_tabs_panes_start_in_its_sandbox() {
 		s.set_wake(Wake::Noop);
 		(s, sent)
 	};
-	let spawns = |sent: &parking_lot::Mutex<Vec<Request>>| -> Vec<(u64, Option<TabLimits>)> {
+	type Started = (u64, Option<TabLimits>, Option<u64>);
+	let spawns = |sent: &parking_lot::Mutex<Vec<Request>>| -> Vec<Started> {
 		let sent = sent.lock();
 		let spawns = sent.iter().filter_map(|r| match r {
-			Request::Spawn(spawn) => Some((spawn.pane, spawn.limits)),
+			Request::Spawn(spawn) => Some((spawn.pane, spawn.limits, spawn.reopens)),
 			_ => None,
 		});
 		spawns.collect()
@@ -1651,15 +1745,15 @@ fn a_limited_tabs_panes_start_in_its_sandbox() {
 	s.new_tab_in(std::env::temp_dir());
 	let other = s.focus_id().expect("a new tab's pane");
 	let confined = Some(TabLimits { tab: hosts::native(tab), limits });
+	let [first, split, other] = [first, split, other].map(hosts::native);
 	assert_eq!(spawns(&sent), [
-		(hosts::native(first), confined),
-		(hosts::native(split), confined),
-		(hosts::native(other), None),
+		(first, confined, Some(first)),
+		(split, confined, None),
+		(other, None, None),
 	]);
 	sent.lock().clear();
 	s.limit_tab(tab, Limits::NONE);
-	let lifted = spawns(&sent);
-	assert_eq!(lifted, [(hosts::native(first), None), (hosts::native(split), None)]);
+	assert_eq!(spawns(&sent), [(first, None, Some(first)), (split, None, Some(split))]);
 
 	let (mut s, sent) = attached(LIMITS_LEVEL - 1);
 	let (tab, first) = s.tab().map(|t| (t.id, t.focus)).expect("a tab");
@@ -1684,7 +1778,7 @@ fn a_launch_never_starts_the_panes_its_daemon_runs() {
 	use crate::daemon::{
 		client::{self, Client, Welcome},
 		identity::Identity,
-		wire::{PULL_LEVEL, Reply, Request},
+		wire::{CHILD_PID_LEVEL, PULL_LEVEL, Reply, Request},
 	};
 
 	// The structure the daemon kept: a tab with one shell.
@@ -1716,13 +1810,21 @@ fn a_launch_never_starts_the_panes_its_daemon_runs() {
 			.iter()
 			.any(|r| matches!(r, Request::Spawn(spawn) if spawn.pane == native))
 	};
-	let synced =
-		|gone| Reply::Synced { pane: native, seq: 0, lines: 0, replayed: false, gone, generation: 0 };
+	let synced = |gone, child_pid| Reply::Synced {
+		pane: native,
+		seq: 0,
+		lines: 0,
+		replayed: false,
+		gone,
+		generation: 0,
+		child_pid,
+	};
 
 	// It runs there: its screen is asked for and shows.
-	let (mut s, client, sent) = launch(PULL_LEVEL);
+	let (mut s, client, sent) = launch(CHILD_PID_LEVEL);
 	assert!(!started(&sent), "the running pane is not started again");
 	assert!(s.pane(pane).is_some_and(|p| p.term.is_none() && p.alive()), "it waits");
+	assert_eq!(s.pane(pane).and_then(|p| s.local_child_pid(p)), None);
 	client.hear(Reply::Panes { epoch: 1, panes: vec![native] });
 	s.poll();
 	let asked = sent
@@ -1741,9 +1843,10 @@ fn a_launch_never_starts_the_panes_its_daemon_runs() {
 		instance:   0,
 		restart_id: 0,
 	});
-	client.hear(synced(false));
+	client.hear(synced(false, Some(12345)));
 	s.poll();
 	assert!(s.pane(pane).is_some_and(|p| p.term.is_some()), "it shows its screen");
+	assert_eq!(s.pane(pane).and_then(|p| s.local_child_pid(p)), Some(12345));
 	assert!(!started(&sent));
 
 	// The daemon lists the panes it runs without it: it starts here.
@@ -1757,7 +1860,7 @@ fn a_launch_never_starts_the_panes_its_daemon_runs() {
 	client.hear(Reply::Panes { epoch: 1, panes: vec![native] });
 	s.poll();
 	assert!(!started(&sent));
-	client.hear(synced(true));
+	client.hear(synced(true, None));
 	s.poll();
 	assert!(started(&sent), "a pane the daemon found gone starts");
 

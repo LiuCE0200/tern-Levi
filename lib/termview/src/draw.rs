@@ -45,9 +45,13 @@ impl Grid {
 			.and_then(|i| u16::try_from(i).ok())
 	}
 
-	/// Marks the cells and every mirror for repaint.
+	/// Marks the cells and every mirror for repaint, and the cursor where it
+	/// paints what they do.
 	pub(super) fn repaint(&self, ui: &mut Document) {
 		ui.mark_paint(self.drawn.rows_el);
+		if matches!(self.cursor.covered, paint::Covered::Word { .. }) {
+			ui.mark_paint(self.cursor.el);
+		}
 		for &mirror in &self.drawn.mirrors {
 			if ui.contains(mirror) {
 				ui.mark_paint(mirror);
@@ -87,6 +91,9 @@ impl Grid {
 		self.drawn.bars.hide(ui);
 		if let Some(inline) = &mut self.fingers.inline {
 			inline.hide(ui);
+		}
+		if let Some(commands) = &mut self.commands {
+			commands.hide(ui);
 		}
 		ui.add_class(self.cursor.el, "gone");
 		self.state_class(ui, "scrolled", false);
@@ -360,7 +367,7 @@ impl Grid {
 		let Some(mut cells) = ui.painted_mut::<Cells>(self.drawn.rows_el) else {
 			return;
 		};
-		let Cells { frame, text } = &mut *cells;
+		let Cells { frame, text, .. } = &mut *cells;
 		frame.tops = tops;
 		if frame.pictures != pictures {
 			frame.pictures = pictures;
@@ -426,14 +433,20 @@ impl Grid {
 			Some((r, _, caret)) => cursor_shown.then_some((r, caret)),
 			None => cursor,
 		};
-		let (ch, cols) = at
+		let (ch, cols, word) = at
 			.and_then(|(r, c)| {
 				let row = match composed {
 					Some((_, end, _)) if c < end => frame.composed?,
 					_ => usize::from(r),
 				};
-				let runs = frame.rows.get(row)?.runs.as_deref()?;
-				Some(cell_text(runs, c))
+				let runs = |row: usize| frame.rows.get(row)?.runs.as_deref();
+				let (ch, cols) = cell_text(runs(row)?, c);
+				// One being composed that ends here lies in a row of its own.
+				let composed = frame.composed.filter(|_| ch.trim().is_empty());
+				let word = std::iter::once(row)
+					.chain(composed)
+					.find(|&row| runs(row).is_some_and(|runs| in_word(runs, c)));
+				Some((ch.to_owned(), cols, word))
 			})
 			.unwrap_or_default();
 		let field = composed
@@ -460,7 +473,7 @@ impl Grid {
 		} else {
 			(own, cols.max(1))
 		};
-		let caret = Caret { at, ch, cols, shape, y: y.to_bits(), field, lock };
+		let caret = Caret { at, ch, word, cols, shape, y: y.to_bits(), field, lock };
 		let moved = self.cursor.caret.as_ref() != Some(&caret);
 		if moved {
 			self.cursor.epoch = ui.now;
@@ -492,20 +505,25 @@ impl Grid {
 				ui.toggle_class(self.cursor.el, "soft", caret.shape == CaretShape::Soft);
 				ui.toggle_class(self.cursor.el, "lock", caret.lock);
 				// A covering cursor shows the character under it in its ink; a
-				// powerline separator or branch drawing glyph as the cells draw
-				// it, not as text. A lock shows neither.
-				let covered = caret
-					.shape
-					.covers()
-					.then_some(caret.ch.as_str())
-					.filter(|_| !caret.lock);
-				let sprite = covered.and_then(paint::Sprite::covered);
-				if std::mem::replace(&mut self.cursor.sprite, sprite) != sprite {
-					ui.update_painted::<paint::CursorSprite, _>(self.cursor.el, |s| s.0 = sprite);
+				// powerline separator, a branch drawing glyph or a word whose
+				// letters join as the cells draw it, not as text. A lock shows
+				// none.
+				let shows = caret.shape.covers() && !caret.lock;
+				let covered = match caret.word {
+					Some(row) if shows => {
+						paint::Covered::Word { cells: self.drawn.rows_el, row, col: c }
+					},
+					_ if shows => paint::Sprite::covered(&caret.ch)
+						.map_or(paint::Covered::Text, paint::Covered::Sprite),
+					_ => paint::Covered::Text,
+				};
+				let ch = (shows && covered == paint::Covered::Text).then_some(caret.ch.as_str());
+				if std::mem::replace(&mut self.cursor.covered, covered) != covered {
+					ui.update_painted::<paint::Covered, _>(self.cursor.el, |c| *c = covered);
 				}
 				// Its text shrinks into the cell as the cells' glyphs do.
 				let (font, pixel) = (f32::from(m.font), 1.0 / ui.scale);
-				self.cursor.font = covered.filter(|_| sprite.is_none()).and_then(|ch| {
+				self.cursor.font = ch.and_then(|ch| {
 					let style = text::TextStyle {
 						size: font,
 						..text_style(&ui.node(self.root).style().computed)
@@ -519,8 +537,7 @@ impl Grid {
 				} else {
 					// The text replaces the lock icon.
 					self.cursor.lock = None;
-					let ch = covered.filter(|_| sprite.is_none()).unwrap_or("");
-					ui.set_text(self.cursor.el, ch);
+					ui.set_text(self.cursor.el, ch.unwrap_or(""));
 				}
 			} else {
 				self.cursor.travel.hide();
@@ -584,6 +601,7 @@ impl Grid {
 		if self.fingers.inline.is_some() {
 			inline::sync(self, ui, term.screen(), m);
 		}
+		commands::sync(self, ui, term.screen());
 	}
 
 	/// Whether range row `range`, drawn `top` px down, shows as cells:

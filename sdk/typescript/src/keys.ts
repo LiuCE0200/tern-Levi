@@ -50,6 +50,7 @@ const ESC = 0x1b;
 const PASTE_END = [ESC, 0x5b, 0x32, 0x30, 0x31, 0x7e];
 const EMPTY = new Uint8Array();
 const decoder = new TextDecoder();
+const fatalDecoder = new TextDecoder('utf-8', { fatal: true });
 
 /** Modifier flags, as `CSI …;<1 + bits>` carries them. */
 interface Mods {
@@ -68,7 +69,7 @@ function modsOf(param: number | undefined): Mods {
       shift: (bits & 1) !== 0,
       alt: (bits & 2) !== 0,
       ctrl: (bits & 4) !== 0,
-      meta: (bits & 8) !== 0,
+      meta: (bits & (8 | 32)) !== 0,
    };
 }
 
@@ -157,8 +158,19 @@ const KEYPAD_CHARS: Readonly<Record<number, string>> = {
    57416: ',',
 };
 
-/** The key a code point names (kitty `CSI u`, control bytes, typed characters), with `mods`. */
-function codeKey(code: number, mods: Mods, functional = true): Key | null {
+/** Tern's functional private-use range (`U+E000..U+E06E`); glyphs above it are characters. */
+const FIRST_FUNCTIONAL = 57344;
+const LAST_FUNCTIONAL = 57454;
+
+/**
+ * The key a code point names, with `mods`. Codes in the functional range name keys in `kitty`
+ * reports, nothing in modifyOtherKeys (`mok`) ones, and are characters when typed (`plain`).
+ */
+function codeKey(
+   code: number,
+   mods: Mods,
+   source: 'kitty' | 'mok' | 'plain' = 'kitty'
+): Key | null {
    if (!Number.isInteger(code) || code < 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
       return null;
    const typing = !mods.ctrl && !mods.alt && !mods.meta;
@@ -175,7 +187,7 @@ function codeKey(code: number, mods: Mods, functional = true): Key | null {
       case 32:
          return key('space', mods, typing ? ' ' : undefined);
    }
-   if (functional) {
+   if (source === 'kitty') {
       const named = KITTY_KEYS[code];
       if (named !== undefined) return key(named, mods);
       if (code >= 57376 && code <= 57398) return key(`f${code - 57376 + 13}`, mods);
@@ -185,14 +197,15 @@ function codeKey(code: number, mods: Mods, functional = true): Key | null {
       }
       const pad = KEYPAD_CHARS[code];
       if (pad !== undefined) return key(pad, mods, typing ? pad : undefined);
-      if (code >= 57344 && code <= 63743) return null;
    }
    if (code < 32 || (code >= 0x7f && code < 0xa0)) return null;
+   if (source !== 'plain' && code >= FIRST_FUNCTIONAL && code <= LAST_FUNCTIONAL) return null;
    const char = String.fromCodePoint(code);
    const lower = char.toLowerCase();
-   const shift = mods.shift || lower !== char;
+   const folds = lower.length === char.length;
+   const shift = mods.shift || (folds && lower !== char);
    const typed = shift && lower === char ? char.toUpperCase() : char;
-   return key(lower, { ...mods, shift }, typing ? typed : undefined);
+   return key(folds ? lower : char, { ...mods, shift }, typing ? typed : undefined);
 }
 
 /** The key of a C0 control byte (Ctrl+letter and friends), with `alt`. */
@@ -218,12 +231,13 @@ function controlKey(b: number, alt: boolean): Key | null {
    return null;
 }
 
-/** The byte length of the UTF-8 sequence led by `b` (1 for an invalid lead). */
+/** The byte length of the UTF-8 sequence led by `b`, or 0 for an invalid lead byte. */
 function utf8Length(b: number): number {
-   if (b >= 0xf0 && b <= 0xf7) return 4;
-   if (b >= 0xe0) return 3;
-   if (b >= 0xc0) return 2;
-   return 1;
+   if (b >= 0xf0 && b <= 0xf4) return 4;
+   if (b >= 0xe0 && b <= 0xef) return 3;
+   if (b >= 0xc2 && b <= 0xdf) return 2;
+   if (b < 0x80) return 1;
+   return 0;
 }
 
 /** The numbers of a CSI parameter string (`1;5`, `97:65;6`): each first sub-parameter. */
@@ -247,7 +261,7 @@ function csiKey(params: string, final: string): Key | null {
       return code === undefined ? null : codeKey(code, mods);
    }
    if (final === '~') {
-      if (nums[0] === 27 && nums[2] !== undefined) return codeKey(nums[2], mods);
+      if (nums[0] === 27 && nums[2] !== undefined) return codeKey(nums[2], mods, 'mok');
       const name = TILDE_KEYS[nums[0] ?? 0];
       return name === undefined ? null : key(name, mods);
    }
@@ -281,7 +295,10 @@ export class KeyDecoder {
       return out;
    }
 
-   /** Decodes what is held as if no more bytes were coming (a lone ESC is Escape). */
+   /**
+    * Decodes what is held as if no more bytes were coming (a lone ESC is Escape;
+    * after Alt+Escape, only a bare `[` or `O` is typed).
+    */
    flush(): Key[] {
       if (this.#paste) return [];
       const out: Key[] = [];
@@ -365,15 +382,25 @@ export class KeyDecoder {
       const f = bytes[j];
       if (f === undefined) {
          if (!final) return 0;
+         if (alt && j === at + 2) {
+            out.push(key('escape', { ...NO_MODS, alt: true }));
+            return at + 1 - start;
+         }
          return bytes.length - start;
       }
       if (f < 0x40 || f > 0x7e) return j - start;
       const params = decoder.decode(bytes.subarray(at + 2, j));
+      // `CSI row;col R` is a cursor report, except tmux's modified F3, `CSI 1;mods R`.
+      if (intro === 0x5b && f === 0x52 && !/^1;(?:[2-9]|1[0-6])$/.test(params))
+         return j + 1 - start;
       if (intro === 0x5b && params === '200' && f === 0x7e) {
          this.#paste = [];
          return j + 1 - start;
       }
-      const found = csiKey(params, String.fromCharCode(f));
+      const found =
+         intro === 0x4f && params === '' && f === 0x4d
+            ? key('enter', NO_MODS)
+            : csiKey(params, String.fromCharCode(f));
       if (found && alt) {
          out.push(
             key(found.name, { ctrl: found.ctrl, alt: true, shift: found.shift, meta: found.meta })
@@ -391,10 +418,21 @@ export class KeyDecoder {
          return 1;
       }
       const len = utf8Length(b);
-      if (i + len > bytes.length) return final ? bytes.length - i : 0;
-      const char = decoder.decode(bytes.subarray(i, i + len));
-      const code = char.codePointAt(0) ?? 0xfffd;
-      const found = codeKey(code, { ...NO_MODS, alt }, false);
+      if (len === 0) return 1;
+      if (i + len > bytes.length) {
+         for (let j = i + 1; j < bytes.length; j++) {
+            if (((bytes[j] ?? 0) & 0xc0) !== 0x80) return 1;
+         }
+         return final ? bytes.length - i : 0;
+      }
+      let char: string;
+      try {
+         char = fatalDecoder.decode(bytes.subarray(i, i + len));
+      } catch {
+         return 1;
+      }
+      const code = char.codePointAt(0) ?? 0;
+      const found = codeKey(code, { ...NO_MODS, alt }, 'plain');
       if (found) out.push(found);
       return len;
    }

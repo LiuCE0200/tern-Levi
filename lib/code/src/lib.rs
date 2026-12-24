@@ -169,7 +169,7 @@ pub use self::{
 	ghost::{Advance as GhostAdvance, GhostText},
 	host::{
 		AtomHover, CodeAction, CodeData, CodeHandle, CodePolicy, CodeSource, DocMut, Feel,
-		MenuContext, OpenTarget, Undoable,
+		MenuContext, OpenTarget, Undoable, chord_keys,
 	},
 	inlay::{CodeHover, InlayHint, InlayKind, InlayTooltip},
 	inline_ai::{AiHunk, HunkState, InlineAiRequest, InlineAiSession, InlineAiStatus},

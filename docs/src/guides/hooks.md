@@ -127,8 +127,8 @@ end)
 `env` holds only what Tern adds on top of the environment the pane
 inherits, not the inherited environment itself. In a daemon's pane that is
 `TERN_IDENTITY`, `TERN_PANE`, `TERN_PANE_SOCKET`, `TERN_WINDOW_KEY`,
-`TERN_WINDOW_SOCKET` (empty), `TERN_EXE`, `TERN_LENSES`, `TERN_COMPLETE`
-and `TERN_BLOB_DIR`. So you can
+`TERN_WINDOW_SOCKET` (empty), `TERN_EXE`, `TERN_LENSES`,
+`TERN_LENSES_OFF`, `TERN_COMPLETE` and `TERN_BLOB_DIR`. So you can
 add variables and override these, but you can't remove an inherited
 variable: removing a key only stops Tern from setting it. Read inherited
 values with `tern.getenv`.
@@ -161,8 +161,8 @@ The daemon waits for the filter, so it is synchronous and short:
 
 The filter also runs when a window runs its panes without a daemon. There
 `env` holds that window's variables instead (`TERN_WINDOW_SOCKET`,
-`TERN_WINDOW_PANE`, `TERN_EXE`, `TERN_LENSES`, `TERN_COMPLETE`,
-`TERN_BLOB_DIR`).
+`TERN_WINDOW_PANE`, `TERN_EXE`, `TERN_LENSES`, `TERN_LENSES_OFF`,
+`TERN_COMPLETE`, `TERN_BLOB_DIR`).
 
 ## The reopen filter
 

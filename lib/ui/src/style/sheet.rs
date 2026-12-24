@@ -272,6 +272,10 @@ pub(super) struct Rule {
 	/// Enclosing `@media` condition.
 	pub media:     Option<MediaQuery>,
 	pub starting:  bool,
+	/// From a scoped sheet ([`Document::replace_scoped_sheet`]): what its
+	/// `var()` declarations resolve to, and what its custom properties give
+	/// other rules', is checked again ([`confinement_allows`]).
+	pub confined:  bool,
 	conditions:    Option<Rc<Conditions>>,
 	/// Origin.
 	pub origin:    SheetOrigin,
@@ -303,6 +307,8 @@ struct Parsed {
 	var_reads:    u64,
 	/// Longhands these declarations could set, including shorthands and `all`.
 	properties:   Longhands,
+	/// Typed inline patches beaten by an important declaration.
+	blocked:      u8,
 }
 
 impl Parsed {
@@ -321,8 +327,10 @@ impl Parsed {
 		let mut has_custom = false;
 		let mut var_reads = 0u64;
 		let mut properties = [0; WORDS];
+		let mut blocked = 0;
 		for declaration in &declarations {
 			note_property(&mut properties, declaration.property);
+			blocked |= super::cascade::blocks_patch(declaration);
 			match &declaration.value {
 				DeclValue::Custom { .. } => has_custom = true,
 				DeclValue::Unresolved(raw) => var_reads |= super::VarMask::of_raw(raw),
@@ -330,7 +338,7 @@ impl Parsed {
 				DeclValue::Value(_) => {},
 			}
 		}
-		Self { declarations, has_content, has_custom, var_reads, properties }
+		Self { declarations, has_content, has_custom, var_reads, properties, blocked }
 	}
 }
 
@@ -417,6 +425,11 @@ impl Rule {
 		&self.parsed().declarations
 	}
 
+	/// Whether it overrides any typed write in `patched`.
+	pub(super) fn blocks_patch(&self, patched: u8) -> bool {
+		self.parsed().blocked & patched != 0
+	}
+
 	/// Whether it declares `content` (or `all`).
 	pub(super) fn has_content(&self) -> bool {
 		self.parsed().has_content
@@ -445,7 +458,7 @@ impl Rule {
 
 	/// The cascade sort key below specificity: the sheet's slot, then the
 	/// rule's place in it (layers rank above specificity, [`Self::rank`]).
-	const fn position(&self) -> (u32, u32, u32) {
+	pub(super) const fn position(&self) -> (u32, u32, u32) {
 		(self.sheet, self.line, self.column)
 	}
 }
@@ -579,6 +592,17 @@ impl Binding {
 	}
 }
 
+/// A sheet's `@keyframes` block as registered.
+#[derive(Debug)]
+pub(crate) struct SheetKeyframes {
+	/// The block.
+	pub block:    css::Keyframes,
+	/// From a scoped sheet ([`Document::replace_scoped_sheet`]), as
+	/// [`Rule::confined`]: what its `var()` declarations resolve to is
+	/// checked again ([`confinement_allows`]).
+	pub confined: bool,
+}
+
 /// An author sheet's registration: the rules it filed and the `@keyframes`
 /// names it was the first to define, so `css` can drop or replace it.
 ///
@@ -603,7 +627,7 @@ pub(super) struct SheetRecord {
 	pub rules:     Vec<Rc<Rule>>,
 	/// `@keyframes` defined here, including definitions shadowed by a later
 	/// sheet.
-	pub keyframes: Vec<Rc<css::Keyframes>>,
+	pub keyframes: Vec<Rc<SheetKeyframes>>,
 }
 
 impl SheetRecord {
@@ -1049,6 +1073,7 @@ fn add_parsed(
 	});
 	let layered = !sheet.layers.is_empty();
 	let component = binding.component();
+	let confined = matches!(binding, Binding::Program(_));
 	if let Binding::Component(host, sheet) = &binding {
 		styles.component_sheets.insert((*host, *sheet));
 	}
@@ -1082,6 +1107,7 @@ fn add_parsed(
 			noted: Cell::new(false),
 			media: rule.media,
 			starting: rule.starting,
+			confined,
 			conditions,
 			origin,
 			layer,
@@ -1109,7 +1135,9 @@ fn add_parsed(
 				styles.declared.update(|declared| declared | owners);
 			}
 		}
-		record.keyframes.push(Rc::new(keyframes));
+		record
+			.keyframes
+			.push(Rc::new(SheetKeyframes { block: keyframes, confined }));
 	}
 	let at = styles.sheets.partition_point(|s| s.slot < slot);
 	for keyframes in &record.keyframes {
@@ -1117,11 +1145,11 @@ fn add_parsed(
 			sheet
 				.keyframes
 				.iter()
-				.any(|other| other.name == keyframes.name)
+				.any(|other| other.block.name == keyframes.block.name)
 		}) {
 			styles
 				.keyframes
-				.insert(keyframes.name.to_string(), Rc::clone(keyframes));
+				.insert(keyframes.block.name.to_string(), Rc::clone(keyframes));
 		}
 	}
 	styles.sheets.insert(at, record);
@@ -1291,6 +1319,12 @@ fn confine(
 /// Why `declaration` reaches outside a scoped sheet's surface (`None`: it
 /// does not): a `url()` anywhere in its value, or `position: fixed` (a
 /// `var()` in `position` may resolve to it).
+///
+/// This sees a `var()` declaration's text and a custom property's before
+/// substitution, which can still assemble a `url()` from pieces that each
+/// pass. So where a value is read, the cascade checks what a confined
+/// rule's declaration resolves to, and what a confined rule's custom
+/// properties give any rule's ([`confinement_allows`]).
 fn escape(declaration: &Declaration) -> Option<&'static str> {
 	const URL: &str = "url()";
 	match &declaration.value {
@@ -1315,23 +1349,91 @@ fn escape(declaration: &Declaration) -> Option<&'static str> {
 /// Whether `value` holds a `url()`: directly, as an image layer, or in a
 /// filter (`url(#id)`), or among a registered function's arguments.
 fn has_url(value: &Value) -> bool {
-	let image = |image: &css::Image| match image {
-		css::Image::Url(_) => true,
-		css::Image::Registered { args, .. } | css::Image::Paint { args, .. } => {
-			args.iter().any(has_url)
-		},
-		_ => false,
-	};
+	let mut any = false;
+	each_url(value, &mut |_| any = true);
+	any
+}
+
+/// Calls `f` with every `url()` in `value` ([`has_url`] names where one
+/// can be).
+fn each_url<'v>(value: &'v Value, f: &mut dyn FnMut(&'v str)) {
 	match value {
-		Value::Url(_) | Value::PaintUrl(_) => true,
-		Value::Images(images) => images.iter().any(image),
-		Value::Filters(filters) => filters.iter().any(|f| match f {
-			css::FilterFn::Url(_) => true,
-			css::FilterFn::Registered { args, .. } => args.iter().any(has_url),
-			_ => false,
-		}),
-		_ => false,
+		Value::Url(url) => f(url),
+		Value::PaintUrl(paint) => f(&paint.0),
+		Value::Images(images) => {
+			for image in images {
+				match image {
+					css::Image::Url(url) => f(url),
+					css::Image::Registered { args, .. } | css::Image::Paint { args, .. } => {
+						args.iter().for_each(|arg| each_url(arg, f));
+					},
+					_ => {},
+				}
+			}
+		},
+		Value::Filters(filters) => {
+			for filter in filters {
+				match filter {
+					css::FilterFn::Url(url) => f(url),
+					css::FilterFn::Registered { args, .. } => {
+						args.iter().for_each(|arg| each_url(arg, f));
+					},
+					_ => {},
+				}
+			}
+		},
+		_ => {},
 	}
+}
+
+/// Whether the longhands `values` that a `var()` declaration resolved to under
+/// `vars` may apply. If not, the declaration is invalid at computed-value
+/// time.
+///
+/// Every place that resolves a `var()` declaration asks here (the cascade,
+/// a spared restyle, keyframes, script animations), so they decide alike:
+///
+/// - A declaration of a confined rule or keyframes block (`confined`:
+///   [`Rule::confined`], [`SheetKeyframes::confined`]) may hold no `url()`.
+/// - Any other declaration may hold a `url()` only if it resolves to it without
+///   the custom properties of confined rules too ([`super::Vars::trusted`]).
+///   One that it does not resolve to there was given by those, whatever pieces
+///   they pasted it from.
+///
+/// `under_trusted` resolves the same declaration under that map. It is called
+/// only when `values` holds a `url()` and `vars` has such a map.
+pub(crate) fn confinement_allows<T: AsRef<[(Property, Value)]>>(
+	confined: bool,
+	values: &[(Property, Value)],
+	vars: &super::Vars,
+	under_trusted: impl FnOnce(&Rc<super::Vars>) -> Option<T>,
+) -> bool {
+	// The usual case: no scoped sheet's rule or variable is involved.
+	let trusted = vars.trusted();
+	if !confined && trusted.is_none() {
+		return true;
+	}
+	let mut found: Vec<&str> = Vec::new();
+	for (_, value) in values {
+		each_url(value, &mut |url| found.push(url));
+	}
+	if found.is_empty() {
+		return true;
+	}
+	if confined {
+		return false;
+	}
+	// Not confined, so `vars` has the map: the first test returned otherwise.
+	let Some(trusted) = trusted else {
+		return true;
+	};
+	// Rare: only now is the declaration resolved a second time.
+	let without = under_trusted(trusted);
+	let mut kept: Vec<&str> = Vec::new();
+	for (_, value) in without.as_ref().map_or_default(AsRef::as_ref) {
+		each_url(value, &mut |url| kept.push(url));
+	}
+	found.iter().all(|url| kept.contains(url))
 }
 
 impl Document {

@@ -411,6 +411,7 @@ impl Device {
 				fragment_storage: u32::from(pipeline::MAX_BUFFERS),
 				timestamps: timestamps.is_some(),
 				parallel_pipelines: true,
+				parallel_recording: true,
 			};
 			// Intel GPUs tick at 12 MHz; Apple and AMD GPUs count nanoseconds.
 			let tick_ns = if name.starts_with("Intel") {

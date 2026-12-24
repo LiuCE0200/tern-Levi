@@ -213,8 +213,8 @@ impl RetainedComponent for LinearPane {
 					<button
 						class="btn sm quiet da-pane-act da-pane-close"
 						class:hidden={!p.is_split}
-						aria-label="Close split view"
-						title="Close split view"
+						aria-label={stencil_i18n::tr!("disasm.close_split_view")}
+						title={stencil_i18n::tr!("disasm.close_split_view")}
 						on:click={LinearAct::CloseSplit}
 					><i:x/></button>
 				</header>
@@ -257,7 +257,7 @@ impl RetainedComponent for LinearPane {
 												</span>
 												<span class="da-bytes" class:hidden={!l.show_bytes}/>
 												<span class="da-flow"/>
-												<span class="da-code"><span class="da-tok da-tok-comment">{"loading…"}</span></span>
+												<span class="da-code"><span class="da-tok da-tok-comment">{stencil_i18n::tr!("disasm.loading")}</span></span>
 												<span class="da-row-tail"/>
 											},
 											LinearRowData::Line(l) => {

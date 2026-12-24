@@ -10,6 +10,9 @@ paste. A focused `editor` or `input` (the `focus` op) shows Tern's caret, but
 the text model is yours: you answer keys with `text` or `splice` ops and a new
 `cursor`. IME composition happens in Tern's hidden text area, is drawn as
 preedit at the field's caret, and is committed to the pty as typed text.
+On Android, a prompt composer's leading slash command and tokens starting with
+`@`, `^` or `#` reach the program during composition: appended characters arrive
+as typing and rewrites as selection replacements.
 
 The exceptions are native editing below: keys acting on Tern's selection
 become an `edit` event, and the undo key an `undo` event. And in an inline
@@ -336,11 +339,13 @@ node take a child dragged from another `drag` container:
 A mouse or pen press on a child that moves past a few pixels lifts it; on a
 touch screen a long press lifts it at once, with a medium haptic, and opens
 no menu (neither `actions.hold` nor the host's). Tern draws the drag: the
-child follows the pointer where it was grabbed, a slot of its size opens
-where it would land among its siblings (before the first one past the
-pointer, row by row when they run across), and over a `drop` node outside
-the container the slot closes and the node marks the side the child would
-go. The program hears nothing until the release, which sends one event:
+child follows the pointer where it was grabbed, above everything else (a
+scrolling or clipping ancestor, such as a `max.h` list, never cuts it off),
+a slot of its size opens where it would land among its siblings (before
+the first one past the pointer, row by row when they run across), and over
+a `drop` node outside the container the slot closes and the node marks the
+side the child would go. The program hears nothing until the release, which
+sends one event:
 
 | Release | Event |
 | --- | --- |

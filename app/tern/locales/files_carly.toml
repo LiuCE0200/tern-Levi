@@ -91,49 +91,49 @@ zh-Hans = "和 Carly 对话"
 zh-Hant = "和 Carly 對話"
 
 [files_carly.carly_block.send]
-en = "Send  ↵"
-ar = "إرسال  ↵"
-bg = "Изпрати  ↵"
-bn = "পাঠান  ↵"
-cs = "Odeslat  ↵"
-da = "Send  ↵"
-de = "Senden  ↵"
-el = "Αποστολή  ↵"
-es = "Enviar  ↵"
-et = "Saada  ↵"
-fa = "ارسال  ↵"
-fi = "Lähetä  ↵"
-fil = "Ipadala  ↵"
-fr = "Envoyer  ↵"
-he = "שלח  ↵"
-hi = "भेजें  ↵"
-hr = "Pošalji  ↵"
-hu = "Küldés  ↵"
-id = "Kirim  ↵"
-it = "Inviare  ↵"
-ja = "送信  ↵"
-kk = "Жіберу  ↵"
-ko = "보내기  ↵"
-lt = "Siųsti  ↵"
-ms = "Hantar  ↵"
-nb = "Send  ↵"
-nl = "Versturen  ↵"
-pl = "Wyślij  ↵"
-pt-BR = "Enviar  ↵"
-pt-PT = "Enviar  ↵"
-ro = "Trimite  ↵"
-ru = "Отправить  ↵"
-si = "යවන්න  ↵"
-sk = "Odoslať  ↵"
-sr = "Пошаљи  ↵"
-sv = "Skicka  ↵"
-th = "ส่ง  ↵"
-tr = "Gönder  ↵"
-uk = "Надіслати  ↵"
-ur = "بھیجیں  ↵"
-vi = "Gửi  ↵"
-zh-Hans = "发送  ↵"
-zh-Hant = "傳送  ↵"
+en = "Send  {shortcut}"
+ar = "إرسال  {shortcut}"
+bg = "Изпрати  {shortcut}"
+bn = "পাঠান  {shortcut}"
+cs = "Odeslat  {shortcut}"
+da = "Send  {shortcut}"
+de = "Senden  {shortcut}"
+el = "Αποστολή  {shortcut}"
+es = "Enviar  {shortcut}"
+et = "Saada  {shortcut}"
+fa = "ارسال  {shortcut}"
+fi = "Lähetä  {shortcut}"
+fil = "Ipadala  {shortcut}"
+fr = "Envoyer  {shortcut}"
+he = "שלח  {shortcut}"
+hi = "भेजें  {shortcut}"
+hr = "Pošalji  {shortcut}"
+hu = "Küldés  {shortcut}"
+id = "Kirim  {shortcut}"
+it = "Inviare  {shortcut}"
+ja = "送信  {shortcut}"
+kk = "Жіберу  {shortcut}"
+ko = "보내기  {shortcut}"
+lt = "Siųsti  {shortcut}"
+ms = "Hantar  {shortcut}"
+nb = "Send  {shortcut}"
+nl = "Versturen  {shortcut}"
+pl = "Wyślij  {shortcut}"
+pt-BR = "Enviar  {shortcut}"
+pt-PT = "Enviar  {shortcut}"
+ro = "Trimite  {shortcut}"
+ru = "Отправить  {shortcut}"
+si = "යවන්න  {shortcut}"
+sk = "Odoslať  {shortcut}"
+sr = "Пошаљи  {shortcut}"
+sv = "Skicka  {shortcut}"
+th = "ส่ง  {shortcut}"
+tr = "Gönder  {shortcut}"
+uk = "Надіслати  {shortcut}"
+ur = "بھیجیں  {shortcut}"
+vi = "Gửi  {shortcut}"
+zh-Hans = "发送  {shortcut}"
+zh-Hant = "傳送  {shortcut}"
 
 [files_carly.carly_block.send_2]
 en = "Send"
@@ -2611,49 +2611,49 @@ zh-Hans = "笔记没有对应的文件"
 zh-Hant = "筆記沒有對應的檔案"
 
 [files_carly.file_actions.save_as_to_make_it_one_s]
-en = "Save As… to make it one  ⌥⇧⌘S"
-ar = "استخدم «حفظ باسم…» لتحويلها إلى ملف  ⌥⇧⌘S"
-bg = "Запази като… за създаване на файл  ⌥⇧⌘S"
-bn = "এটিকে ফাইল বানাতে Save As… করুন  ⌥⇧⌘S"
-cs = "Příkazem „Uložit jako…“ vytvoříte soubor  ⌥⇧⌘S"
-da = "Vælg Gem som… for at oprette en fil  ⌥⇧⌘S"
-de = "Mit „Speichern unter …“ eine Datei daraus erstellen  ⌥⇧⌘S"
-el = "Αποθήκευση ως… για να γίνει ένα  ⌥⇧⌘S"
-es = "Guardar como… para crear uno  ⌥⇧⌘S"
-et = "Faili loomiseks vali „Salvesta nimega…“  ⌥⇧⌘S"
-fa = "برای تبدیل یادداشت به فایل، از «ذخیره به‌عنوان…» استفاده کنید  ⌥⇧⌘S"
-fi = "Tallenna nimellä… tehdäksesi siitä sellaisen  ⌥⇧⌘S"
-fil = "Gamitin ang I-save Bilang… para gawing file  ⌥⇧⌘S"
-fr = "Enregistrer sous… pour créer un fichier  ⌥⇧⌘S"
-he = "שמור בשם… כדי ליצור קובץ  ⌥⇧⌘S"
-hi = "फ़ाइल बनाने के लिए ‘इस रूप में सहेजें…’ चुनें  ⌥⇧⌘S"
-hr = "Odaberite „Spremi kao…” da biste bilješku spremili kao datoteku  ⌥⇧⌘S"
-hu = "Mentés másként… fájl létrehozásához  ⌥⇧⌘S"
-id = "Simpan Sebagai… untuk menjadikannya berkas  ⌥⇧⌘S"
-it = "Salvare con nome… per creare un file  ⌥⇧⌘S"
-ja = "「別名で保存…」でファイルにする  ⌥⇧⌘S"
-kk = "Жазбаны файлға айналдыру үшін «Басқаша сақтау…» пәрменін таңдаңыз  ⌥⇧⌘S"
-ko = "다른 이름으로 저장…으로 파일 만들기  ⌥⇧⌘S"
-lt = "Norėdami sukurti failą, rinkitės „Įrašyti kaip…“  ⌥⇧⌘S"
-ms = "Simpan Sebagai… untuk menjadikannya fail  ⌥⇧⌘S"
-nb = "Bruk Lagre som… for å gjøre notatet til en fil  ⌥⇧⌘S"
-nl = "Kies ‘Opslaan als…’ om er een bestand van te maken  ⌥⇧⌘S"
-pl = "Zapisz jako…, aby utworzyć plik  ⌥⇧⌘S"
-pt-BR = "Salvar como… para transformá-la em um arquivo  ⌥⇧⌘S"
-pt-PT = "Guardar como… para a transformar num ficheiro  ⌥⇧⌘S"
-ro = "Salvează ca… pentru a crea un fișier  ⌥⇧⌘S"
-ru = "Чтобы создать файл, выберите «Сохранить как…»  ⌥⇧⌘S"
-si = "ගොනුවක් බවට පත් කිරීමට වෙනත් නමකින් සුරකින්න…  ⌥⇧⌘S"
-sk = "Uložením ako… z neho vytvoríte súbor  ⌥⇧⌘S"
-sr = "Сачувај белешку као датотеку помоћу опције „Сачувај као…“  ⌥⇧⌘S"
-sv = "Använd Spara som… för att skapa en fil  ⌥⇧⌘S"
-th = "ใช้บันทึกเป็น… เพื่อสร้างไฟล์  ⌥⇧⌘S"
-tr = "Bir dosya yapmak için Farklı Kaydet…  ⌥⇧⌘S"
-uk = "Зберегти нотатку як файл…  ⌥⇧⌘S"
-ur = "فائل بنانے کے لیے باسمِ دیگر محفوظ کریں…  ⌥⇧⌘S"
-vi = "Lưu thành… để có tệp  ⌥⇧⌘S"
-zh-Hans = "另存为…以创建文件  ⌥⇧⌘S"
-zh-Hant = "另存為…以建立檔案  ⌥⇧⌘S"
+en = "Save As… to make it one  {shortcut}"
+ar = "استخدم «حفظ باسم…» لتحويلها إلى ملف  {shortcut}"
+bg = "Запази като… за създаване на файл  {shortcut}"
+bn = "এটিকে ফাইল বানাতে Save As… করুন  {shortcut}"
+cs = "Příkazem „Uložit jako…“ vytvoříte soubor  {shortcut}"
+da = "Vælg Gem som… for at oprette en fil  {shortcut}"
+de = "Mit „Speichern unter …“ eine Datei daraus erstellen  {shortcut}"
+el = "Αποθήκευση ως… για να γίνει ένα  {shortcut}"
+es = "Guardar como… para crear uno  {shortcut}"
+et = "Faili loomiseks vali „Salvesta nimega…“  {shortcut}"
+fa = "برای تبدیل یادداشت به فایل، از «ذخیره به‌عنوان…» استفاده کنید  {shortcut}"
+fi = "Tallenna nimellä… tehdäksesi siitä sellaisen  {shortcut}"
+fil = "Gamitin ang I-save Bilang… para gawing file  {shortcut}"
+fr = "Enregistrer sous… pour créer un fichier  {shortcut}"
+he = "שמור בשם… כדי ליצור קובץ  {shortcut}"
+hi = "फ़ाइल बनाने के लिए ‘इस रूप में सहेजें…’ चुनें  {shortcut}"
+hr = "Odaberite „Spremi kao…” da biste bilješku spremili kao datoteku  {shortcut}"
+hu = "Mentés másként… fájl létrehozásához  {shortcut}"
+id = "Simpan Sebagai… untuk menjadikannya berkas  {shortcut}"
+it = "Salvare con nome… per creare un file  {shortcut}"
+ja = "「別名で保存…」でファイルにする  {shortcut}"
+kk = "Жазбаны файлға айналдыру үшін «Басқаша сақтау…» пәрменін таңдаңыз  {shortcut}"
+ko = "다른 이름으로 저장…으로 파일 만들기  {shortcut}"
+lt = "Norėdami sukurti failą, rinkitės „Įrašyti kaip…“  {shortcut}"
+ms = "Simpan Sebagai… untuk menjadikannya fail  {shortcut}"
+nb = "Bruk Lagre som… for å gjøre notatet til en fil  {shortcut}"
+nl = "Kies ‘Opslaan als…’ om er een bestand van te maken  {shortcut}"
+pl = "Zapisz jako…, aby utworzyć plik  {shortcut}"
+pt-BR = "Salvar como… para transformá-la em um arquivo  {shortcut}"
+pt-PT = "Guardar como… para a transformar num ficheiro  {shortcut}"
+ro = "Salvează ca… pentru a crea un fișier  {shortcut}"
+ru = "Чтобы создать файл, выберите «Сохранить как…»  {shortcut}"
+si = "ගොනුවක් බවට පත් කිරීමට වෙනත් නමකින් සුරකින්න…  {shortcut}"
+sk = "Uložením ako… z neho vytvoríte súbor  {shortcut}"
+sr = "Сачувај белешку као датотеку помоћу опције „Сачувај као…“  {shortcut}"
+sv = "Använd Spara som… för att skapa en fil  {shortcut}"
+th = "ใช้บันทึกเป็น… เพื่อสร้างไฟล์  {shortcut}"
+tr = "Bir dosya yapmak için Farklı Kaydet…  {shortcut}"
+uk = "Зберегти нотатку як файл…  {shortcut}"
+ur = "فائل بنانے کے لیے باسمِ دیگر محفوظ کریں…  {shortcut}"
+vi = "Lưu thành… để có tệp  {shortcut}"
+zh-Hans = "另存为…以创建文件  {shortcut}"
+zh-Hant = "另存為…以建立檔案  {shortcut}"
 
 [files_carly.file_close.close]
 en = "Close"
@@ -3106,49 +3106,49 @@ zh-Hans = "{name} 为只读"
 zh-Hant = "{name} 為只讀"
 
 [files_carly.file_code_host.save_as_to_keep_changes_s]
-en = "Save As… to keep changes  ⌥⇧⌘S"
-ar = "استخدم «حفظ باسم…» للاحتفاظ بالتغييرات  ⌥⇧⌘S"
-bg = "Запази като… за запазване на промените  ⌥⇧⌘S"
-bn = "পরিবর্তন রাখতে Save As… করুন  ⌥⇧⌘S"
-cs = "Příkazem „Uložit jako…“ zachováte změny  ⌥⇧⌘S"
-da = "Vælg Gem som… for at bevare ændringerne  ⌥⇧⌘S"
-de = "Mit „Speichern unter …“ die Änderungen sichern  ⌥⇧⌘S"
-el = "Αποθήκευση ως… για να διατηρηθούν οι αλλαγές  ⌥⇧⌘S"
-es = "Guardar como… para conservar los cambios  ⌥⇧⌘S"
-et = "Muudatuste säilitamiseks vali „Salvesta nimega…“  ⌥⇧⌘S"
-fa = "برای نگه داشتن تغییرات، از «ذخیره به‌عنوان…» استفاده کنید  ⌥⇧⌘S"
-fi = "Tallenna nimellä… säilyttääksesi muutokset  ⌥⇧⌘S"
-fil = "Gamitin ang I-save Bilang… para mapanatili ang mga pagbabago  ⌥⇧⌘S"
-fr = "Enregistrer sous… pour conserver les modifications  ⌥⇧⌘S"
-he = "שמור בשם… כדי לשמור את השינויים  ⌥⇧⌘S"
-hi = "बदलाव बनाए रखने के लिए ‘इस रूप में सहेजें…’ चुनें  ⌥⇧⌘S"
-hr = "Odaberite „Spremi kao…” da biste zadržali promjene  ⌥⇧⌘S"
-hu = "Mentés másként… a módosítások megőrzéséhez  ⌥⇧⌘S"
-id = "Simpan Sebagai… untuk menyimpan perubahan  ⌥⇧⌘S"
-it = "Salvare con nome… per conservare le modifiche  ⌥⇧⌘S"
-ja = "「別名で保存…」で変更を残す  ⌥⇧⌘S"
-kk = "Өзгерістерді сақтау үшін «Басқаша сақтау…» пәрменін таңдаңыз  ⌥⇧⌘S"
-ko = "다른 이름으로 저장…으로 변경 사항 보관  ⌥⇧⌘S"
-lt = "Norėdami išsaugoti pakeitimus, rinkitės „Įrašyti kaip…“  ⌥⇧⌘S"
-ms = "Simpan Sebagai… untuk mengekalkan perubahan  ⌥⇧⌘S"
-nb = "Bruk Lagre som… for å beholde endringene  ⌥⇧⌘S"
-nl = "Kies ‘Opslaan als…’ om wijzigingen te behouden  ⌥⇧⌘S"
-pl = "Zapisz jako…, aby zachować zmiany  ⌥⇧⌘S"
-pt-BR = "Salvar como… para manter as alterações  ⌥⇧⌘S"
-pt-PT = "Guardar como… para manter as alterações  ⌥⇧⌘S"
-ro = "Salvează ca… pentru a păstra modificările  ⌥⇧⌘S"
-ru = "Чтобы сохранить изменения, выберите «Сохранить как…»  ⌥⇧⌘S"
-si = "වෙනස්කම් තබා ගැනීමට වෙනත් නමකින් සුරකින්න…  ⌥⇧⌘S"
-sk = "Uložiť ako… a zachovať zmeny  ⌥⇧⌘S"
-sr = "Задржи измене помоћу опције „Сачувај као…“  ⌥⇧⌘S"
-sv = "Använd Spara som… för att behålla ändringarna  ⌥⇧⌘S"
-th = "ใช้บันทึกเป็น… เพื่อเก็บการเปลี่ยนแปลง  ⌥⇧⌘S"
-tr = "Değişiklikleri korumak için Farklı Kaydet…  ⌥⇧⌘S"
-uk = "Зберегти як…, щоб не втратити зміни  ⌥⇧⌘S"
-ur = "تبدیلیاں رکھنے کے لیے باسمِ دیگر محفوظ کریں…  ⌥⇧⌘S"
-vi = "Lưu thành… để giữ thay đổi  ⌥⇧⌘S"
-zh-Hans = "另存为…以保留更改  ⌥⇧⌘S"
-zh-Hant = "另存為…以保留變更  ⌥⇧⌘S"
+en = "Save As… to keep changes  {shortcut}"
+ar = "استخدم «حفظ باسم…» للاحتفاظ بالتغييرات  {shortcut}"
+bg = "Запази като… за запазване на промените  {shortcut}"
+bn = "পরিবর্তন রাখতে Save As… করুন  {shortcut}"
+cs = "Příkazem „Uložit jako…“ zachováte změny  {shortcut}"
+da = "Vælg Gem som… for at bevare ændringerne  {shortcut}"
+de = "Mit „Speichern unter …“ die Änderungen sichern  {shortcut}"
+el = "Αποθήκευση ως… για να διατηρηθούν οι αλλαγές  {shortcut}"
+es = "Guardar como… para conservar los cambios  {shortcut}"
+et = "Muudatuste säilitamiseks vali „Salvesta nimega…“  {shortcut}"
+fa = "برای نگه داشتن تغییرات، از «ذخیره به‌عنوان…» استفاده کنید  {shortcut}"
+fi = "Tallenna nimellä… säilyttääksesi muutokset  {shortcut}"
+fil = "Gamitin ang I-save Bilang… para mapanatili ang mga pagbabago  {shortcut}"
+fr = "Enregistrer sous… pour conserver les modifications  {shortcut}"
+he = "שמור בשם… כדי לשמור את השינויים  {shortcut}"
+hi = "बदलाव बनाए रखने के लिए ‘इस रूप में सहेजें…’ चुनें  {shortcut}"
+hr = "Odaberite „Spremi kao…” da biste zadržali promjene  {shortcut}"
+hu = "Mentés másként… a módosítások megőrzéséhez  {shortcut}"
+id = "Simpan Sebagai… untuk menyimpan perubahan  {shortcut}"
+it = "Salvare con nome… per conservare le modifiche  {shortcut}"
+ja = "「別名で保存…」で変更を残す  {shortcut}"
+kk = "Өзгерістерді сақтау үшін «Басқаша сақтау…» пәрменін таңдаңыз  {shortcut}"
+ko = "다른 이름으로 저장…으로 변경 사항 보관  {shortcut}"
+lt = "Norėdami išsaugoti pakeitimus, rinkitės „Įrašyti kaip…“  {shortcut}"
+ms = "Simpan Sebagai… untuk mengekalkan perubahan  {shortcut}"
+nb = "Bruk Lagre som… for å beholde endringene  {shortcut}"
+nl = "Kies ‘Opslaan als…’ om wijzigingen te behouden  {shortcut}"
+pl = "Zapisz jako…, aby zachować zmiany  {shortcut}"
+pt-BR = "Salvar como… para manter as alterações  {shortcut}"
+pt-PT = "Guardar como… para manter as alterações  {shortcut}"
+ro = "Salvează ca… pentru a păstra modificările  {shortcut}"
+ru = "Чтобы сохранить изменения, выберите «Сохранить как…»  {shortcut}"
+si = "වෙනස්කම් තබා ගැනීමට වෙනත් නමකින් සුරකින්න…  {shortcut}"
+sk = "Uložiť ako… a zachovať zmeny  {shortcut}"
+sr = "Задржи измене помоћу опције „Сачувај као…“  {shortcut}"
+sv = "Använd Spara som… för att behålla ändringarna  {shortcut}"
+th = "ใช้บันทึกเป็น… เพื่อเก็บการเปลี่ยนแปลง  {shortcut}"
+tr = "Değişiklikleri korumak için Farklı Kaydet…  {shortcut}"
+uk = "Зберегти як…, щоб не втратити зміни  {shortcut}"
+ur = "تبدیلیاں رکھنے کے لیے باسمِ دیگر محفوظ کریں…  {shortcut}"
+vi = "Lưu thành… để giữ thay đổi  {shortcut}"
+zh-Hans = "另存为…以保留更改  {shortcut}"
+zh-Hant = "另存為…以保留變更  {shortcut}"
 
 [files_carly.file_context_menu.reveal_in_files]
 en = "Reveal in Files"
@@ -3773,7 +3773,7 @@ sk = "Odoslať agentovi…"
 sr = "Пошаљи агенту…"
 sv = "Skicka till agent…"
 th = "ส่งไปยังเอเจนต์…"
-tr = "Aracıya gönder…"
+tr = "Ajana gönder…"
 uk = "Надіслати агенту…"
 ur = "ایجنٹ کو بھیجیں…"
 vi = "Gửi cho tác nhân…"
@@ -7058,7 +7058,7 @@ sk = "Nie je k dispozícii žiadny blok agenta, do ktorého by sa dal odoslať v
 sr = "Нема блока агента којем се може послати избор"
 sv = "Det finns inget agentblock att skicka till"
 th = "ไม่มีบล็อกเอเจนต์ให้ส่งไป"
-tr = "Gönderilecek aracı bloğu yok"
+tr = "Gönderilebilecek bir ajan bloğu yok"
 uk = "Немає блоку агента, якому можна надіслати виділене"
 ur = "بھیجنے کے لیے کوئی ایجنٹ بلاک نہیں ہے"
 vi = "Không có khối tác nhân để gửi đến"
@@ -7103,7 +7103,7 @@ sk = "Vytvorte blok cez položku „Nový blok agenta“ a potom výber odošlit
 sr = "Покрени агента помоћу опције „Нови блок агента“, па поново пошаљи избор"
 sv = "Skapa ett block med Nytt agentblock och skicka sedan markeringen igen"
 th = "สร้างบล็อกด้วย «บล็อกเอเจนต์ใหม่» แล้วส่งส่วนที่เลือกอีกครั้ง"
-tr = "Yeni aracı bloğuyla bir tane başlat, sonra seçimi yeniden gönder"
+tr = "Yeni bir ajan bloğu açıp seçimi yeniden gönderin"
 uk = "Створіть блок командою «Новий блок агента», а потім надішліть виділене ще раз"
 ur = "نیا ایجنٹ بلاک کا اختیار استعمال کریں، پھر منتخب حصہ دوبارہ بھیجیں"
 vi = "Tạo một khối bằng Khối tác nhân mới, rồi gửi lại lựa chọn"
@@ -7148,7 +7148,7 @@ sk = "Spustite ho príkazom Nový blok agenta a potom súbor odošlite znova"
 sr = "Покрени једног помоћу „Нови блок агента“, па поново пошаљи датотеку"
 sv = "Starta en med Nytt agentblock och skicka sedan filen igen"
 th = "เริ่มเอเจนต์ด้วย \"บล็อกเอเจนต์ใหม่\" แล้วส่งไฟล์อีกครั้ง"
-tr = "Yeni aracı bloğu ile bir tane başlatın, ardından dosyayı yeniden gönderin"
+tr = "Yeni bir ajan bloğu açıp dosyayı yeniden gönderin"
 uk = "Запустіть його через «Новий блок агента», а потім надішліть файл ще раз"
 ur = "نیا ایجنٹ بلاک بنا کر ایک شروع کریں، پھر فائل دوبارہ بھیجیں"
 vi = "Hãy bắt đầu một tác nhân bằng Khối tác nhân mới, rồi gửi lại tệp"
@@ -9398,7 +9398,7 @@ sk = "Otvoriť vedľa"
 sr = "Отвори у суседном окну"
 sv = "Öppna vid sidan om"
 th = "เปิดด้านข้าง"
-tr = "Yana Aç"
+tr = "Yan bölmede aç"
 uk = "Відкрити поруч"
 ur = "پہلو میں کھولیں"
 vi = "Mở sang bên"
@@ -9443,7 +9443,7 @@ sk = "Otvoriť na novej karte"
 sr = "Отвори у новој картици"
 sv = "Öppna i ny flik"
 th = "เปิดในแท็บใหม่"
-tr = "Yeni Sekmede Aç"
+tr = "Yeni sekmede aç"
 uk = "Відкрити в новій вкладці"
 ur = "نئے ٹیب میں کھولیں"
 vi = "Mở trong thẻ mới"
@@ -9533,7 +9533,7 @@ sk = "Nový súbor"
 sr = "Нова датотека"
 sv = "Ny fil"
 th = "ไฟล์ใหม่"
-tr = "Yeni Dosya"
+tr = "Yeni dosya"
 uk = "Новий файл"
 ur = "نئی فائل"
 vi = "Tệp mới"
@@ -9578,7 +9578,7 @@ sk = "Nový priečinok"
 sr = "Нова фасцикла"
 sv = "Ny mapp"
 th = "โฟลเดอร์ใหม่"
-tr = "Yeni Klasör"
+tr = "Yeni klasör"
 uk = "Нова папка"
 ur = "نیا فولڈر"
 vi = "Thư mục mới"
@@ -9983,7 +9983,7 @@ sk = "Premenovať…"
 sr = "Преименуј…"
 sv = "Byt namn…"
 th = "เปลี่ยนชื่อ…"
-tr = "Yeniden Adlandır…"
+tr = "Yeniden adlandır…"
 uk = "Перейменувати…"
 ur = "نام بدلیں…"
 vi = "Đổi tên…"
@@ -10208,7 +10208,7 @@ sk = "Presunúť do koša"
 sr = "Премести у корпу"
 sv = "Flytta till papperskorgen"
 th = "ย้ายไปถังขยะ"
-tr = "Çöp Kutusuna Taşı"
+tr = "Çöp kutusuna taşı"
 uk = "Перемістити в кошик"
 ur = "ردی کی ٹوکری میں بھیجیں"
 vi = "Chuyển vào Thùng rác"
@@ -10343,7 +10343,7 @@ sk = "Zobraziť skryté súbory"
 sr = "Прикажи скривене датотеке"
 sv = "Visa dolda filer"
 th = "แสดงไฟล์ที่ซ่อน"
-tr = "Gizli Dosyaları Göster"
+tr = "Gizli dosyaları göster"
 uk = "Показувати приховані файли"
 ur = "پوشیدہ فائلیں دکھائیں"
 vi = "Hiện tệp ẩn"
@@ -10388,7 +10388,7 @@ sk = "Zobraziť ignorované súbory"
 sr = "Прикажи игнорисане датотеке"
 sv = "Visa ignorerade filer"
 th = "แสดงไฟล์ที่ละเว้น"
-tr = "Yok Sayılan Dosyaları Göster"
+tr = "Yok sayılan dosyaları göster"
 uk = "Показувати ігноровані файли"
 ur = "نظر انداز کی گئی فائلیں دکھائیں"
 vi = "Hiện tệp bị bỏ qua"
@@ -10523,7 +10523,7 @@ sk = "Zoradiť podľa"
 sr = "Сортирај по"
 sv = "Sortera efter"
 th = "เรียงตาม"
-tr = "Sıralama Ölçütü"
+tr = "Sıralama ölçütü"
 uk = "Сортувати за"
 ur = "ترتیب بلحاظ"
 vi = "Sắp xếp theo"
@@ -10613,7 +10613,7 @@ sk = "Dátum zmeny"
 sr = "Датум измене"
 sv = "Ändringsdatum"
 th = "วันที่แก้ไข"
-tr = "Değiştirilme Tarihi"
+tr = "Değiştirilme tarihi"
 uk = "Дата змінення"
 ur = "تبدیلی کی تاریخ"
 vi = "Ngày sửa đổi"
@@ -12331,49 +12331,49 @@ zh-Hans = "此主机没有废纸篓，无法撤销此操作。"
 zh-Hant = "此主機沒有廢紙簍，無法復原此操作。"
 
 [files_carly.files_ops.busy_inserts_the_path_instead]
-en = "Busy — ⌥⏎ inserts the path instead"
-ar = "مشغول — استخدم ⌥⏎ لإدراج المسار بدلًا من ذلك"
-bg = "Заето — с ⌥⏎ вместо това се вмъква пътят"
-bn = "ব্যস্ত — এর পরিবর্তে ⌥⏎ পাথ সন্নিবেশ করে"
-cs = "Probíhá jiná operace — stisknutím ⌥⏎ místo toho vložíte cestu"
-da = "Optaget — ⌥⏎ indsætter stien i stedet"
-de = "Vorgang läuft – ⌥⏎ fügt stattdessen den Pfad ein"
-el = "Απασχολημένο — το ⌥⏎ εισάγει τη διαδρομή αντ' αυτού"
-es = "Ocupado — ⌥⏎ inserta la ruta en su lugar"
-et = "Hõivatud — ⌥⏎ lisab selle asemel tee"
-fa = "مشغول است — میان‌بر ⌥⏎ به‌جای آن مسیر را درج می‌کند"
-fi = "Varattu — ⌥⏎ lisää polun"
-fil = "Abala — ⌥⏎ ang gamitin para ipasok ang path"
-fr = "Occupé — ⌥⏎ insère le chemin à la place"
-he = "עסוק — ⌥⏎ מוסיף את הנתיב במקום"
-hi = "व्यस्त — ⌥⏎ दबाने पर इसकी जगह पाथ डाला जाएगा"
-hr = "Zauzeto — umjesto toga umetni putanju tipkama ⌥⏎"
-hu = "A terminál foglalt — a ⌥⏎ helyette beszúrja az útvonalat"
-id = "Sedang sibuk — gunakan ⌥⏎ untuk menyisipkan jalur"
-it = "Operazione in corso — con ⌥⏎ si inserisce invece il percorso"
-ja = "処理中 — ⌥⏎で代わりにパスを挿入"
-kk = "Бос емес — ⌥⏎ оның орнына жолды кірістіреді"
-ko = "작업 중 — ⌥⏎을 누르면 대신 경로를 삽입합니다"
-lt = "Užimta – paspaudus ⌥⏎ bus įterptas kelias"
-ms = "Sibuk — gunakan ⌥⏎ untuk menyisipkan laluan"
-nb = "Opptatt – ⌥⏎ setter inn stien i stedet"
-nl = "Bezig — ⌥⏎ voegt in plaats daarvan het pad in"
-pl = "Zajęte — ⌥⏎ zamiast tego wstawia ścieżkę"
-pt-BR = "Ocupado — ⌥⏎ insere o caminho em vez disso"
-pt-PT = "Ocupado — ⌥⏎ insere o caminho em alternativa"
-ro = "Ocupat — folosește ⌥⏎ pentru a insera calea în schimb"
-ru = "Занято — по ⌥⏎ будет вставлен путь"
-si = "කාර්යබහුලයි — ⌥⏎ මඟින් ඒ වෙනුවට මාර්ගය ඇතුළත් කරයි"
-sk = "Terminál je zaneprázdnený — ⌥⏎ namiesto toho vloží cestu"
-sr = "Заузето — уместо тога, ⌥⏎ умеће путању"
-sv = "Upptagen – ⌥⏎ infogar sökvägen i stället"
-th = "กำลังทำงาน — กด ⌥⏎ เพื่อแทรกพาธแทน"
-tr = "Meşgul — ⌥⏎ bunun yerine yolu ekler"
-uk = "Зайнято — натомість ⌥⏎ вставляє шлях"
-ur = "مصروف ہے — ⌥⏎ اس کے بجائے پاتھ درج کرتا ہے"
-vi = "Đang bận — ⌥⏎ sẽ chèn đường dẫn thay thế"
-zh-Hans = "正忙 — 可按 ⌥⏎ 插入路径"
-zh-Hant = "正忙 — 可按 ⌥⏎ 插入路徑"
+en = "Busy — {keys} inserts the path instead"
+ar = "مشغول — استخدم {keys} لإدراج المسار بدلًا من ذلك"
+bg = "Заето — с {keys} вместо това се вмъква пътят"
+bn = "ব্যস্ত — এর পরিবর্তে {keys} পাথ সন্নিবেশ করে"
+cs = "Probíhá jiná operace — stisknutím {keys} místo toho vložíte cestu"
+da = "Optaget — {keys} indsætter stien i stedet"
+de = "Vorgang läuft – {keys} fügt stattdessen den Pfad ein"
+el = "Απασχολημένο — το {keys} εισάγει τη διαδρομή αντ' αυτού"
+es = "Ocupado — {keys} inserta la ruta en su lugar"
+et = "Hõivatud — {keys} lisab selle asemel tee"
+fa = "مشغول است — میان‌بر {keys} به‌جای آن مسیر را درج می‌کند"
+fi = "Varattu — {keys} lisää polun"
+fil = "Abala — {keys} ang gamitin para ipasok ang path"
+fr = "Occupé — {keys} insère le chemin à la place"
+he = "עסוק — {keys} מוסיף את הנתיב במקום"
+hi = "व्यस्त — {keys} दबाने पर इसकी जगह पाथ डाला जाएगा"
+hr = "Zauzeto — umjesto toga umetni putanju tipkama {keys}"
+hu = "A terminál foglalt — a {keys} helyette beszúrja az útvonalat"
+id = "Sedang sibuk — gunakan {keys} untuk menyisipkan jalur"
+it = "Operazione in corso — con {keys} si inserisce invece il percorso"
+ja = "処理中 — {keys}で代わりにパスを挿入"
+kk = "Бос емес — {keys} оның орнына жолды кірістіреді"
+ko = "작업 중 — {keys}을 누르면 대신 경로를 삽입합니다"
+lt = "Užimta – paspaudus {keys} bus įterptas kelias"
+ms = "Sibuk — gunakan {keys} untuk menyisipkan laluan"
+nb = "Opptatt – {keys} setter inn stien i stedet"
+nl = "Bezig — {keys} voegt in plaats daarvan het pad in"
+pl = "Zajęte — {keys} zamiast tego wstawia ścieżkę"
+pt-BR = "Ocupado — {keys} insere o caminho em vez disso"
+pt-PT = "Ocupado — {keys} insere o caminho em alternativa"
+ro = "Ocupat — folosește {keys} pentru a insera calea în schimb"
+ru = "Занято — по {keys} будет вставлен путь"
+si = "කාර්යබහුලයි — {keys} මඟින් ඒ වෙනුවට මාර්ගය ඇතුළත් කරයි"
+sk = "Terminál je zaneprázdnený — {keys} namiesto toho vloží cestu"
+sr = "Заузето — уместо тога, {keys} умеће путању"
+sv = "Upptagen – {keys} infogar sökvägen i stället"
+th = "กำลังทำงาน — กด {keys} เพื่อแทรกพาธแทน"
+tr = "Meşgul — {keys} bunun yerine yolu ekler"
+uk = "Зайнято — натомість {keys} вставляє шлях"
+ur = "مصروف ہے — {keys} اس کے بجائے پاتھ درج کرتا ہے"
+vi = "Đang bận — {keys} sẽ chèn đường dẫn thay thế"
+zh-Hans = "正忙 — 可按 {keys} 插入路径"
+zh-Hant = "正忙 — 可按 {keys} 插入路徑"
 
 [files_carly.files_ops.delete]
 en = "Delete"
@@ -12599,6 +12599,96 @@ ur = "مستقل طور پر حذف کریں؟ یہ کارروائی واپس ن
 vi = "Xóa vĩnh viễn? Không thể hoàn tác."
 zh-Hans = "要永久删除吗？此操作无法撤销。"
 zh-Hant = "要永久刪除嗎？此操作無法復原。"
+
+[files_carly.files_ops.this_can_t_be_undone]
+en = "This can't be undone."
+ar = "لا يمكن التراجع عن هذا الإجراء."
+bg = "Действието не може да се отмени."
+bn = "এটি ফিরিয়ে আনা যাবে না।"
+cs = "Tuto akci nelze vrátit zpět."
+da = "Det kan ikke fortrydes."
+de = "Das kann nicht rückgängig gemacht werden."
+el = "Αυτό δεν μπορεί να αναιρεθεί."
+es = "Esto no se puede deshacer."
+et = "Seda ei saa tagasi võtta."
+fa = "نمی‌توان این کار را برگرداند."
+fi = "Tätä ei voi kumota."
+fil = "Hindi na ito maa-undo."
+fr = "Cette action est irréversible."
+he = "אי אפשר לבטל את הפעולה."
+hi = "यह कार्रवाई वापस नहीं ली जा सकती।"
+hr = "Ova se radnja ne može poništiti."
+hu = "A művelet nem vonható vissza."
+id = "Tindakan ini tidak bisa diurungkan."
+it = "L’operazione non può essere annullata."
+ja = "この操作は元に戻せません。"
+kk = "Бұл әрекетті болдырмау мүмкін емес."
+ko = "이 작업은 되돌릴 수 없습니다."
+lt = "Šio veiksmo atšaukti negalima."
+ms = "Tindakan ini tidak boleh dibuat asal."
+nb = "Dette kan ikke angres."
+nl = "Je kunt dit niet ongedaan maken."
+pl = "Tej operacji nie można cofnąć."
+pt-BR = "Isso não pode ser desfeito."
+pt-PT = "Isto não pode ser desfeito."
+ro = "Acțiunea nu poate fi anulată."
+ru = "Это действие нельзя отменить."
+si = "මෙය ආපසු හැරවිය නොහැක."
+sk = "Túto akciu nemožno vrátiť späť."
+sr = "Ова радња не може да се опозове."
+sv = "Det går inte att ångra."
+th = "ย้อนกลับไม่ได้"
+tr = "Bu geri alınamaz."
+uk = "Цю дію не можна скасувати."
+ur = "یہ کارروائی واپس نہیں لی جا سکتی۔"
+vi = "Không thể hoàn tác."
+zh-Hans = "此操作无法撤销。"
+zh-Hant = "此操作無法復原。"
+
+[files_carly.files_ops.there_are_unsaved_changes_in_an_editor]
+en = "There are unsaved changes in an editor."
+ar = "توجد تغييرات غير محفوظة في أحد المحررات."
+bg = "В редактор има незапазени промени."
+bn = "একটি এডিটরে অসংরক্ষিত পরিবর্তন আছে।"
+cs = "V editoru jsou neuložené změny."
+da = "Der er ikke-gemte ændringer i en editor."
+de = "In einem Editor gibt es ungespeicherte Änderungen."
+el = "Υπάρχουν μη αποθηκευμένες αλλαγές σε ένα πρόγραμμα επεξεργασίας."
+es = "Hay cambios sin guardar en un editor."
+et = "Redaktoris on salvestamata muudatusi."
+fa = "در یک ویرایشگر تغییرات ذخیره‌نشده وجود دارد."
+fi = "Editorissa on tallentamattomia muutoksia."
+fil = "May mga hindi pa na-save na pagbabago sa isang editor."
+fr = "Un éditeur contient des modifications non enregistrées."
+he = "יש שינויים שלא נשמרו בעורך."
+hi = "एक एडिटर में न सहेजे गए बदलाव हैं।"
+hr = "U uređivaču postoje nespremljene promjene."
+hu = "Az egyik szerkesztőben nem mentett módosítások vannak."
+id = "Ada perubahan yang belum disimpan di editor."
+it = "In un editor ci sono modifiche non salvate."
+ja = "エディタに未保存の変更があります。"
+kk = "Редакторда сақталмаған өзгерістер бар."
+ko = "편집기에 저장하지 않은 변경 사항이 있습니다."
+lt = "Rengyklėje yra neįrašytų pakeitimų."
+ms = "Terdapat perubahan yang belum disimpan dalam editor."
+nb = "Det finnes ulagrede endringer i en editor."
+nl = "Er zijn niet-opgeslagen wijzigingen in een editor."
+pl = "W edytorze są niezapisane zmiany."
+pt-BR = "Há alterações não salvas em um editor."
+pt-PT = "Há alterações não guardadas num editor."
+ro = "Există modificări nesalvate într-un editor."
+ru = "В редакторе есть несохранённые изменения."
+si = "සංස්කාරකයක නොසුරැකි වෙනස්කම් ඇත."
+sk = "V editore sú neuložené zmeny."
+sr = "У уређивачу постоје несачуване измене."
+sv = "Det finns osparade ändringar i ett redigeringsprogram."
+th = "มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึกในเอดิเตอร์"
+tr = "Bir düzenleyicide kaydedilmemiş değişiklikler var."
+uk = "У редакторі є незбережені зміни."
+ur = "ایک ایڈیٹر میں غیر محفوظ تبدیلیاں موجود ہیں۔"
+vi = "Có thay đổi chưa lưu trong một trình soạn thảo."
+zh-Hans = "编辑器中有未保存的更改。"
+zh-Hant = "編輯器中有尚未儲存的變更。"
 
 [files_carly.files_ops.rename_name]
 en = "Rename {name}"
@@ -37748,7 +37838,7 @@ sk = "Terminál tu"
 sr = "Терминал овде"
 sv = "Terminal här"
 th = "เปิดเทอร์มินัลที่นี่"
-tr = "Burada terminal"
+tr = "Terminali burada aç"
 uk = "Термінал тут"
 ur = "یہاں ٹرمینل"
 vi = "Terminal tại đây"
@@ -37838,7 +37928,7 @@ sk = "Otvoriť v"
 sr = "Отвори у"
 sv = "Öppna i"
 th = "เปิดใน"
-tr = "Şurada aç"
+tr = "Başka bir yerde aç"
 uk = "Відкрити в"
 ur = "اس میں کھولیں"
 vi = "Mở bằng"
@@ -37933,3 +38023,1018 @@ ur = "{name} کھولیں"
 vi = "Mở {name}"
 zh-Hans = "打开 {name}"
 zh-Hant = "開啟 {name}"
+
+[files_carly.explorer.3d_models]
+en = "3D Models"
+tr = "3B modeller"
+zh-Hans = "3D 模型"
+
+[files_carly.explorer.archives]
+en = "Archives"
+tr = "Arşivler"
+zh-Hans = "归档文件"
+
+[files_carly.explorer.audio]
+en = "Audio"
+tr = "Ses"
+zh-Hans = "音频"
+
+[files_carly.explorer.back]
+en = "Back"
+tr = "Geri"
+zh-Hans = "后退"
+
+[files_carly.explorer.back_shortcut]
+en = "Back ({shortcut})"
+tr = "Geri ({shortcut})"
+zh-Hans = "后退 ({shortcut})"
+
+[files_carly.explorer.beside]
+en = "Beside"
+tr = "Yanında"
+zh-Hans = "侧边打开"
+
+[files_carly.explorer.cannot_open_folder]
+en = "Cannot open folder"
+tr = "Klasör açılamadı"
+zh-Hans = "无法打开文件夹"
+
+[files_carly.explorer.cannot_paste_across_different_hosts_yet]
+en = "Cannot paste across different hosts yet"
+tr = "Farklı makineler arasında yapıştırma henüz desteklenmiyor"
+zh-Hans = "暂不支持跨主机粘贴"
+
+[files_carly.explorer.clean]
+en = "Clean"
+tr = "Değişiklik yok"
+zh-Hans = "无更改"
+
+[files_carly.explorer.clear_filter]
+en = "Clear filter"
+tr = "Filtreyi temizle"
+zh-Hans = "清除筛选"
+
+[files_carly.explorer.close_preview]
+en = "Close preview"
+tr = "Önizlemeyi kapat"
+zh-Hans = "关闭预览"
+
+[files_carly.explorer.close_preview_shortcut]
+en = "Close preview (Space / Esc)"
+tr = "Önizlemeyi kapat (Boşluk / Esc)"
+zh-Hans = "关闭预览 (Space / Esc)"
+
+[files_carly.explorer.columns_view]
+en = "Columns view"
+tr = "Sütun görünümü"
+zh-Hans = "分栏视图"
+
+[files_carly.explorer.columns_view_shortcut]
+en = "Columns view ({shortcut})"
+tr = "Sütun görünümü ({shortcut})"
+zh-Hans = "分栏视图 ({shortcut})"
+
+[files_carly.explorer.config]
+en = "Config"
+tr = "Yapılandırma"
+zh-Hans = "配置文件"
+
+[files_carly.explorer.conflicted]
+en = "Conflicted"
+tr = "Çakışma var"
+zh-Hans = "有冲突"
+
+[files_carly.explorer.copied_items]
+en = "{count, plural, =1 {Copied # item} other {Copied # items}}"
+tr = "{count, plural, one {# öğe kopyalandı} other {# öğe kopyalandı}}"
+zh-Hans = "{count, plural, other {已复制 # 个项目}}"
+
+[files_carly.explorer.copy_items]
+en = "Copy {count} Items"
+tr = "{count} öğeyi kopyala"
+zh-Hans = "复制 {count} 个项目"
+
+[files_carly.explorer.copy_shortcut]
+en = "Copy ({shortcut})"
+tr = "Kopyala ({shortcut})"
+zh-Hans = "复制 ({shortcut})"
+
+[files_carly.explorer.create_a_new_folder_or_file_from_the_toolbar_or_context_menu]
+en = "Create a new folder or file from the toolbar or context menu."
+tr = "Araç çubuğundan veya sağ tık menüsünden klasör ya da dosya oluşturun."
+zh-Hans = "通过工具栏或上下文菜单新建文件夹或文件。"
+
+[files_carly.explorer.cut_items]
+en = "Cut {count} Items"
+tr = "{count} öğeyi kes"
+zh-Hans = "剪切 {count} 个项目"
+
+[files_carly.explorer.cut_items_toast]
+en = "{count, plural, =1 {Cut # item} other {Cut # items}}"
+tr = "{count, plural, one {# öğe kesildi} other {# öğe kesildi}}"
+zh-Hans = "{count, plural, other {已剪切 # 个项目}}"
+
+[files_carly.explorer.cut_shortcut]
+en = "Cut ({shortcut})"
+tr = "Kes ({shortcut})"
+zh-Hans = "剪切 ({shortcut})"
+
+[files_carly.explorer.data]
+en = "Data"
+tr = "Veri"
+zh-Hans = "数据"
+
+[files_carly.explorer.date]
+en = "{month} {day}, {year}"
+tr = "{day} {month} {year}"
+zh-Hans = "{year}年{month}{day}日"
+
+[files_carly.explorer.document]
+en = "Document"
+tr = "Belge"
+zh-Hans = "文档"
+
+[files_carly.explorer.documents]
+en = "Documents"
+tr = "Belgeler"
+zh-Hans = "文档"
+
+[files_carly.explorer.duplicate_shortcut]
+en = "Duplicate ({shortcut})"
+tr = "Çoğalt ({shortcut})"
+zh-Hans = "创建副本 ({shortcut})"
+
+[files_carly.explorer.earlier]
+en = "Earlier"
+tr = "Daha önce"
+zh-Hans = "更早"
+
+[files_carly.explorer.enclosing_folder]
+en = "Enclosing folder ({shortcut})"
+tr = "Üst klasör ({shortcut})"
+zh-Hans = "上级文件夹 ({shortcut})"
+
+[files_carly.explorer.enter_path]
+en = "Enter path…"
+tr = "Yol girin…"
+zh-Hans = "输入路径…"
+
+[files_carly.explorer.executable]
+en = "Executable"
+tr = "Yürütülebilir dosya"
+zh-Hans = "可执行文件"
+
+[files_carly.explorer.expand]
+en = "Expand"
+tr = "Genişlet"
+zh-Hans = "展开"
+
+[files_carly.explorer.files]
+en = "Files"
+tr = "Dosyalar"
+zh-Hans = "文件"
+
+[files_carly.explorer.files_count]
+en = "{f} files"
+tr = "{f} dosya"
+zh-Hans = "{f} 个文件"
+
+[files_carly.explorer.files_size]
+en = "Files Size"
+tr = "Dosya boyutu"
+zh-Hans = "文件大小"
+
+[files_carly.explorer.filter]
+en = "Filter…"
+tr = "Filtrele…"
+zh-Hans = "筛选…"
+
+[files_carly.explorer.folder_alias]
+en = "Folder Alias"
+tr = "Klasör bağlantısı"
+zh-Hans = "文件夹别名"
+
+[files_carly.explorer.folders]
+en = "Folders"
+tr = "Klasörler"
+zh-Hans = "文件夹"
+
+[files_carly.explorer.folders_and_files_count]
+en = "{d} folders, {f} files"
+tr = "{d} klasör, {f} dosya"
+zh-Hans = "{d} 个文件夹，{f} 个文件"
+
+[files_carly.explorer.folders_count]
+en = "{d} folders"
+tr = "{d} klasör"
+zh-Hans = "{d} 个文件夹"
+
+[files_carly.explorer.fonts]
+en = "Fonts"
+tr = "Yazı tipleri"
+zh-Hans = "字体"
+
+[files_carly.explorer.forward]
+en = "Forward"
+tr = "İleri"
+zh-Hans = "前进"
+
+[files_carly.explorer.forward_shortcut]
+en = "Forward ({shortcut})"
+tr = "İleri ({shortcut})"
+zh-Hans = "前进 ({shortcut})"
+
+[files_carly.explorer.full_pane_preview_shortcut]
+en = "Full-pane preview (Space)"
+tr = "Bölmenin tamamında önizle (Boşluk)"
+zh-Hans = "全窗格预览 (Space)"
+
+[files_carly.explorer.gallery_view]
+en = "Gallery view"
+tr = "Galeri görünümü"
+zh-Hans = "画廊视图"
+
+[files_carly.explorer.gallery_view_shortcut]
+en = "Gallery view ({shortcut})"
+tr = "Galeri görünümü ({shortcut})"
+zh-Hans = "画廊视图 ({shortcut})"
+
+[files_carly.explorer.git_branch]
+en = "Git branch"
+tr = "Git dalı"
+zh-Hans = "Git 分支"
+
+[files_carly.explorer.git_status]
+en = "Git Status"
+tr = "Git durumu"
+zh-Hans = "Git 状态"
+
+[files_carly.explorer.grid_icon_size]
+en = "Grid icon size"
+tr = "Izgara simgesi boyutu"
+zh-Hans = "网格图标大小"
+
+[files_carly.explorer.grid_view]
+en = "Grid view"
+tr = "Izgara görünümü"
+zh-Hans = "网格视图"
+
+[files_carly.explorer.grid_view_shortcut]
+en = "Grid view ({shortcut})"
+tr = "Izgara görünümü ({shortcut})"
+zh-Hans = "网格视图 ({shortcut})"
+
+[files_carly.explorer.group_by]
+en = "Group By"
+tr = "Grupla"
+zh-Hans = "分组方式"
+
+[files_carly.explorer.home]
+en = "Home"
+tr = "Ana klasör"
+zh-Hans = "主目录"
+
+[files_carly.explorer.home_path]
+en = "Home: {path}"
+tr = "Ana klasör · {path}"
+zh-Hans = "主目录：{path}"
+
+[files_carly.explorer.images]
+en = "Images"
+tr = "Görseller"
+zh-Hans = "图片"
+
+[files_carly.explorer.items]
+en = "Items"
+tr = "Öğeler"
+zh-Hans = "项目"
+
+[files_carly.explorer.items_count]
+en = "{total, plural, =1 {# item} other {# items}}"
+tr = "{total, plural, one {# öğe} other {# öğe}}"
+zh-Hans = "{total, plural, other {# 个项目}}"
+
+[files_carly.explorer.items_selected]
+en = "{n} items selected"
+tr = "{n} öğe seçildi"
+zh-Hans = "已选 {n} 个项目"
+
+[files_carly.explorer.items_summary]
+en = "{total} ({dirs, plural, =1 {# folder} other {# folders}}, {files, plural, =1 {# file} other {# files}})"
+tr = "{total} öğe ({dirs, plural, one {# klasör} other {# klasör}}, {files, plural, one {# dosya} other {# dosya}})"
+zh-Hans = "{total} 项（{dirs, plural, other {# 个文件夹}}，{files, plural, other {# 个文件}}）"
+
+[files_carly.explorer.keep_folders_on_top]
+en = "Keep Folders on Top"
+tr = "Klasörleri üstte tut"
+zh-Hans = "文件夹始终置顶"
+
+[files_carly.explorer.kind]
+en = "Kind"
+tr = "Tür"
+zh-Hans = "类型"
+
+[files_carly.explorer.larger_icons]
+en = "Larger icons"
+tr = "Simgeleri büyüt"
+zh-Hans = "放大图标"
+
+[files_carly.explorer.list_view]
+en = "List view"
+tr = "Liste görünümü"
+zh-Hans = "列表视图"
+
+[files_carly.explorer.list_view_shortcut]
+en = "List view ({shortcut})"
+tr = "Liste görünümü ({shortcut})"
+zh-Hans = "列表视图 ({shortcut})"
+
+[files_carly.explorer.location]
+en = "Location"
+tr = "Konum"
+zh-Hans = "位置"
+
+[files_carly.explorer.modified]
+en = "Modified"
+tr = "Değiştirildi"
+zh-Hans = "已修改"
+
+[files_carly.explorer.month_apr]
+en = "Apr"
+tr = "Nis"
+zh-Hans = "4月"
+
+[files_carly.explorer.month_aug]
+en = "Aug"
+tr = "Ağu"
+zh-Hans = "8月"
+
+[files_carly.explorer.month_dec]
+en = "Dec"
+tr = "Ara"
+zh-Hans = "12月"
+
+[files_carly.explorer.month_feb]
+en = "Feb"
+tr = "Şub"
+zh-Hans = "2月"
+
+[files_carly.explorer.month_jan]
+en = "Jan"
+tr = "Oca"
+zh-Hans = "1月"
+
+[files_carly.explorer.month_jul]
+en = "Jul"
+tr = "Tem"
+zh-Hans = "7月"
+
+[files_carly.explorer.month_jun]
+en = "Jun"
+tr = "Haz"
+zh-Hans = "6月"
+
+[files_carly.explorer.month_mar]
+en = "Mar"
+tr = "Mar"
+zh-Hans = "3月"
+
+[files_carly.explorer.month_may]
+en = "May"
+tr = "May"
+zh-Hans = "5月"
+
+[files_carly.explorer.month_nov]
+en = "Nov"
+tr = "Kas"
+zh-Hans = "11月"
+
+[files_carly.explorer.month_oct]
+en = "Oct"
+tr = "Eki"
+zh-Hans = "10月"
+
+[files_carly.explorer.month_sep]
+en = "Sep"
+tr = "Eyl"
+zh-Hans = "9月"
+
+[files_carly.explorer.move_to_trash_shortcut]
+en = "Move to Trash ({shortcut})"
+tr = "Çöp kutusuna taşı ({shortcut})"
+zh-Hans = "移到废纸篓 ({shortcut})"
+
+[files_carly.explorer.new_folder_key]
+en = "New Folder  {shortcut}"
+tr = "Yeni klasör  {shortcut}"
+zh-Hans = "新建文件夹  {shortcut}"
+
+[files_carly.explorer.new_folder_shortcut]
+en = "New Folder ({shortcut})"
+tr = "Yeni klasör ({shortcut})"
+zh-Hans = "新建文件夹 ({shortcut})"
+
+[files_carly.explorer.next_shortcut]
+en = "Next (↓)"
+tr = "Sonraki (↓)"
+zh-Hans = "下一项 (↓)"
+
+[files_carly.explorer.no_matching_files]
+en = "No matching files"
+tr = "Eşleşen dosya yok"
+zh-Hans = "没有匹配的文件"
+
+[files_carly.explorer.no_matching_items]
+en = "No matching items"
+tr = "Eşleşen öğe yok"
+zh-Hans = "没有匹配的项目"
+
+[files_carly.explorer.none]
+en = "None"
+tr = "Yok"
+zh-Hans = "无"
+
+[files_carly.explorer.nothing_in_this_folder_matches_your_filter]
+en = "Nothing in this folder matches your filter."
+tr = "Bu klasörde filtrenizle eşleşen öğe yok."
+zh-Hans = "此文件夹中没有符合筛选条件的项目。"
+
+[files_carly.explorer.open_beside]
+en = "Open Beside"
+tr = "Yan bölmede aç"
+zh-Hans = "在侧边打开"
+
+[files_carly.explorer.open_beside_key]
+en = "Open Beside  {shortcut}"
+tr = "Yanında aç  {shortcut}"
+zh-Hans = "在侧边打开  {shortcut}"
+
+[files_carly.explorer.open_folder]
+en = "Open Folder"
+tr = "Klasörü aç"
+zh-Hans = "打开文件夹"
+
+[files_carly.explorer.open_git_block]
+en = "Open Git Block"
+tr = "Git bloğunu aç"
+zh-Hans = "打开 Git 块"
+
+[files_carly.explorer.open_in_new_files_block]
+en = "Open in New Files Block"
+tr = "Yeni dosya bloğunda aç"
+zh-Hans = "在新文件块中打开"
+
+[files_carly.explorer.open_shortcut]
+en = "Open ({shortcut})"
+tr = "Aç ({shortcut})"
+zh-Hans = "打开 ({shortcut})"
+
+[files_carly.explorer.other]
+en = "Other"
+tr = "Diğer"
+zh-Hans = "其他"
+
+[files_carly.explorer.parent_folder]
+en = "Up"
+tr = "Üst klasör"
+zh-Hans = "上一级"
+
+[files_carly.explorer.paste_into_folder]
+en = "Paste into Folder"
+tr = "Klasöre yapıştır"
+zh-Hans = "粘贴到文件夹"
+
+[files_carly.explorer.path]
+en = "Path"
+tr = "Yol"
+zh-Hans = "路径"
+
+[files_carly.explorer.permissions]
+en = "Permissions"
+tr = "İzinler"
+zh-Hans = "权限"
+
+[files_carly.explorer.plain_text]
+en = "Plain Text"
+tr = "Düz metin"
+zh-Hans = "纯文本"
+
+[files_carly.explorer.polling]
+en = "Polling"
+tr = "Düzenli olarak denetleniyor"
+zh-Hans = "轮询"
+
+[files_carly.explorer.preview]
+en = "Preview"
+tr = "Önizleme"
+zh-Hans = "预览"
+
+[files_carly.explorer.preview_and_inspector]
+en = "Preview and Inspector"
+tr = "Önizleme ve ayrıntılar"
+zh-Hans = "预览与检查器"
+
+[files_carly.explorer.preview_double_click_or_press_to_open]
+en = "Preview — double-click or press {shortcut} to open"
+tr = "Önizleme · Açmak için çift tıklayın veya {shortcut}’a basın"
+zh-Hans = "预览 — 双击或按 {shortcut} 打开"
+
+[files_carly.explorer.previous_30_days]
+en = "Previous 30 Days"
+tr = "Son 30 gün"
+zh-Hans = "过去 30 天"
+
+[files_carly.explorer.previous_7_days]
+en = "Previous 7 Days"
+tr = "Son 7 gün"
+zh-Hans = "过去 7 天"
+
+[files_carly.explorer.previous_shortcut]
+en = "Previous (↑)"
+tr = "Önceki (↑)"
+zh-Hans = "上一项 (↑)"
+
+[files_carly.explorer.quick_look]
+en = "Quick Look"
+tr = "Hızlı önizleme"
+zh-Hans = "快速查看"
+
+[files_carly.explorer.recursive_search]
+en = "Recursive search"
+tr = "Alt klasörlerde ara"
+zh-Hans = "递归搜索"
+
+[files_carly.explorer.redid_file_operation]
+en = "Redid file operation"
+tr = "Dosya işlemi tekrarlandı"
+zh-Hans = "已重做文件操作"
+
+[files_carly.explorer.redo_file_operation_shortcut]
+en = "Redo file operation ({shortcut})"
+tr = "Dosya işlemini yinele ({shortcut})"
+zh-Hans = "重做文件操作 ({shortcut})"
+
+[files_carly.explorer.refresh]
+en = "Refresh"
+tr = "Yenile"
+zh-Hans = "刷新"
+
+[files_carly.explorer.remote_media_can_be_opened_in_a_file_block]
+en = "Remote media can be opened in a File block"
+tr = "Uzak makinedeki medya bir dosya bloğunda açılabilir"
+zh-Hans = "可在文件块中打开远程媒体"
+
+[files_carly.explorer.scripts]
+en = "Scripts"
+tr = "Betikler"
+zh-Hans = "脚本"
+
+[files_carly.explorer.search_subfolders_recursively]
+en = "Search subfolders recursively"
+tr = "Alt klasörlerde de ara"
+zh-Hans = "递归搜索子文件夹"
+
+[files_carly.explorer.select_a_file_to_preview]
+en = "Select a file to preview"
+tr = "Önizlemek için bir dosya seçin"
+zh-Hans = "选择一个文件进行预览"
+
+[files_carly.explorer.selection]
+en = "Selection"
+tr = "Seçim"
+zh-Hans = "所选项目"
+
+[files_carly.explorer.selection_count]
+en = "{n} of {total} selected"
+tr = "{total} öğeden {n} tanesi seçildi"
+zh-Hans = "已选择 {n} / {total}"
+
+[files_carly.explorer.show_hidden_files_shortcut]
+en = "Show hidden files ({shortcut})"
+tr = "Gizli dosyaları göster ({shortcut})"
+zh-Hans = "显示隐藏文件 ({shortcut})"
+
+[files_carly.explorer.showing_first]
+en = "Showing first {amount} of {size}"
+tr = "{size} boyutundaki dosyanın ilk {amount} kadarı gösteriliyor"
+zh-Hans = "仅显示前 {amount}（共 {size}）"
+
+[files_carly.explorer.showing_first_open]
+en = "Showing first {amount} of {size} — open file to view all"
+tr = "{size} boyutundaki dosyanın ilk {amount} kadarı gösteriliyor. Tamamını görmek için dosyayı açın."
+zh-Hans = "仅显示前 {amount}（共 {size}）— 打开文件以查看全部"
+
+[files_carly.explorer.size]
+en = "Size"
+tr = "Boyut"
+zh-Hans = "大小"
+
+[files_carly.explorer.smaller_icons]
+en = "Smaller icons"
+tr = "Simgeleri küçült"
+zh-Hans = "缩小图标"
+
+[files_carly.explorer.sort_group]
+en = "Sort & group"
+tr = "Sırala ve grupla"
+zh-Hans = "排序与分组"
+
+[files_carly.explorer.source_code]
+en = "Source Code"
+tr = "Kaynak kodu"
+zh-Hans = "源代码"
+
+[files_carly.explorer.special_file]
+en = "Special File"
+tr = "Özel dosya"
+zh-Hans = "特殊文件"
+
+[files_carly.explorer.staged]
+en = "Staged"
+tr = "Hazırlandı"
+zh-Hans = "已暂存"
+
+[files_carly.explorer.symbolic_link]
+en = "Symbolic Link"
+tr = "Sembolik bağlantı"
+zh-Hans = "符号链接"
+
+[files_carly.explorer.this_folder_is_empty]
+en = "This folder is empty"
+tr = "Bu klasör boş"
+zh-Hans = "此文件夹为空"
+
+[files_carly.explorer.this_year]
+en = "This Year"
+tr = "Bu yıl"
+zh-Hans = "今年"
+
+[files_carly.explorer.today]
+en = "Today"
+tr = "Bugün"
+zh-Hans = "今天"
+
+[files_carly.explorer.today_time]
+en = "Today, {time}"
+tr = "Bugün, {time}"
+zh-Hans = "今天 {time}"
+
+[files_carly.explorer.toggle_preview]
+en = "Toggle preview"
+tr = "Önizlemeyi aç veya kapat"
+zh-Hans = "显示或隐藏预览"
+
+[files_carly.explorer.toggle_preview_inspector_shortcut]
+en = "Toggle preview & inspector ({shortcut})"
+tr = "Önizleme ve ayrıntıları aç veya kapat ({shortcut})"
+zh-Hans = "显示或隐藏预览与检查器 ({shortcut})"
+
+[files_carly.explorer.too_large]
+en = "{size} is too large to preview"
+tr = "{size} boyutundaki dosya önizleme için fazla büyük"
+zh-Hans = "文件过大（{size}），无法预览"
+
+[files_carly.explorer.total_size]
+en = "Total Size"
+tr = "Toplam boyut"
+zh-Hans = "总大小"
+
+[files_carly.explorer.trash_items]
+en = "Move {count} Items to Trash"
+tr = "{count} öğeyi çöp kutusuna taşı"
+zh-Hans = "将 {count} 个项目移到废纸篓"
+
+[files_carly.explorer.try_a_shorter_search_query_or_clear_the_filter]
+en = "Try a shorter search query or clear the filter."
+tr = "Daha kısa bir ifade arayın veya filtreyi temizleyin."
+zh-Hans = "请尝试较短的搜索词或清除筛选条件。"
+
+[files_carly.explorer.undid_file_operation]
+en = "Undid file operation"
+tr = "Dosya işlemi geri alındı"
+zh-Hans = "已撤销文件操作"
+
+[files_carly.explorer.undo_file_operation_shortcut]
+en = "Undo file operation ({shortcut})"
+tr = "Dosya işlemini geri al ({shortcut})"
+zh-Hans = "撤销文件操作 ({shortcut})"
+
+[files_carly.explorer.unknown_date]
+en = "Unknown Date"
+tr = "Tarih bilinmiyor"
+zh-Hans = "未知日期"
+
+[files_carly.explorer.untracked]
+en = "Untracked"
+tr = "İzlenmiyor"
+zh-Hans = "未跟踪"
+
+[files_carly.explorer.video]
+en = "Video"
+tr = "Video"
+zh-Hans = "视频"
+
+[files_carly.explorer.view_mode]
+en = "View mode"
+tr = "Görünüm biçimi"
+zh-Hans = "视图模式"
+
+[files_carly.explorer.yesterday]
+en = "Yesterday"
+tr = "Dün"
+zh-Hans = "昨天"
+
+[files_carly.explorer.yesterday_time]
+en = "Yesterday, {time}"
+tr = "Dün, {time}"
+zh-Hans = "昨天 {time}"
+
+[files_carly.editor.navigation_unavailable]
+en = "Navigation unavailable for this file"
+tr = "Bu dosyada kodda gezinme kullanılamıyor"
+zh-Hans = "此文件不支持代码导航"
+
+[files_carly.editor.no_definition]
+en = "No definition found"
+tr = "Tanım bulunamadı"
+zh-Hans = "未找到定义"
+
+[files_carly.editor.definitions]
+en = "Definitions"
+tr = "Tanımlar"
+zh-Hans = "定义"
+
+[files_carly.editor.no_references]
+en = "No references found"
+tr = "Kullanıldığı yerler bulunamadı"
+zh-Hans = "未找到引用"
+
+[files_carly.editor.no_quick_fixes]
+en = "No quick fixes available"
+tr = "Uygulanabilir hızlı düzeltme yok"
+zh-Hans = "没有可用的快速修复"
+
+[files_carly.editor.cannot_rename]
+en = "Cannot rename symbol here"
+tr = "Sembol burada yeniden adlandırılamıyor"
+zh-Hans = "此处无法重命名符号"
+
+[files_carly.editor.no_edits]
+en = "Server returned no edits"
+tr = "Sunucudan düzenleme gelmedi"
+zh-Hans = "服务器未返回任何编辑内容"
+
+[files_carly.editor.renamed]
+en = "Renamed symbol"
+tr = "Sembol yeniden adlandırıldı"
+zh-Hans = "已重命名符号"
+
+[files_carly.editor.completion]
+en = "Completion"
+tr = "Tamamlama"
+zh-Hans = "代码补全"
+
+[files_carly.editor.restarting]
+en = "Restarting language server…"
+tr = "Dil sunucusu yeniden başlatılıyor…"
+zh-Hans = "正在重启语言服务器…"
+
+[files_carly.editor.enabled]
+en = "Enabled"
+tr = "Etkin"
+zh-Hans = "已启用"
+
+[files_carly.editor.disabled]
+en = "Disabled"
+tr = "Devre dışı"
+zh-Hans = "已禁用"
+
+[files_carly.editor.lsp_disabled]
+en = "LSP is disabled — enable it first"
+tr = "Önce dil sunucularını (LSP) etkinleştirin"
+zh-Hans = "LSP 已禁用 — 请先启用"
+
+[files_carly.editor.waiting_for_file]
+en = "Waiting for the file to open on its host"
+tr = "Dosyanın ana makinede açılması bekleniyor"
+zh-Hans = "正在等待文件在其所在主机上打开"
+
+[files_carly.editor.diagnostics]
+en = "Diagnostics"
+tr = "Tanılama"
+zh-Hans = "诊断"
+
+[files_carly.editor.no_diagnostics]
+en = "No diagnostics in this file"
+tr = "Bu dosyada tanılama iletisi yok"
+zh-Hans = "此文件中没有诊断问题"
+
+[files_carly.editor.autocomplete]
+en = "Autocomplete"
+tr = "Otomatik tamamlama"
+zh-Hans = "自动补全"
+
+[files_carly.editor.unsupported_snippet]
+en = "Unsupported snippet or conflicting edits. The file was not changed."
+tr = "Kod parçası desteklenmiyor veya düzenlemeler çakışıyor. Dosya değiştirilmedi."
+zh-Hans = "不支持的代码片段或存在编辑冲突。文件未被修改。"
+
+[files_carly.editor.no_workspace_edit]
+en = "Action has no direct workspace edit"
+tr = "Bu eylem çalışma alanında doğrudan bir düzenleme yapmıyor"
+zh-Hans = "该操作未包含可直接应用的工作区修改"
+
+[files_carly.editor.outside_fs]
+en = "The server returned a location outside the file system"
+tr = "Sunucu dosya sistemi dışında bir konum döndürdü"
+zh-Hans = "服务器返回了位于文件系统之外的位置"
+
+[files_carly.editor.references]
+en = "References"
+tr = "Kullanıldığı yerler"
+zh-Hans = "引用"
+
+[files_carly.editor.open_definition_beside]
+en = "Open Definition Beside"
+tr = "Tanımı yan bölmede aç"
+zh-Hans = "在侧边打开定义"
+
+[files_carly.editor.updated_files]
+en = "Updated {files, plural, =1 {# file} other {# files}}"
+tr = "{files, plural, other {# dosya güncellendi}}"
+zh-Hans = "{files, plural, other {已更新 # 个文件}}"
+
+[files_carly.editor.location]
+en = "Ln {line}, Col {column}"
+tr = "Satır {line}, Sütun {column}"
+zh-Hans = "第 {line} 行，第 {column} 列"
+
+[files_carly.editor.code_action_count]
+en = "Code Actions ({count})"
+tr = "Kod eylemleri ({count})"
+zh-Hans = "代码操作 ({count})"
+
+[files_carly.editor.quick_fix]
+en = "★ quickfix"
+tr = "★ hızlı düzeltme"
+zh-Hans = "★ 快速修复"
+
+[files_carly.editor.apply_hint]
+en = "{shortcut} Apply · Esc"
+tr = "{shortcut} Uygula · Esc"
+zh-Hans = "{shortcut} 应用 · Esc 取消"
+
+[files_carly.editor.rename_hint]
+en = "Rename Symbol ({shortcut} to apply, Esc to cancel)"
+tr = "Sembolü yeniden adlandır ({shortcut} uygular, Esc iptal eder)"
+zh-Hans = "重命名符号（按 {shortcut} 应用，按 Esc 取消）"
+
+[files_carly.editor.read_only]
+en = "File is read-only"
+tr = "Dosya salt okunur"
+zh-Hans = "文件为只读"
+
+[files_carly.editor.format_failed]
+en = "Format failed"
+tr = "Biçimlendirme başarısız oldu"
+zh-Hans = "格式化失败"
+
+[files_carly.editor.formatted]
+en = "Formatted with {formatter}"
+tr = "{formatter} ile biçimlendirildi"
+zh-Hans = "已使用 {formatter} 格式化"
+
+[files_carly.editor.no_grammar]
+en = "No Tree-sitter grammar for this file"
+tr = "Bu dosya için Tree-sitter dilbilgisi yok"
+zh-Hans = "此文件没有对应的 Tree-sitter 语法"
+
+[files_carly.editor.grammar_builtin]
+en = "{language} grammar is built in"
+tr = "{language} dilbilgisi yerleşik"
+zh-Hans = "{language} 语法已内置"
+
+[files_carly.editor.grammar_installed]
+en = "{language} grammar is already installed"
+tr = "{language} dilbilgisi zaten kurulu"
+zh-Hans = "{language} 语法已安装"
+
+[files_carly.editor.grammar_download]
+en = "Downloading {language} grammar…"
+tr = "{language} dilbilgisi indiriliyor…"
+zh-Hans = "正在下载 {language} 语法…"
+
+[files_carly.editor.grammar_install_ok]
+en = "Installed {language} grammar"
+tr = "{language} dilbilgisi kuruldu"
+zh-Hans = "已安装 {language} 语法"
+
+[files_carly.editor.grammar_install_failed]
+en = "Could not download {language} grammar"
+tr = "{language} dilbilgisi indirilemedi"
+zh-Hans = "无法下载 {language} 语法"
+
+[files_carly.editor.custom_ai]
+en = "Custom AI"
+tr = "Özel yapay zekâ"
+zh-Hans = "自定义 AI"
+
+[files_carly.editor.no_provider]
+en = "No provider"
+tr = "Sağlayıcı yok"
+zh-Hans = "未配置提供商"
+
+[files_carly.editor.unavailable_on_web]
+en = "Unavailable on web"
+tr = "Web sürümünde kullanılamıyor"
+zh-Hans = "在网页端不可用"
+
+[files_carly.editor.inline_ai_requires_a_native_tern_host]
+en = "Inline AI requires a native Tern host."
+tr = "Yerinde yapay zekâ ile düzenleme, Tern’in yerel sürümünü gerektirir."
+zh-Hans = "行内 AI 需要使用原生 Tern 主机。"
+
+[files_carly.editor.ai_returned_an_empty_response]
+en = "AI returned an empty response"
+tr = "Yapay zekâ boş yanıt döndürdü"
+zh-Hans = "AI 返回了空响应"
+
+[files_carly.editor.sensitive]
+en = "Sensitive files are never sent to AI providers."
+tr = "Hassas dosyalar yapay zekâ sağlayıcılarına gönderilmez."
+zh-Hans = "敏感文件绝不会发送给 AI 提供商。"
+
+[files_carly.editor.inline_blocked]
+en = "Inline AI blocked"
+tr = "Yapay zekâ ile yerinde düzenleme engellendi"
+zh-Hans = "行内 AI 已被阻止"
+
+[files_carly.editor.inline_read_only]
+en = "Inline AI edit requires an editable buffer."
+tr = "Yerinde yapay zekâ ile düzenleme için dosyanın yazılabilir olması gerekir."
+zh-Hans = "行内 AI 编辑需要可编辑的缓冲区。"
+
+[files_carly.editor.prediction_blocked]
+en = "Edit prediction blocked"
+tr = "Düzenleme önerisi engellendi"
+zh-Hans = "编辑预测已被阻止"
+
+[files_carly.editor.prediction_no_provider]
+en = "No prediction provider configured"
+tr = "Düzenleme önerileri için sağlayıcı ayarlanmamış"
+zh-Hans = "未配置编辑预测提供商"
+
+[files_carly.editor.prediction_configure]
+en = "Configure an endpoint in Settings › Files or sign in with omp."
+tr = "Ayarlar › Dosyalar ve Düzenleyici bölümünde bir uç nokta ayarlayın veya omp ile oturum açın."
+zh-Hans = "请在“设置 › 文件与编辑器”中配置端点，或登录 omp。"
+
+[files_carly.editor.prediction_enabled]
+en = "Edit predictions enabled"
+tr = "Düzenleme önerileri açıldı"
+zh-Hans = "已启用编辑预测"
+
+[files_carly.editor.prediction_disabled]
+en = "Edit predictions disabled"
+tr = "Düzenleme önerileri kapatıldı"
+zh-Hans = "已禁用编辑预测"
+
+[files_carly.editor.outline_count]
+en = "Outline {count}"
+tr = "Ana hatlar ({count})"
+zh-Hans = "大纲 ({count})"
+
+[files_carly.editor.wiki_links]
+en = "Wikilinks"
+tr = "Viki bağlantıları"
+zh-Hans = "Wiki 链接"
+
+[files_carly.editor.ai_configure_provider]
+en = "No AI provider configured. Sign in with omp, set OPENAI_API_KEY / ANTHROPIC_API_KEY, or configure a custom endpoint in Settings › Files."
+tr = "Yapay zekâ sağlayıcısı ayarlanmamış. omp ile oturum açın, OPENAI_API_KEY / ANTHROPIC_API_KEY değişkenlerinden birini ayarlayın veya Ayarlar › Dosyalar ve Düzenleyici bölümünde özel bir uç nokta belirtin."
+zh-Hans = "未配置 AI 提供商。请登录 omp、设置 OPENAI_API_KEY / ANTHROPIC_API_KEY，或在“设置 › 文件与编辑器”中配置自定义端点。"
+
+[files_carly.editor.language_servers]
+en = "Language Servers (LSP)"
+tr = "Dil sunucuları (LSP)"
+zh-Hans = "语言服务器 (LSP)"
+
+[files_carly.files_phone_acts.move_entry]
+en = "Move {name}"
+tr = "Taşı · {name}"
+zh-Hans = "移动 {name}"
+
+[files_carly.files_phone_acts.move_from]
+en = "from {folder}/"
+tr = "Kaynak klasör · {folder}/"
+zh-Hans = "来自 {folder}/"
+
+[files_carly.files_phone_acts.moved_entry]
+en = "Moved {name} to {folder}/"
+tr = "{name}, {folder}/ klasörüne taşındı"
+zh-Hans = "已将 {name} 移动到 {folder}/"
+
+[files_carly.files_phone_acts.moved_items]
+en = "Moved {count} items to {folder}/"
+tr = "{count} öğe {folder}/ klasörüne taşındı"
+zh-Hans = "已将 {count} 个项目移动到 {folder}/"

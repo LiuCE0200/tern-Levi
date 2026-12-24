@@ -76,7 +76,7 @@ ignored.
 | `service` (alias `host`) | string | one of `host`, `window`, `ui`, `syntaxes` | absent | Relative path inside the package, ending `.luau` or `.lua` |
 | `window` | string | one of `host`, `window`, `ui`, `syntaxes` | absent | Relative path inside the package, ending `.luau` or `.lua` |
 | `ui` | table of tables (`[ui.<name>]`) | one of `host`, `window`, `ui`, `syntaxes` | `{}` | Named restricted UI entries; see [`[ui.<name>]`](#uiname) |
-| `capabilities` | array of strings | no | `[]` | What the window entry asks for (`cx.cap`): capability names and `terminal.embed`/`web.embed`; granted only once the user approves them |
+| `capabilities` | array of strings | no | `[]` | What the window entry asks for (`cx.cap`, `tern.tools`): capability names (including window-only `tools` / `tools.write`), read-only `lsp` for [language server queries](api-window.md#lsp-cx), and `terminal.embed`/`web.embed`; granted only once the user approves them |
 | `styles` | array of strings | no | `[]` | Each a relative path inside the package; 256 KiB in total |
 | `syntaxes` | array of strings | one of `host`, `window`, `ui`, `syntaxes` | `[]` | Each a relative path inside the package: a `.sublime-syntax` file or a folder of them |
 | `locales` | string | no | `"locales"` if that directory exists | Relative catalog directory inside the package |
@@ -243,10 +243,11 @@ sheets. Windows from before Tern 0.9.61 run entries up to 256 KiB, styles
 included: they show a plugin with a larger entry as failed, asking to update
 Tern. See
 [Client-side UI bundles](../guides/blocks.md#client-side-ui-bundles). A block
-type mounts the entry its `[[blocks]] ui` names (`main` when absent) in its
-own pane's `pane.body` or `pane.header.actions`, never another pane's. The
-window's slots (`sidebar.panel`, `statusbar.widget`, `statusbar.popover`,
-`overlay.modal`, `context.menu`) and command lens blocks (`inline.lens`) take
+type mounts the entry its `[[blocks]] ui` names (`main` when absent, if the
+package has one) in its own pane's `pane.body` or `pane.header.actions`,
+never another pane's. The window's slots (`sidebar.panel`,
+`statusbar.widget`, `statusbar.popover`,
+`overlay.modal`, `overlay.panel`, `context.menu`) and command lens blocks (`inline.lens`) take
 no pane: the window entry mounts any entry there with
 `tern.ui.mount(id, { ui = "<name>", slot = … })`
 ([Window mounts](../guides/blocks.md#window-mounts)).
@@ -265,6 +266,8 @@ the same rule: a browser's instances lease on the daemon that runs them.
 | --- | --- |
 | `[ui.side]` with `slot = "sidebar.panel"` | `slot "sidebar.panel" is not a pane's: a window entry mounts it with tern.ui.mount` |
 | `[[blocks]]` with `ui = "x"` and no `[ui.x]` | `block "b" names no UI entry "x"` |
+| `[[blocks]]` without `ui` beside `[ui.side]`, with neither `host` nor `[ui.main]` | `block "b" names no UI entry "main"` |
+| `[[blocks]]` without `ui` beside `host` and `[ui.mian]`, which no block names | `block "b" names no UI entry "main": is [ui.mian] a misspelt [ui.main]?` |
 | `capabilities = ["shell"]` | `unknown capability "shell"` |
 | An entry with modules and messages over 1 MiB | `ui.main: its entry, modules and messages are over the 1048576-byte UI source limit (comments count)` |
 | `[ui.main]` with 33 `modules` | `ui.main: more than 32 modules` |
@@ -358,7 +361,7 @@ the palette, "Open with" menus and route decisions see on every replica.
 | `files` | array of strings | no | `[]` | File-name globs; a matching file offers "Open With › *title*" |
 | `palette` | boolean | no | `true` | Whether the palette offers "New *title* block" |
 | `fullscreen` | boolean | no | `false` | Whether the block has its tab to itself |
-| `ui` | string | no | `"main"` in a package with UI entries | The [`[ui.<name>]`](#uiname) entry its panes mount; must name one |
+| `ui` | string | no | `"main"` in a package with `[ui.main]` | The [`[ui.<name>]`](#uiname) entry its panes mount, drawn from the block's `model`; must name one. A block with no `ui` in a package without `[ui.main]` draws with `view`, whatever other entries the package has |
 
 `files` globs are matched against the file's name only (not its directory),
 ignoring ASCII case: `*.yaml` matches `Deploy.YAML`. "Open with *title*"

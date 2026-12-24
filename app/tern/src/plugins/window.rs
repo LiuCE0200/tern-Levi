@@ -17,7 +17,7 @@
 
 use std::{
 	cell::RefCell,
-	collections::{HashMap, VecDeque},
+	collections::{BTreeMap, HashMap, VecDeque},
 	hash::Hash,
 	path::PathBuf,
 	rc::{Rc, Weak},
@@ -25,6 +25,11 @@ use std::{
 };
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
+use stencil_git::{
+	model::{Operation, Working},
+	repo::RepoSession,
+	repos::Place,
+};
 use stencil_i18n::{Locale, with_locale};
 use stencil_kit::ToastLevel;
 use stencil_ui::Document;
@@ -38,14 +43,24 @@ use tern_plugins::{
 };
 
 use super::{
-	Command, Decision, EditorHover, Event, FilesButton, FilesInput, Formatters, LinkRequest,
-	OpenRequest, PaneInput, Segment, StatusSource, TabInput, WidgetDecl, WinInput, cx, ops::lua_id,
+	Command, Decision, EditorHover, Event, FilesInput, Formatters, GitInput, GitSpot, LinkRequest,
+	OpenRequest, PaneButton, PaneInput, PluginKeys, Segment, StatusSource, TabInput, WidgetDecl,
+	WinInput, cx, ops::lua_id,
 };
-use crate::{session::Toast, view::Tern};
+use crate::{
+	reviews,
+	session::{Toast, hosts},
+	view::{
+		Tern,
+		git::review::{self, Watched},
+		services::Capability,
+	},
+};
 
 pub mod carly;
 mod mounts;
 mod secrets;
+mod tools;
 
 /// The budget of a chrome formatter or an `available` check.
 const FORMATTER: Duration = Duration::from_millis(4);
@@ -54,7 +69,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 24] = [
+const EVENTS: [&str; 28] = [
 	"window_start",
 	"locale",
 	"canvas_action",
@@ -65,6 +80,8 @@ const EVENTS: [&str; 24] = [
 	"editor_hover",
 	"budget",
 	"agent_state",
+	"review_changed",
+	"git_changed",
 	"focus",
 	"pane_created",
 	"pane_closed",
@@ -76,6 +93,8 @@ const EVENTS: [&str; 24] = [
 	"title",
 	"agent_finished",
 	"float_moved",
+	"split_resized",
+	"zoom_changed",
 	"session_ended",
 	"process_exit",
 	"unload",
@@ -95,6 +114,12 @@ pub struct Window {
 	chrome:   ChromeCache,
 	/// The `agent_state` polling.
 	agents:   AgentWatch,
+	/// What reviews last showed, while a plugin listens to
+	/// `review_changed`.
+	reviews:  Option<BTreeMap<u64, Watched>>,
+	/// What the open repositories last held, while a plugin listens to
+	/// `git_changed`.
+	repos:    Option<HashMap<Place, RepoSeen>>,
 	/// What reaches outside the VMs: the wake, the watcher, Carly's queued
 	/// questions and the processes that outlive a reload.
 	host:     Host,
@@ -152,12 +177,13 @@ impl Registry {
 /// What every plugin registered, gathered in plugin order.
 #[derive(Default)]
 struct Contributions {
-	/// The keymap's plugin layer: chord, action name.
-	binds:         Vec<(String, String)>,
-	/// The plugins' palette rows.
-	commands:      Vec<Command>,
-	/// The plugins' Files pane header buttons.
-	files:         Vec<FilesButton>,
+	/// Shortcuts and command scopes (shared with [`with`]'s placeholder).
+	keys:          Rc<PluginKeys>,
+	/// The plugins' palette rows (shared with [`with`]'s placeholder).
+	commands:      Rc<[Command]>,
+	/// The plugins' buttons and menu items on built-in panes (shared with
+	/// [`with`]'s placeholder).
+	buttons:       Rc<Buttons>,
 	/// Which chrome formatters exist.
 	formatters:    Formatters,
 	/// `tern.chrome.program_icon` choices, the first plugin's for a key
@@ -168,6 +194,15 @@ struct Contributions {
 	widgets:       Vec<WidgetDecl>,
 	/// A plugin listens to `editor_hover`: file editors track the pointer.
 	editor_hover:  bool,
+}
+
+/// The plugins' buttons and menu items on built-in panes, in plugin order.
+#[derive(Default, PartialEq, Eq)]
+struct Buttons {
+	/// The Files pane's header.
+	files: Vec<PaneButton>,
+	/// The git blocks', by [`GitSpot`].
+	git:   [Vec<PaneButton>; GitSpot::ALL.len()],
 }
 
 /// The chrome formatters' cached results, by input.
@@ -198,6 +233,46 @@ struct AgentWatch {
 	at:     Option<Instant>,
 	/// A look put off to then (the last was too recent).
 	due:    Option<Instant>,
+}
+
+/// What `git_changed` compares of a repository.
+struct RepoSeen {
+	/// The session's version then: an equal one means nothing to compare.
+	version:   u64,
+	/// Its [`Snapshot::refs_sig`](stencil_git::model::Snapshot::refs_sig).
+	refs_sig:  u64,
+	/// Its index and worktree status.
+	working:   Working,
+	/// The operation git was in the middle of.
+	operation: Option<Operation>,
+}
+
+impl RepoSeen {
+	fn of(repo: &RepoSession) -> Self {
+		Self {
+			version:   repo.version,
+			refs_sig:  repo.snap.refs_sig,
+			working:   repo.snap.working.clone(),
+			operation: repo.snap.operation.clone(),
+		}
+	}
+
+	/// Takes what `repo` holds now; `true` when it is something else.
+	fn update(&mut self, repo: &RepoSession) -> bool {
+		if self.version == repo.version {
+			return false;
+		}
+		let snap = &repo.snap;
+		if self.refs_sig == snap.refs_sig
+			&& self.working == snap.working
+			&& self.operation == snap.operation
+		{
+			self.version = repo.version;
+			return false;
+		}
+		*self = Self::of(repo);
+		true
+	}
 }
 
 /// The window's links outside the plugin VMs, kept across reloads.
@@ -270,6 +345,8 @@ struct Handlers {
 	program_icons: Vec<(String, tern_icons::Icon)>,
 	/// `tern.files.button` buttons.
 	files:         Vec<ButtonDef>,
+	/// `tern.git` buttons and menu items, by [`GitSpot`].
+	git:           [Vec<ButtonDef>; GitSpot::ALL.len()],
 	/// `tern.on`: event name, handler.
 	events:        Vec<(String, Function)>,
 	/// Carly's documented exports.
@@ -296,6 +373,8 @@ struct Handlers {
 struct Def {
 	/// Its id within the plugin.
 	id:          String,
+	/// The block kind this command requires, if any.
+	block:       Option<String>,
 	/// Its label.
 	title:       String,
 	/// The hint in Settings › Keyboard.
@@ -330,11 +409,12 @@ struct WidgetViews {
 	panes: HashMap<PaneInput, HashMap<usize, Option<WidgetView>>>,
 }
 
-/// A `tern.files.button` button.
+/// A button or menu item on a built-in pane (`tern.files.button`,
+/// `tern.git`).
 struct ButtonDef {
 	/// Its id within the plugin.
 	id:    String,
-	/// Its tooltip.
+	/// Its tooltip or label.
 	title: String,
 	/// Its icon's name.
 	icon:  String,
@@ -349,9 +429,14 @@ impl Window {
 		self.registry.version
 	}
 
-	/// The keymap's plugin layer: chord, action name.
-	pub fn binds(&self) -> &[(String, String)] {
-		&self.contrib.binds
+	/// Shortcuts and command scopes for the keymap.
+	pub fn keys(&self) -> &PluginKeys {
+		&self.contrib.keys
+	}
+
+	/// The block kind `action` requires, if any.
+	pub fn scope(&self, action: &str) -> Option<&str> {
+		self.keys().scopes.get(action).map(String::as_str)
 	}
 
 	/// The plugins' palette rows (before their `available` checks).
@@ -360,8 +445,14 @@ impl Window {
 	}
 
 	/// The plugins' Files pane header buttons, in plugin order.
-	pub fn files_buttons(&self) -> &[FilesButton] {
-		&self.contrib.files
+	pub fn files_buttons(&self) -> &[PaneButton] {
+		&self.contrib.buttons.files
+	}
+
+	/// The plugins' buttons or menu items at `spot` of the git blocks, in
+	/// plugin order.
+	pub fn git_entries(&self, spot: GitSpot) -> &[PaneButton] {
+		&self.contrib.buttons.git[spot as usize]
 	}
 
 	/// Whether a plugin listens to `editor_hover` (file editors then report
@@ -608,28 +699,35 @@ impl Window {
 	/// drops the formatters' caches.
 	fn rebuild(&mut self) {
 		self.contrib = Contributions::default();
+		let (mut keys, mut commands) = (PluginKeys::default(), Vec::new());
+		let mut buttons = Buttons::default();
 		for p in &self.registry.plugins {
 			let mut h = p.handlers.borrow_mut();
 			h.changed = false;
 			let name = self.registry.plugin_name(p);
 			let id = p.vm.id();
-			self
-				.contrib
-				.binds
-				.extend(h.binds.iter().map(|b| (b.chord.clone(), b.action.clone())));
-			self
-				.contrib
-				.commands
-				.extend(h.commands.iter().map(|d| d.command(id, name)));
-			self
-				.contrib
-				.files
-				.extend(h.files.iter().map(|b| FilesButton {
-					plugin: p.vm.id().to_owned(),
-					id:     b.id.clone(),
-					title:  b.title.clone(),
-					icon:   b.icon.clone(),
-				}));
+			for bind in &h.binds {
+				keys.actions.insert(bind.action.clone());
+				keys.binds.push((bind.chord.clone(), bind.action.clone()));
+			}
+			for def in &h.commands {
+				let command = def.command(id, name);
+				keys.actions.insert(command.action.clone());
+				if let Some(block) = &command.block {
+					keys.scopes.insert(command.action.clone(), block.clone());
+				}
+				commands.push(command);
+			}
+			let button = |b: &ButtonDef| PaneButton {
+				plugin: id.to_owned(),
+				id:     b.id.clone(),
+				title:  b.title.clone(),
+				icon:   b.icon.clone(),
+			};
+			buttons.files.extend(h.files.iter().map(button));
+			for (all, own) in buttons.git.iter_mut().zip(&h.git) {
+				all.extend(own.iter().map(button));
+			}
 			self.contrib.editor_hover |= h.events.iter().any(|(e, _)| e == "editor_hover");
 			self.contrib.formatters.tab |= h.tab_title.is_some();
 			self.contrib.formatters.window |= h.window_title.is_some();
@@ -652,6 +750,9 @@ impl Window {
 				}
 			}
 		}
+		self.contrib.keys = Rc::new(keys);
+		self.contrib.commands = commands.into();
+		self.contrib.buttons = Rc::new(buttons);
 		self.registry.version += 1;
 		self.chrome.forget();
 	}
@@ -672,6 +773,8 @@ impl Def {
 	fn command(&self, plugin: &str, name: &str) -> Command {
 		Command {
 			action:      format!("plugin.{plugin}.{}", self.id),
+			block:       self.block.clone(),
+			conditional: self.available.is_some(),
 			title:       self.title.clone(),
 			description: self.description.clone(),
 			icon:        self.icon.clone(),
@@ -706,8 +809,8 @@ impl WindowPlugin {
 			data: package.data_dir(paths),
 			wake: wake.clone(),
 			// Real time in a window; a headless session's virtual time, so
-			// its `wait` fires them ([`poll`] turns their deadlines into
-			// delays for `Tern::wake_for_plugins`).
+			// its `wait` fires them ([`poll`] and [`wake_for_timers`] turn
+			// their deadlines into delays for `Tern::wake_for_plugins`).
 			clock,
 		})?;
 		vm.join(children);
@@ -752,6 +855,7 @@ fn install(
 ) -> mlua::Result<()> {
 	carly::install(vm, handlers)?;
 	secrets::install(vm)?;
+	tools::install(vm)?;
 	let lua = vm.lua();
 	let tern = vm.api();
 	let plugin = vm.id().to_owned();
@@ -771,8 +875,22 @@ fn install(
 				.get::<Option<String>>("icon")?
 				.and_then(|i| tern_plugins::vm::Vm::icon(lua, &i))
 				.unwrap_or_else(|| "puzzle".to_owned());
+			let block = def.get::<Option<String>>("block")?;
+			if let Some(b) = &block
+				&& !crate::view::keymap::native_scope(b)
+				&& !b
+					.strip_prefix(&format!("{id}."))
+					.is_some_and(tern_plugins::catalog::valid_id)
+			{
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_window.command_block",
+					plugin = id.as_str(),
+					value = b.as_str(),
+				)));
+			}
 			let keys = def.get::<Option<Vec<String>>>("keys")?.unwrap_or_default();
 			let row = Def {
+				block,
 				title: def.get("title")?,
 				description: def.get("description")?,
 				icon,
@@ -783,17 +901,22 @@ fn install(
 			};
 			let action = format!("plugin.{id}.{}", row.id);
 			let mut h = h.borrow_mut();
-			match h.commands.iter_mut().find(|d| d.id == row.id) {
-				Some(old) => *old = row,
-				None => h.commands.push(row),
-			}
+			let changed_scope = if let Some(old) = h.commands.iter_mut().find(|d| d.id == row.id) {
+				let changed = old.block != row.block;
+				*old = row;
+				changed
+			} else {
+				h.commands.push(row);
+				false
+			};
 			let owned = |b: &Binding| b.command && b.action == action;
-			if !h
-				.binds
-				.iter()
-				.filter(|b| owned(b))
-				.map(|b| &b.chord)
-				.eq(&keys)
+			if changed_scope
+				|| !h
+					.binds
+					.iter()
+					.filter(|b| owned(b))
+					.map(|b| &b.chord)
+					.eq(&keys)
 			{
 				h.binds.retain(|b| !owned(b));
 				h.binds.extend(keys.into_iter().map(|chord| Binding {
@@ -954,33 +1077,15 @@ fn install(
 	tern.set("chrome", chrome)?;
 
 	let files = lua.create_table()?;
-	let h = Rc::clone(handlers);
-	files.set(
-		"button",
-		lua.create_function(move |_, def: Table| {
-			let id: String = def.get("id")?;
-			if !valid_name(&id) {
-				return Err(mlua::Error::runtime(stencil_i18n::tr!(
-					"cli.plugins_window.tern_files_button_bad_id_letters_digits",
-					id = stencil_i18n::Arg::display(&id),
-				)));
-			}
-			let icon = def
-				.get::<Option<String>>("icon")?
-				.and_then(|i| tern_surface::icons::named(&i))
-				.map_or("puzzle", |i| i.name())
-				.to_owned();
-			let button = ButtonDef { title: def.get("title")?, icon, run: def.get("run")?, id };
-			let mut h = h.borrow_mut();
-			match h.files.iter_mut().find(|b| b.id == button.id) {
-				Some(old) => *old = button,
-				None => h.files.push(button),
-			}
-			h.changed = true;
-			Ok(())
-		})?,
-	)?;
+	files.set("button", button_fn(lua, handlers, "tern.files.button", |h| &mut h.files)?)?;
 	tern.set("files", files)?;
+
+	let git = lua.create_table()?;
+	for spot in GitSpot::ALL {
+		let api = format!("tern.git.{}", spot.name());
+		git.set(spot.name(), button_fn(lua, handlers, api, move |h| &mut h.git[spot as usize])?)?;
+	}
+	tern.set("git", git)?;
 
 	let h = Rc::clone(handlers);
 	tern.set(
@@ -1015,6 +1120,41 @@ fn install(
 		})?,
 	)?;
 	Ok(())
+}
+
+/// The function `api` (its name in errors), which adds a button to the
+/// handlers' `list` or replaces the one of its id.
+fn button_fn(
+	lua: &Lua,
+	handlers: &Rc<RefCell<Handlers>>,
+	api: impl Into<String>,
+	list: impl Fn(&mut Handlers) -> &mut Vec<ButtonDef> + 'static,
+) -> mlua::Result<Function> {
+	let (h, api) = (Rc::clone(handlers), api.into());
+	lua.create_function(move |_, def: Table| {
+		let id: String = def.get("id")?;
+		if !valid_name(&id) {
+			return Err(mlua::Error::runtime(stencil_i18n::tr!(
+				"cli.plugins_window.button_bad_id_letters_digits",
+				api = api.as_str(),
+				id = stencil_i18n::Arg::display(&id),
+			)));
+		}
+		let icon = def
+			.get::<Option<String>>("icon")?
+			.and_then(|i| tern_surface::icons::named(&i))
+			.map_or("puzzle", |i| i.name())
+			.to_owned();
+		let button = ButtonDef { title: def.get("title")?, icon, run: def.get("run")?, id };
+		let mut h = h.borrow_mut();
+		let buttons = list(&mut h);
+		match buttons.iter_mut().find(|b| b.id == button.id) {
+			Some(old) => *old = button,
+			None => buttons.push(button),
+		}
+		h.changed = true;
+		Ok(())
+	})
 }
 
 /// Whether `name` is a command id or sheet name: ASCII letters, digits,
@@ -1190,7 +1330,9 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("pane", lua_id(*pane))?;
 			t.set("tab", lua_id(*tab))?;
 		},
-		Event::PaneCreated { pane } | Event::PaneClosed { pane } => t.set("pane", lua_id(*pane))?,
+		Event::PaneCreated { pane } | Event::PaneClosed { pane } | Event::ReviewChanged { pane } => {
+			t.set("pane", lua_id(*pane))?;
+		},
 		Event::TabCreated { tab } | Event::TabClosed { tab } => t.set("tab", lua_id(*tab))?,
 		Event::CommandStarted { pane, line } => {
 			t.set("pane", lua_id(*pane))?;
@@ -1219,6 +1361,7 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("old", *old)?;
 			t.set("new", *new)?;
 		},
+		Event::GitChanged { repo } => t.set("repo", repo.as_str())?,
 		Event::FloatMoved { pane, tab, over, corner, stashed, docked } => {
 			t.set("pane", lua_id(*pane))?;
 			t.set("tab", lua_id(*tab))?;
@@ -1226,6 +1369,15 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("corner", corner.map(super::ops::layout::corner_name))?;
 			t.set("stashed", stashed.map(super::ops::layout::side_name))?;
 			t.set("docked", docked.map(super::ops::layout::dir_name))?;
+		},
+		Event::SplitResized { tab, split, ratio } => {
+			t.set("tab", lua_id(*tab))?;
+			t.set("split", lua_id(*split))?;
+			t.set("ratio", f64::from(*ratio))?;
+		},
+		Event::ZoomChanged { tab, zoomed } => {
+			t.set("tab", lua_id(*tab))?;
+			t.set("zoomed", *zoomed)?;
 		},
 		Event::SessionEnded { session, name, shown } => {
 			t.set("session", lua_id(*session))?;
@@ -1298,7 +1450,9 @@ fn unload(p: &WindowPlugin, app: &mut Tern) {
 	for func in &handlers(p, "unload") {
 		invoke(p, app, "unload", CALL, func, |_| Ok(MultiValue::new()), |_| Ok(()));
 	}
-	cx::cap::cancel(app, p.vm.lua());
+	// Its capability subscriptions, exports it awaits and held tool waits go
+	// with it, so none keeps its VM alive.
+	super::pending::cancel(app, p.vm.lua());
 	super::notes::forget(app, p.vm.id());
 }
 
@@ -1320,6 +1474,14 @@ fn process_exits(p: &WindowPlugin, app: &mut Tern) {
 	}
 }
 
+/// Whether a plugin has a `tern.on(name)` handler.
+fn listens(w: &Window, name: &str) -> bool {
+	w.registry
+		.plugins
+		.iter()
+		.any(|p| p.handlers.borrow().events.iter().any(|(e, _)| e == name))
+}
+
 /// How often agents' states are compared at most ([`agent_states`]).
 const AGENT_LOOK: Duration = Duration::from_millis(250);
 
@@ -1327,15 +1489,8 @@ const AGENT_LOOK: Duration = Duration::from_millis(250);
 /// (`cx.agents:list()`'s) changed since the last look, while a plugin
 /// listens; looks at most every [`AGENT_LOOK`].
 fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
-	let listens = app.plugins.registry.plugins.iter().any(|p| {
-		p.handlers
-			.borrow()
-			.events
-			.iter()
-			.any(|(e, _)| e == "agent_state")
-	});
 	let w = &mut app.plugins;
-	if !listens {
+	if !listens(w, "agent_state") {
 		w.agents.states = None;
 		w.agents.due = None;
 		return;
@@ -1369,14 +1524,119 @@ fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
 	app.plugins.agents.states = Some(states);
 }
 
+/// Starts or stops comparing what reviews show, as plugins listen to
+/// `review_changed`; what they show at the start is no change. Runs as
+/// every call into the plugins ends ([`settle`]), so a new listener misses
+/// nothing after it.
+fn learn_reviews(app: &mut Tern) {
+	if !listens(&app.plugins, "review_changed") {
+		app.plugins.reviews = None;
+	} else if app.plugins.reviews.is_none() {
+		app.plugins.reviews = Some(review::watch(app, &BTreeMap::new()));
+	}
+}
+
+/// Queues a `review_changed` event for every review that shows something
+/// else than at the last render, while a plugin listens (`view::git`, once
+/// the reviews are synced).
+pub fn reviews_rendered(app: &mut Tern) {
+	let Some(before) = app.plugins.reviews.take() else {
+		return;
+	};
+	let now = review::watch(app, &before);
+	let mut news = false;
+	for (&pane, now) in &now {
+		if before
+			.get(&pane)
+			.is_some_and(|before| before.shown == now.shown)
+		{
+			continue;
+		}
+		news = true;
+		let event = Event::ReviewChanged { pane };
+		let events = &mut app.session.plugin.events;
+		if !events.contains(&event) {
+			events.push(event);
+		}
+	}
+	app.plugins.reviews = Some(now);
+	// A mark alone renders without waking the plugins.
+	if news {
+		app.service_wake(Capability::Plugins).wake();
+	}
+}
+
+/// Takes what the loaded repositories of this machine hold now; the roots
+/// of those that held something else before. One new since is only learned.
+fn see_repos(app: &mut Tern) -> Vec<String> {
+	let repos = &app.session.repos;
+	let mut seen = app.plugins.repos.take().unwrap_or_default();
+	seen.retain(|root, _| repos.get(root).is_some_and(|r| r.ready));
+	let mut changed = Vec::new();
+	for root in repos.roots().filter(|r| r.host == hosts::LOCAL) {
+		let Some(repo) = repos.get(root).filter(|r| r.ready) else {
+			continue;
+		};
+		match seen.get_mut(root) {
+			Some(before) => {
+				if before.update(repo) {
+					changed.push(repo.snap.path.to_string_lossy().into_owned());
+				}
+			},
+			None => {
+				seen.insert(root.clone(), RepoSeen::of(repo));
+			},
+		}
+	}
+	app.plugins.repos = Some(seen);
+	changed
+}
+
+/// Adds a `git_changed` event to `events` for every repository that changed
+/// since the last look, while a plugin listens.
+fn git_changes(app: &mut Tern, events: &mut Vec<Event>) {
+	if app.plugins.repos.is_some() {
+		events.extend(
+			see_repos(app)
+				.into_iter()
+				.map(|repo| Event::GitChanged { repo }),
+		);
+	}
+}
+
+/// Starts or stops comparing repositories, as plugins listen to
+/// `git_changed`; what they hold at the start is no change.
+fn learn_repos(app: &mut Tern) {
+	if !listens(&app.plugins, "git_changed") {
+		app.plugins.repos = None;
+	} else if app.plugins.repos.is_none() {
+		see_repos(app);
+	}
+}
+
 /// Runs `f` with the runtime out of `app` (re-entered hook paths find no
 /// plugins), then puts it back: installs the sheets and reads the
 /// registrations the call made, runs a reload asked meanwhile, and (with
 /// `render`) re-renders when the call changed the session or queued
-/// toasts.
+/// toasts. Code run outside [`poll`] has none after it, so a timer it armed
+/// gets its poll scheduled here ([`wake_for_timers`]).
 fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
+	let out = with_inner(app, render, f);
+	wake_for_timers(app);
+	out
+}
+
+/// [`with`] without scheduling the poll for the plugins' timers: [`poll`]
+/// reads their deadlines itself at its end, so its own entry skips the
+/// second scan.
+fn with_inner<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
 	let mut window = std::mem::take(&mut app.plugins);
 	app.plugins.host.out = true;
+	// What they registered stays readable (`actions` lists and resolves
+	// them); running one waits for the call to return ([`run_action`]).
+	app.plugins.contrib.keys = Rc::clone(&window.contrib.keys);
+	app.plugins.contrib.commands = Rc::clone(&window.contrib.commands);
+	app.plugins.contrib.buttons = Rc::clone(&window.contrib.buttons);
 	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
 	let out = f(&mut window, app);
 	let inner = std::mem::replace(&mut app.plugins, window);
@@ -1400,6 +1660,37 @@ fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) 
 		crate::view::tabbar::sync(app);
 	}
 	out
+}
+
+/// When the plugins' earliest timer or pause end is due, as a real instant:
+/// a manual clock (headless) is virtual, so the wait is as many real
+/// milliseconds as it has left.
+fn timers_deadline(window: &Window, real: Instant) -> Option<Instant> {
+	window
+		.registry
+		.plugins
+		.iter()
+		.flat_map(|p| {
+			let timer = p.vm.next_deadline().map(|at| {
+				let clock = p.vm.clock();
+				if clock.is_manual() {
+					real + at.saturating_duration_since(clock.now())
+				} else {
+					at
+				}
+			});
+			timer.into_iter().chain(p.vm.pause_end())
+		})
+		.min()
+}
+
+/// Schedules the window's poll for the plugins' earliest timer, for code
+/// that ran outside [`poll`]; a poll already scheduled for then or earlier
+/// stays the only one ([`Tern::wake_for_plugins`]).
+fn wake_for_timers(app: &mut Tern) {
+	if let Some(due) = timers_deadline(&app.plugins, Instant::now()) {
+		app.wake_for_plugins(due);
+	}
 }
 
 /// Installs the sheets plugins added with `tern.css` and, when they
@@ -1426,11 +1717,13 @@ fn settle(app: &mut Tern) {
 	}
 	if changed {
 		let hover = app.plugins.contrib.editor_hover;
+		let buttons = Rc::clone(&app.plugins.contrib.buttons);
 		app.plugins.rebuild();
 		app.plugins.chrome.redraw = true;
 		crate::view::keys::apply(app);
-		// The file editors start or stop reporting the pointer.
-		if app.plugins.contrib.editor_hover != hover {
+		// The file editors start or stop reporting the pointer; the panes
+		// show the buttons.
+		if app.plugins.contrib.editor_hover != hover || app.plugins.contrib.buttons != buttons {
 			app.render();
 		}
 	}
@@ -1440,6 +1733,7 @@ fn settle(app: &mut Tern) {
 			.set_plugin_icons(app.plugins.contrib.program_icons.clone());
 	}
 	mounts::sync(app);
+	learn_reviews(app);
 }
 
 /// Puts sheet `name` (`src`) in place, last in the cascade the first time,
@@ -1534,6 +1828,7 @@ pub fn reload(app: &mut Tern) {
 	if settled {
 		window_start(app);
 	}
+	wake_for_timers(app);
 	app.render();
 }
 
@@ -1715,6 +2010,7 @@ pub fn reload_one(app: &mut Tern, id: &str) {
 	app.plugins = window;
 	settle(app);
 	crate::view::keys::apply(app);
+	wake_for_timers(app);
 	app.render();
 }
 
@@ -1730,13 +2026,49 @@ pub fn ask_carly(app: &mut Tern, text: String) {
 	app.plugins.host.carly_asks.push(text);
 }
 
-/// Runs plugin action `name`: `plugin.<plugin>.<id>` (a `tern.command`)
-/// or `plugin.<plugin>.bind.<n>` (a function bind). False when no loaded
-/// plugin has it. Called from a plugin handler (the runtime is out), it
-/// queues the action until the handler returns and answers true.
+/// The focused block a command can be scoped to, a plugin's or a built-in
+/// one ([`native_scope`](crate::view::keymap::native_scope)), unless a text
+/// field in it owns the keys.
+pub fn focused_block(app: &Tern) -> Option<&str> {
+	let pane = app.session.focused()?;
+	let kind = match &pane.plugin {
+		Some(block) => block.kind.as_str(),
+		None => Some(crate::view::read::kind(pane))
+			.filter(|kind| crate::view::keymap::native_scope(kind))?,
+	};
+	let root = app.stage.pane_root(pane.id)?;
+	let focus = app.ui.focused()?;
+	if app.ui.closest(focus, ".tn-pane") != Some(root)
+		|| crate::view::keys::is_field(app, focus)
+		|| crate::view::files::has_focus(app)
+		|| app
+			.stage
+			.grid_handle(pane.id)
+			.and_then(|h| h.get(&app.ui))
+			.is_some_and(|g| g.at_surface_field())
+	{
+		return None;
+	}
+	Some(kind)
+}
+
+/// Runs a plugin command or function bind. False when missing or out of scope.
+///
+/// Inside a plugin handler, checks scope before queuing the action and
+/// again when the queue drains.
 pub fn run_action(app: &mut Tern, name: &str) -> bool {
 	if app.plugins.host.out {
 		if name.starts_with("plugin.") {
+			if let Some(block) = app
+				.plugins
+				.commands()
+				.iter()
+				.find(|c| c.action == name)
+				.and_then(|c| c.block.as_deref())
+				&& focused_block(app) != Some(block)
+			{
+				return false;
+			}
 			app.plugins.host.actions.push(name.to_owned());
 			return true;
 		}
@@ -1748,6 +2080,11 @@ pub fn run_action(app: &mut Tern, name: &str) -> bool {
 	else {
 		return false;
 	};
+	if let Some(block) = app.plugins.scope(name)
+		&& focused_block(app) != Some(block)
+	{
+		return false;
+	}
 	with(app, true, |w, app| {
 		let Some(p) = w.registry.plugins.iter().find(|p| p.vm.id() == plugin) else {
 			return false;
@@ -1785,28 +2122,42 @@ pub fn run_action(app: &mut Tern, name: &str) -> bool {
 /// with the pane as `files` and a fresh `cx`. False when no loaded plugin
 /// has it.
 pub fn files_button(app: &mut Tern, plugin: &str, id: &str, files: &FilesInput) -> bool {
+	let hook =
+		stencil_i18n::tr!("cli.plugins_window.files_button", id = stencil_i18n::Arg::display(&id));
+	press(app, plugin, id, &hook, |h| &h.files, |lua| files_table(lua, files))
+}
+
+/// Runs plugin `plugin`'s button or menu item `id` at `spot` of the git
+/// blocks (`tern.git`) with what it is about as `git` and a fresh `cx`.
+/// False when no loaded plugin has it.
+pub fn git_entry(app: &mut Tern, spot: GitSpot, plugin: &str, id: &str, git: &GitInput) -> bool {
+	let hook = format!("git.{} {id}", spot.name());
+	press(app, plugin, id, &hook, |h| &h.git[spot as usize], |lua| git_table(lua, git))
+}
+
+/// Runs button `id` of plugin `plugin`'s `list` as `hook`, with the table
+/// `input` builds and a fresh `cx`. False when no loaded plugin has it.
+fn press(
+	app: &mut Tern,
+	plugin: &str,
+	id: &str,
+	hook: &str,
+	list: impl Fn(&Handlers) -> &Vec<ButtonDef>,
+	input: impl Fn(&Lua) -> mlua::Result<Table>,
+) -> bool {
 	with(app, true, |w, app| {
 		let Some(p) = w.registry.plugins.iter().find(|p| p.vm.id() == plugin) else {
 			return false;
 		};
-		let func = p
-			.handlers
-			.borrow()
-			.files
+		let func = list(&p.handlers.borrow())
 			.iter()
 			.find(|b| b.id == id)
 			.map(|b| b.run.clone());
 		let Some(func) = func else {
 			return false;
 		};
-		let hook = stencil_i18n::tr!(
-			"cli.plugins_window.files_button",
-			id = stencil_i18n::Arg::display(&id),
-		);
-		let args = |lua: &Lua| -> mlua::Result<MultiValue> {
-			Ok(MultiValue::from_vec(vec![Value::Table(files_table(lua, files)?)]))
-		};
-		invoke(p, app, &hook, CALL, &func, args, |_| Ok(()));
+		let args = |lua: &Lua| Ok(MultiValue::from_vec(vec![Value::Table(input(lua)?)]));
+		invoke(p, app, hook, CALL, &func, args, |_| Ok(()));
 		true
 	})
 }
@@ -1818,6 +2169,25 @@ fn files_table(lua: &Lua, files: &FilesInput) -> mlua::Result<Table> {
 	t.set("host", files.host.as_str())?;
 	t.set("selection", lua.create_sequence_from(files.selection.iter().map(String::as_str))?)?;
 	t.set("tab", files.tab)?;
+	Ok(t)
+}
+
+/// What a git block's button or menu item is about, as its handler sees it.
+fn git_table(lua: &Lua, git: &GitInput) -> mlua::Result<Table> {
+	let t = lua.create_table()?;
+	t.set("pane", git.pane.map(lua_id))?;
+	t.set("root", git.root.as_str())?;
+	t.set("host", git.host.as_str())?;
+	t.set("path", git.path.as_deref())?;
+	if let Some(lines) = &git.lines {
+		let side = match lines.side {
+			reviews::Side::Old => "old",
+			reviews::Side::New => "new",
+		};
+		t.set("side", side)?;
+		t.set("from", lines.start)?;
+		t.set("to", lines.end)?;
+	}
 	Ok(t)
 }
 
@@ -1950,14 +2320,15 @@ pub(super) fn widget_action(app: &mut Tern, plugin: &str, action: &widget::Widge
 }
 
 /// Runs only `plugin`'s `annotation` handlers on what the reader did to its
-/// note `id` on pane `pane` (`cx.session:annotate`), stopping at the first
-/// truthy result.
+/// note `id` on pane `pane` (with a path for Git notes), stopping at the
+/// first truthy result.
 pub(super) fn annotation(
 	app: &mut Tern,
 	plugin: &str,
 	pane: u64,
 	id: &str,
 	act: tern_surface::notes::NoteAct,
+	path: Option<&str>,
 ) {
 	with(app, true, |w, app| {
 		let Some(p) = w.registry.plugins.iter().find(|p| p.vm.id() == plugin) else {
@@ -1975,6 +2346,9 @@ pub(super) fn annotation(
 					ev.set("pane", lua_id(pane))?;
 					ev.set("id", id)?;
 					ev.set("act", act.name())?;
+					if let Some(path) = path {
+						ev.set("path", path)?;
+					}
 					Ok(MultiValue::from_vec(vec![Value::Table(ev)]))
 				},
 				|value| Ok(truthy(&value)),
@@ -2169,9 +2543,19 @@ fn route(
 
 /// The plugins' palette rows whose `available` check passes now (4 ms
 /// each; a failing check hides its row).
-pub fn palette_commands(app: &mut Tern) -> Vec<Command> {
+pub fn palette_commands(app: &mut Tern, block: Option<&str>) -> Vec<Command> {
 	if app.plugins.contrib.commands.is_empty() {
 		return Vec::new();
+	}
+	if app.plugins.host.out {
+		// An available hook can itself ask for the action list.
+		return app
+			.plugins
+			.commands()
+			.iter()
+			.filter(|c| !c.conditional && c.block.as_deref().is_none_or(|b| Some(b) == block))
+			.cloned()
+			.collect();
 	}
 	with(app, false, |w, app| {
 		let mut rows = Vec::new();
@@ -2182,6 +2566,7 @@ pub fn palette_commands(app: &mut Tern) -> Vec<Command> {
 				.borrow()
 				.commands
 				.iter()
+				.filter(|d| d.block.as_deref().is_none_or(|b| Some(b) == block))
 				.map(|d| (d.command(p.vm.id(), name), d.available.clone()))
 				.collect();
 			for (row, available) in defs {
@@ -2559,6 +2944,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	let failures = app.plugins.chrome.failures.take();
 	let mut events = std::mem::take(&mut app.session.plugin.events);
 	agent_states(app, &mut events);
+	git_changes(app, &mut events);
 	let received =
 		(!events.is_empty() && !app.plugins.registry.plugins.is_empty()).then(Instant::now);
 	crate::view::carly::tasks::events(app, &events);
@@ -2567,7 +2953,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		queue_events(&mut app.plugins, events, at);
 	}
 	let more = !app.plugins.registry.plugins.is_empty()
-		&& with(app, true, |w, app| {
+		&& with_inner(app, true, |w, app| {
 			let unheard = deliver_events(w, app);
 			let more = run_ready(&mut w.registry, app);
 			for p in &w.registry.plugins {
@@ -2576,6 +2962,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 			}
 			unheard || more
 		});
+	learn_repos(app);
 	for (pane, event, canvas) in app.session.take_canvas_actions() {
 		super::deliver_canvas_action(app, pane, &canvas, &event);
 	}
@@ -2589,22 +2976,8 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	if more {
 		return Some(real);
 	}
-	let deadline = app
-		.plugins
-		.registry
-		.plugins
-		.iter()
-		.flat_map(|p| {
-			let timer = p.vm.next_deadline().map(|at| {
-				let clock = p.vm.clock();
-				if clock.is_manual() {
-					real + at.saturating_duration_since(clock.now())
-				} else {
-					at
-				}
-			});
-			timer.into_iter().chain(p.vm.pause_end())
-		})
+	let deadline = timers_deadline(&app.plugins, real)
+		.into_iter()
 		.chain(app.plugins.agents.due)
 		.min();
 	#[cfg(hosts)]
@@ -2648,6 +3021,23 @@ pub fn load_entry(app: &mut Tern, dir: &std::path::Path, id: &str, entry: &str) 
 		..Window::default()
 	};
 	app.plugins.rebuild();
+}
+
+/// The strings in global table `name` of `app`'s only window plugin.
+#[cfg(test)]
+pub fn plugin_strings(app: &Tern, name: &str) -> Vec<String> {
+	app.plugins.registry.plugins[0]
+		.vm
+		.lua()
+		.globals()
+		.get(name)
+		.expect("a table of strings")
+}
+
+/// Whether what reviews show is being compared.
+#[cfg(test)]
+pub const fn watches_reviews(app: &Tern) -> bool {
+	app.plugins.reviews.is_some()
 }
 
 #[cfg(test)]

@@ -16,7 +16,8 @@
 //! chain [`crate::thoughts`] draws as one thought), and a single-job wait
 //! on the job the call right before it launched: its line would read the
 //! call's intent again, so it shows only when the step is opened
-//! ([`Step::take_wait`]). Pictures from tool
+//! ([`Step::take_wait`]). The calls omp packs in one column ([`COMPACT`])
+//! are a step each. Pictures from tool
 //! results and read galleries show together under the head ([`Shots`]).
 //! A toast shows over the view,
 //! not in it (omp's status lines, such as a service tier change): the fold
@@ -90,9 +91,12 @@
 //!   ends; once it does not, whether it answered, went on with a call, was
 //!   cancelled or interrupted, failed, or the turn ended, that step is a line
 //!   too, never whole;
-//! - the steps the head holds while others show read on a line of their own
-//!   under it (and under its pictures), over the lines that show: their tools'
-//!   icons and "+12" ([`More`]);
+//! - the steps the head holds read on a line of their own under it (and under
+//!   its pictures), over the lines that show: their tools' icons and "+12"
+//!   ([`More`]);
+//! - with [`Env::fold_finished`], a run the agent no longer works on holds
+//!   every step but those the user opened, whatever their count: it reads as
+//!   its head and that line;
 //! - a click on the head, open or done, lines up every step, and folds them
 //!   back to the last few; a click on the steps it holds lines them up too;
 //! - a click on a line shows its step under it (`sf-work-open`), its
@@ -137,6 +141,7 @@
 //! opened close once its blocks have folded.
 //!
 //! [`Env::fold_work`]: crate::Env::fold_work
+//! [`Env::fold_finished`]: crate::Env::fold_finished
 //! [`Env::expand_thoughts`]: crate::Env::expand_thoughts
 
 use std::{
@@ -144,6 +149,7 @@ use std::{
 	cmp::Reverse,
 	hash::{Hash, Hasher},
 	rc::Rc,
+	sync::Arc,
 };
 
 use stencil_hash::{HashMap, HashSet};
@@ -174,6 +180,10 @@ use crate::{
 	work_changes::{self, Changes},
 };
 
+/// The role of the column omp packs the calls it draws as one row each in
+/// (`display.toolActivity: concise`).
+const COMPACT: &str = "omp.compact";
+
 /// Steps a run shows above its last before the head holds the rest.
 const RECENT: usize = 4;
 
@@ -196,9 +206,8 @@ struct HeadDom {
 	stat:         [NodeId; 2],
 	/// The Spotlight figure for all the run's steps.
 	spot:         SpotFigure,
-	/// The steps it holds while others show ([`Show::Gone`]): their tools'
-	/// icons and "+12", on a line of their own under the head and its
-	/// pictures.
+	/// The steps it holds ([`Show::Gone`]): their tools' icons and "+12", on
+	/// a line of their own under the head and its pictures.
 	more:         More,
 	/// The pictures the run's reads showed, right under the head.
 	shots:        Shots,
@@ -256,66 +265,72 @@ impl HeadDom {
 /// drawn for it.
 pub struct Head {
 	/// Mounted head DOM, built lazily when the run's first block is mounted.
-	dom:        Option<HeadDom>,
+	dom:           Option<HeadDom>,
 	/// The run's pictures from its tools and read galleries (model).
-	shots:      Vec<Shot>,
+	shots:         Vec<Shot>,
 	/// The run's steps, first to last.
-	steps:      Vec<Step>,
+	steps:         Vec<Step>,
 	/// The current item presentation, independent of mounted rows.
-	projection: Projection,
+	projection:    Projection,
 	/// The timing, state and stat of the run, once scanned.
-	header:     Option<Header>,
+	header:        Option<Header>,
 	/// The agent still works on the run ([`Header::working`]): its last step
 	/// shows whole.
-	working:    bool,
+	working:       bool,
 	/// Its thoughts read inline ([`Show::Inline`]) rather than as "Thought
 	/// for 3s" lines: thoughts never fold ([`Env::expand_thoughts`]).
 	///
 	/// [`Env::expand_thoughts`]: crate::Env::expand_thoughts
-	inline:     bool,
+	inline:        bool,
+	/// Once the agent no longer works on it, it holds every step the user
+	/// did not open ([`Env::fold_finished`]).
+	///
+	/// [`Env::fold_finished`]: crate::Env::fold_finished
+	fold_finished: bool,
 	/// The user showed every step from the head, or find revealed a step
 	/// it holds ([`Head::all`]); off, the run folds as it goes.
-	all:        bool,
+	all:           bool,
 	/// The steps the user opened from their lines, by first block id.
-	opened:     HashSet<String>,
+	opened:        HashSet<String>,
 	/// The disclosures each opened step found collapsed, by its first block
 	/// id, to close again when it folds back: those its opening opened and
 	/// those it left at their preview, which their button may open.
-	opens:      HashMap<String, Vec<String>>,
+	opens:         HashMap<String, Vec<String>>,
 	/// The lines drawn (for the steps mounted), by their step's first block
 	/// id.
-	lines:      HashMap<String, Line>,
+	lines:         HashMap<String, Line>,
 	/// The user's hand changed what the run shows ([`flip`], [`toggle`]),
 	/// or an [`apply`] began a closing: the next [`place`] grows in what it
 	/// seats, and an [`apply`] by the user's hand the blocks it unfolds.
-	moving:     bool,
+	moving:        bool,
 	/// An element of the run was closing as last applied and placed
 	/// ([`close_el`]): every sync applies the run again until none is, so a
 	/// block released mid-close still folds in the item model.
-	closing:    bool,
+	closing:       bool,
 	/// Steps opened while their blocks were stubs or not mounted, by first
 	/// block id, waiting for them to mount before opening their
 	/// disclosures.
-	pending:    HashSet<String>,
+	pending:       HashSet<String>,
 }
 
 impl Head {
 	fn empty() -> Self {
 		Self {
-			dom:        None,
-			shots:      Vec::new(),
-			steps:      Vec::new(),
-			projection: Projection::default(),
-			header:     None,
-			working:    false,
-			inline:     false,
-			all:        false,
-			opened:     HashSet::default(),
-			opens:      HashMap::default(),
-			lines:      HashMap::default(),
-			moving:     false,
-			closing:    false,
-			pending:    HashSet::default(),
+			dom:           None,
+			shots:         Vec::new(),
+			steps:         Vec::new(),
+			projection:    Projection::default(),
+			header:        None,
+			working:       false,
+			inline:        false,
+			fold_finished: false,
+			all:           false,
+			opened:        HashSet::default(),
+			opens:         HashMap::default(),
+			lines:         HashMap::default(),
+			moving:        false,
+			closing:       false,
+			pending:       HashSet::default(),
 		}
 	}
 
@@ -332,10 +347,12 @@ impl Head {
 		}
 	}
 
-	/// Whether the same run (including its inline thought counts) is stored.
-	fn draws(&self, run: &Run, inline: bool) -> bool {
+	/// Whether the same run (including its inline thought counts) is stored,
+	/// projected with the same `fold_finished`.
+	fn draws(&self, run: &Run, inline: bool, fold_finished: bool) -> bool {
 		self.header == Some(run.header)
 			&& self.inline == inline
+			&& self.fold_finished == fold_finished
 			&& self.steps == run.steps
 			&& self.shots == run.shots
 	}
@@ -489,6 +506,7 @@ impl Head {
 			&self.steps,
 			self.working,
 			self.inline,
+			self.fold_finished,
 			self.all,
 			&self.opened,
 			gallery,
@@ -624,9 +642,9 @@ fn sync_shots_dom(cx: &mut Cx<'_>, key: &str) {
 	}
 }
 
-/// The head's note of the steps it holds while others show, a line of its
-/// own (`div.sf-deco.sf-work-more`) under the head and its pictures, over
-/// the lines that show: the icons of their tools, first seen first, up to
+/// The head's note of the steps it holds, a line of its own
+/// (`div.sf-deco.sf-work-more`) under the head and its pictures, over the
+/// lines that show: the icons of their tools, first seen first, up to
 /// [`More::ICONS`], and their count ("+12"); a click lines them up, as one
 /// on the head does. A thought step held reads a brain.
 struct More {
@@ -644,7 +662,11 @@ impl More {
 	fn build(cx: &mut Cx<'_>, key: &str) -> Self {
 		let ui = &mut *cx.ui;
 		let el = deco(ui, "sf-work-more");
-		ui.set_attr(el, "title", tr!("fold.show_the_work"));
+		ui.set_attr(
+			el,
+			"title",
+			tr!("fold.show_the_work", shortcut = stencil_kit::named_chord(&["enter"])),
+		);
 		let icons = [(); Self::ICONS].map(|()| {
 			let ic = el_in(ui, el, Tag::Span, "sf-work-more-ic");
 			ui.set_attr(ic, "aria-hidden", "true");
@@ -710,6 +732,7 @@ impl Projection {
 		steps: &[Step],
 		working: bool,
 		inline: bool,
+		fold_finished: bool,
 		all: bool,
 		opened: &HashSet<String>,
 		gallery: bool,
@@ -723,9 +746,18 @@ impl Projection {
 				1
 			}
 		};
+		let open = |i: usize| opened.contains(&steps[i].ids[0]);
+		// A finished run folded to its head holds every step the user did
+		// not open.
+		let bare = fold_finished && !working && !all;
 		// Holding a single unit under a new count row would save no space.
 		let extra = if all {
 			0
+		} else if bare {
+			(0..steps.len())
+				.filter(|&i| !now(i) && !open(i))
+				.map(units)
+				.sum()
 		} else {
 			(0..steps.len())
 				.map(units)
@@ -737,7 +769,12 @@ impl Projection {
 		self.held = 0;
 		for i in 0..steps.len() {
 			let n = units(i);
-			let held = if now(i) { 0 } else { left.min(n) };
+			let open = open(i);
+			let held = if now(i) || (bare && open) {
+				0
+			} else {
+				left.min(n)
+			};
 			left -= held;
 			self.held += held;
 			let show = if now(i) {
@@ -746,7 +783,7 @@ impl Projection {
 				Show::Gone
 			} else if inline(i) {
 				Show::Inline
-			} else if opened.contains(&steps[i].ids[0]) {
+			} else if open {
 				Show::Open
 			} else {
 				Show::Line
@@ -759,7 +796,7 @@ impl Projection {
 				more: false,
 			});
 		}
-		if self.held > 0 && self.items.iter().any(|item| item.show != Show::Gone) {
+		if self.held > 0 {
 			self.items[0].more = true;
 		}
 	}
@@ -1657,6 +1694,12 @@ pub fn sync(cx: &mut Cx<'_>, region: NodeId, changed: &[String], unfolded: bool)
 					}
 				}
 			}
+			let packed = doc.get(id).and_then(|n| packed(doc, n));
+			for block in packed.into_iter().flatten() {
+				if let Some(key) = transcript.fold_index.by_block.get(&**block) {
+					include(key);
+				}
+			}
 		}
 		for (key, head) in &transcript.folds {
 			if head.moving || !head.pending.is_empty() {
@@ -1762,7 +1805,10 @@ fn forget_tail(cx: &mut Cx<'_>, old: &[Checkpoint], runs: &[Run], force: bool) -
 		let Some(head) = cx.st.transcript.folds.get(key) else {
 			continue;
 		};
-		if !force && next.is_some_and(|run| head.draws(run, cx.st.look.expand_thoughts)) {
+		if !force
+			&& next.is_some_and(|run| {
+				head.draws(run, cx.st.look.expand_thoughts, cx.st.look.fold_finished)
+			}) {
 			continue;
 		}
 		marked.extend(
@@ -1865,10 +1911,12 @@ fn draw_run(cx: &mut Cx<'_>, key: &str, run: Run) {
 		return;
 	};
 	let inline = cx.st.look.expand_thoughts;
-	if head.draws(&run, inline) {
+	let fold_finished = cx.st.look.fold_finished;
+	if head.draws(&run, inline, fold_finished) {
 		return;
 	}
 	head.inline = inline;
+	head.fold_finished = fold_finished;
 	let mut spot_changed = false;
 	if head.steps != run.steps {
 		let firsts: HashSet<&str> = run.steps.iter().map(|s| s.ids[0].as_str()).collect();
@@ -2238,6 +2286,7 @@ fn flip(ui: &mut UiDocument, st: &mut State, key: &str) {
 	head.show_all(all);
 	head.moving = true;
 	refold(ui, st, key);
+	st.folded_at(ui, st.regions[0], all);
 }
 
 /// The user clicks the line of step `step` (its first block id) of the run
@@ -2250,6 +2299,7 @@ fn toggle(ui: &mut UiDocument, st: &mut State, key: &str, step: &str) {
 	if head.opened.contains(step) {
 		head.moving = true;
 		fold_back(ui, st, key, step);
+		st.folded_at(ui, st.regions[0], false);
 		return;
 	}
 	let Some(found) = head.steps.iter().find(|s| s.ids[0] == step) else {
@@ -2280,6 +2330,7 @@ fn toggle(ui: &mut UiDocument, st: &mut State, key: &str, step: &str) {
 		}
 	}
 	refold(ui, st, key);
+	st.folded_at(ui, st.regions[0], true);
 }
 
 /// Opens disclosures of steps whose blocks were stubs or not mounted when
@@ -2331,7 +2382,7 @@ fn open_step(ui: &mut UiDocument, st: &mut State, ids: &[String]) -> Vec<String>
 		.collect();
 	for id in &collapsed {
 		if !st.nodes.get(id).is_some_and(kinds::previews) {
-			st.toggle(ui, id);
+			st.flip(ui, id);
 		}
 	}
 	collapsed
@@ -2437,15 +2488,16 @@ fn apply(ui: &mut UiDocument, st: &mut State, key: &str, model: bool) {
 			dom.more.draw(ui, &head.steps, plan, head.projection.held);
 		}
 		if dom.painted_all != Some(all) {
+			let enter = stencil_kit::named_chord(&["enter"]);
 			ui.toggle_class(dom.el, "open", all);
 			ui.set_attr(dom.label, "aria-expanded", expanded(all));
 			ui.set_attr(
 				dom.el,
 				"title",
 				if all {
-					tr!("fold.fold_the_work")
+					tr!("fold.fold_the_work", shortcut = enter)
 				} else {
-					tr!("fold.show_the_work")
+					tr!("fold.show_the_work", shortcut = enter)
 				},
 			);
 			dom.painted_all = Some(all);
@@ -2613,7 +2665,7 @@ fn apply(ui: &mut UiDocument, st: &mut State, key: &str, model: bool) {
 		.collect();
 	for id in shut {
 		if st.nodes.get(&id).and_then(kinds::collapsed) == Some(false) {
-			st.toggle(ui, &id);
+			st.flip(ui, &id);
 		}
 	}
 	for (md, seat) in seats {
@@ -2983,7 +3035,12 @@ fn runs(
 		}
 		from += 1;
 	}
-	for (i, id) in ids.iter().enumerate().skip(from) {
+	let blocks = ids.iter().enumerate().skip(from).flat_map(|(i, id)| {
+		let packed = doc.get(id).and_then(|n| packed(doc, n));
+		let blocks = packed.unwrap_or_else(|| std::slice::from_ref(id));
+		blocks.iter().map(move |id| (i, id))
+	});
+	for (i, id) in blocks {
 		let node = doc.get(id);
 		// A toast shows over the transcript, not in the run.
 		if node.is_some_and(|n| n.kind() == Kind::Toast) {
@@ -3089,6 +3146,19 @@ fn runs(
 	}
 	close(doc, &mut out, &mut cur, false, None, archived);
 	(out, state.waiting)
+}
+
+/// The blocks omp packed in one gapless column ([`COMPACT`]), if `node` is
+/// one and holds nothing but calls and what they carry: each is a block of
+/// the run as if it sat in `main`. No run ends in such a column, so no scan
+/// resumes inside one.
+fn packed<'d>(doc: &Document, node: &'d Node) -> Option<&'d [Arc<str>]> {
+	let work =
+		|n: &Node| n.kind() == Kind::Tool || n.kind() == Kind::Card && part::omp_tool(n).is_some();
+	(Props(node.props()).str("role") == Some(COMPACT)
+		&& !node.children().is_empty()
+		&& doc.children(node).all(|n| work(n) || carried(doc, n)))
+	.then(|| node.children())
 }
 
 /// Whether `node` answers: a reply holding more than thoughts and what its
@@ -3557,7 +3627,8 @@ fn call(doc: &Document, node: &Node, title: Option<&str>) -> Work {
 		access: p.str("access").and_then(Access::parse),
 		stat: Stat::of(doc, node),
 		expired: p.flag("expired"),
-		body: doc.children(node).next().is_some(),
+		// omp sends the body of a call it draws as one row only once it opens.
+		body: doc.children(node).next().is_some() || p.flag("collapsible") && p.flag("collapsed"),
 	};
 	Work::Call(call, p.num("took"))
 }

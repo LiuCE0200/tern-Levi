@@ -24,7 +24,8 @@
 //! estimated work to share, contiguous batches go to dedicated interactive
 //! planning threads ([`Planners`], parked between jobs) while the caller
 //! renders the last batch. Recorders go out in level order regardless of
-//! completion order. Otherwise, and always on wasm32,
+//! completion order. Otherwise, and always on wasm32 and without
+//! [`gpu::Caps::parallel_recording`],
 //! canvases render in turn on the caller's thread. Canvases rendered on the
 //! caller's thread record into one shared recorder, which the root (or
 //! scratch) canvas then continues ([`Rendered::open`]), so a frame without
@@ -108,6 +109,8 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_thread::Qos;
 use web_time::Instant;
 
+#[cfg(windows)]
+use crate::damage::mix;
 use crate::{
 	Gpu, Rect, RenderOptions,
 	atlas::{Atlas, GlyphPass, PageSet},
@@ -119,7 +122,6 @@ use crate::{
 		TARGET_FORMAT, Target, Tex, create_sense_target, create_target, shared_mut,
 	},
 	scene::{Cmd, Fragment, FragmentId, ImageId, Scene},
-	timing::Stamp,
 };
 
 mod encode;
@@ -131,7 +133,7 @@ mod tests;
 #[cfg(native)]
 pub use fragments::Showing;
 use fragments::*;
-pub use fragments::{Encoding, Fragments, Recorded, Rendered, bounds_reach};
+pub use fragments::{Encoding, Fragments, Recorded, Rendered, bounds_reach, measured};
 
 /// Most fragment levels below a scene that are planned (deeper references
 /// draw nothing).
@@ -483,8 +485,7 @@ impl FrameData {
 		}
 	}
 
-	/// Points a newly uploaded plan at the current atlas and path store.
-	/// A replay retaining the old frame data keeps its original bindings.
+	/// Points an upload or a replay at the current atlas and path store.
 	fn follow_atlas(&mut self, device: &gpu::Device, sh: &Shared) {
 		if self.atlas != sh.atlas.textures() || self.paths != sh.path_store.epoch() {
 			self.main = make_main_bind(device, sh, &self.buf);
@@ -556,7 +557,7 @@ impl View {
 	pub(crate) fn frame_dims(self, sh: &Shared) -> [u32; 2] {
 		let [w, h] = self.px;
 		let [cw, ch] = self.window.map_or(self.px, |v| v.cap);
-		sh.bucket([w.max(cw), h.max(ch)])
+		sh.frame_bucket([w.max(cw), h.max(ch)])
 	}
 }
 
@@ -572,6 +573,9 @@ pub struct Window {
 	/// the references' clips allow. A modest drop in the space needed
 	/// keeps the capacity, even if the raster briefly grows smaller.
 	pub cap: [u32; 2],
+	/// Every visible reference places this raster on the display pixel grid.
+	#[cfg(windows)]
+	pub lcd: bool,
 }
 
 /// Shared state a canvas reads while encoding: images, the dummy target and
@@ -690,6 +694,17 @@ pub struct SurfaceChain {
 	pub(crate) hold:          u32,
 }
 
+/// A layer looked up in the raster cache (`Canvas::plan_layer`).
+#[derive(Clone, Copy, Debug)]
+pub struct LayerLookup {
+	/// Its content, wherever it lies.
+	pub(crate) content: u64,
+	/// The raster looked up: that content on its texel grid.
+	pub(crate) key:     u64,
+	/// Whether no such raster was there.
+	pub(crate) missed:  bool,
+}
+
 /// The plan's instance, composite, uniform and op streams, with the previous
 /// plan's for reuse.
 #[derive(Debug)]
@@ -700,12 +715,11 @@ pub struct PlanBuffers {
 	pub(crate) prim_count:        usize,
 	pub(crate) runs:              crate::plan::GlyphRuns,
 	/// The layers this plan looked up in the raster cache, by the index of
-	/// their command: their content and whether no raster of it was there
-	/// (`Canvas::plan_layer`).
-	pub(crate) layers:            HashMap<usize, (u64, bool)>,
+	/// their command (`Canvas::plan_layer`).
+	pub(crate) layers:            HashMap<usize, LayerLookup>,
 	/// The previous plan's `layers`: one that found no raster then and holds
 	/// other content now draws without a raster.
-	pub(crate) prev_layers:       HashMap<usize, (u64, bool)>,
+	pub(crate) prev_layers:       HashMap<usize, LayerLookup>,
 	pub(crate) comps:             Vec<Comp>,
 	pub(crate) data:              Vec<[f32; 4]>,
 	pub(crate) globals:           Vec<Globals>,
@@ -869,7 +883,14 @@ fn place_glyphs(
 	let frame = sh.frame;
 	let start = sh.atlas.epoch();
 	let mut whole: Option<PageSet> = Some(0);
-	for (hash, run) in scene.glyph_runs() {
+	for run in scene.glyph_runs() {
+		let hash = run.hash;
+		// Subpixel variants are for the run's ink, so its record is too.
+		#[cfg(windows)]
+		let hash = run.ink.map_or(hash, |ink| {
+			let [r, g, b] = ink.0;
+			mix(hash, u64::from(u32::from_le_bytes([r, g, b, 1])))
+		});
 		let epoch = sh.atlas.epoch();
 		let valid = |entry: &&(u64, PageSet)| entry.0 == epoch;
 		if let Some(&(_, pages)) = out
@@ -884,9 +905,18 @@ fn place_glyphs(
 		}
 		let unplaced = sh.atlas.unplaced();
 		let mut pages = Some(0);
-		for g in run {
+		for g in run.glyphs {
 			if let Some(slot) = sh.atlas.get(gpu, glyphs, g.key, frame) {
 				pages = pages.zip(slot.page_set()).map(|(a, b)| a | b);
+				// Planning picks the variant or the glyph once it knows where
+				// each lands (`Canvas::glyph_run`), so both are placed.
+				#[cfg(windows)]
+				if let Some(ink) = run.ink
+					&& !slot.format.rgba()
+					&& let Some(variant) = sh.atlas.get_subpixel(gpu, glyphs, g.key, ink, frame)
+				{
+					pages = pages.zip(variant.page_set()).map(|(a, b)| a | b);
+				}
 			}
 		}
 		// A glyph without room is looked up again next frame.
@@ -907,12 +937,27 @@ fn place_glyphs(
 }
 
 impl Shared {
-	/// Pooled texture size for a logical extent: 64 px steps up to 256 px,
-	/// then deterministic 1/4-octave steps, at most the device limit.
+	/// Pooled texture size for a logical extent: 64 px steps up to 512 px,
+	/// then deterministic 1/8-octave steps, at most the device limit.
 	fn bucket(&self, extent: [u32; 2]) -> [u32; 2] {
+		self.size_class(extent, 8)
+	}
+
+	/// [`Self::bucket`] of a persistent frame target, in 1/4-octave steps
+	/// past 256 px. A resize replaces the frame at every step it crosses, and
+	/// the [`Recycler`] keeps the old ones for a while: finer steps would hold
+	/// more memory meanwhile than they save. Each is a `bucket` size too, so
+	/// a frame let go still serves other targets.
+	fn frame_bucket(&self, extent: [u32; 2]) -> [u32; 2] {
+		self.size_class(extent, 4)
+	}
+
+	/// `extent` rounded up to `1/steps` of its next power of two, at least
+	/// 64 px.
+	fn size_class(&self, extent: [u32; 2], steps: u32) -> [u32; 2] {
 		extent.map(|v| {
 			let v = v.max(1);
-			let step = (v.next_power_of_two() >> 2).max(64);
+			let step = (v.next_power_of_two() / steps).max(64);
 			let size = v.next_multiple_of(step);
 			// llvmpipe bakes pot_width and pot_height into native sampling
 			// code (lp_static_texture_state). Crossing either boundary can
@@ -1044,7 +1089,7 @@ impl Canvas {
 	/// A canvas with nothing drawn and no frame streams yet.
 	pub(crate) fn new(device: &gpu::Device) -> Self {
 		Self {
-			compact:  device.info().is_llvmpipe(),
+			compact:  device.info().uses_compact_pipelines(),
 			frame:    FrameState {
 				frame_target: None,
 				frame_key:    [0; 4],
@@ -1334,6 +1379,14 @@ impl Canvas {
 	/// The persistent frame's texture, once planned.
 	pub(crate) fn frame_texture(&self) -> Option<&gpu::Texture> {
 		self.frame.frame_target.as_ref().map(|f| &f.texture)
+	}
+
+	/// Releases the old atlas without discarding the filter parameters a
+	/// pending window copy still needs. Its glyph passes already submitted.
+	pub(crate) fn rebind_atlas(&mut self, sh: &Shared) {
+		if let Some(data) = &mut self.stream.frame_data {
+			data.follow_atlas(&self.device, sh);
+		}
 	}
 
 	/// Drops every cached layer raster and backdrop result (their targets

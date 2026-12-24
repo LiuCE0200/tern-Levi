@@ -573,6 +573,7 @@ async fn closing_panes_finish_remote_streams_while_connection_stays_open() {
 		replayed:   false,
 		gone:       true,
 		generation: 0,
+		child_pid:  None,
 	})
 	.await;
 	// The window restarts the gone pane under its id: the daemon sends the

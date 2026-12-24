@@ -2236,6 +2236,36 @@ mod tests {
 		assert!(text.contains("\nEnvironment=HTTPS_PROXY=http://u:p@proxy:3128\n"));
 	}
 
+	/// The values of `key` in `section` of the systemd unit `text`.
+	#[cfg(all(unix, not(target_os = "macos")))]
+	fn settings<'a>(text: &'a str, section: &str, key: &str) -> Vec<&'a str> {
+		text
+			.lines()
+			.skip_while(|l| *l != section)
+			.skip(1)
+			.take_while(|l| !l.starts_with('['))
+			.filter_map(|l| l.split_once('='))
+			.filter_map(|(k, value)| (k == key).then_some(value))
+			.collect()
+	}
+
+	#[cfg(all(unix, not(target_os = "macos")))]
+	#[test]
+	fn an_oom_kill_in_a_shell_stops_neither_installed_service() {
+		let system = system(&[], &[]);
+		let user = Service { user: Some((Path::new("/home/alice"), 501)), ..system };
+		for service in [system, user] {
+			let files = files(&service, Path::new("/"));
+			let unit = service_file(&files);
+			assert_eq!(
+				settings(&unit.text, "[Service]", "OOMPolicy"),
+				["continue"],
+				"{}",
+				unit.path.display()
+			);
+		}
+	}
+
 	#[cfg(unix)]
 	#[test]
 	fn state_directories_with_awkward_names_survive_the_service_file() {
@@ -2355,16 +2385,38 @@ mod tests {
 	#[cfg(target_os = "linux")]
 	#[test]
 	fn a_service_whose_program_was_set_aside_runs_a_replaced_build() {
+		use std::io::{Read as _, Write as _};
+
 		let dir = tempfile::tempdir().expect("tmp");
-		let program = dir.path().join("sleep");
-		fs::copy("/bin/sleep", &program).expect("copy");
-		let mut child = Command::new(&program).arg("5").spawn().expect("sleep");
+		let program = dir.path().join("cat");
+		fs::copy("/bin/cat", &program).expect("copy");
+		let mut child = Command::new(&program)
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.spawn()
+			.expect("cat");
+		// `spawn` can return before `/proc/PID/exe` names the new program: its
+		// echo shows that it runs.
+		let mut echo = [0];
+		child
+			.stdin
+			.as_mut()
+			.expect("stdin")
+			.write_all(b"x")
+			.expect("write");
+		child
+			.stdout
+			.as_mut()
+			.expect("stdout")
+			.read_exact(&mut echo)
+			.expect("echo");
 		let current = runs_replaced(child.id(), &program);
-		fs::rename(&program, dir.path().join(".sleep.old-1")).expect("set aside");
+		fs::rename(&program, dir.path().join(".cat.old-1")).expect("set aside");
 		let aside = runs_replaced(child.id(), &program);
+		let exe = fs::read_link(format!("/proc/{}/exe", child.id()));
 		let _ = child.kill();
 		let _ = child.wait();
 		assert!(!current, "it runs the program as installed");
-		assert!(aside, "its program was set aside");
+		assert!(aside, "its program was set aside, but it runs {exe:?}");
 	}
 }

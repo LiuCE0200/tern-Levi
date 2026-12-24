@@ -83,7 +83,7 @@ sk = "Vyhľadať jazyky…"
 sr = "Претражи језике…"
 sv = "Sök efter språk…"
 th = "ค้นหาภาษา…"
-tr = "Dillerde ara…"
+tr = "Dil ara…"
 uk = "Шукати мови…"
 ur = "زبانیں تلاش کریں…"
 vi = "Tìm kiếm ngôn ngữ…"
@@ -533,7 +533,7 @@ sk = "Nájsť panel vo všetkých reláciách…"
 sr = "Пронађи окно у свим сесијама…"
 sv = "Sök ruta i alla sessioner…"
 th = "ค้นหาพาเนลในทุกเซสชัน…"
-tr = "Bölmeyi tüm oturumlarda bul…"
+tr = "Tüm oturumlarda bölme ara…"
 uk = "Знайти панель в усіх сеансах…"
 ur = "تمام سیشنز میں پین تلاش کریں…"
 vi = "Tìm ngăn trong mọi phiên…"
@@ -1568,7 +1568,7 @@ sk = "Nový blok agenta"
 sr = "Нови блок агента"
 sv = "Nytt agentblock"
 th = "บล็อกเอเจนต์ใหม่"
-tr = "Yeni aracı bloğu"
+tr = "Yeni ajan bloğu"
 uk = "Новий блок агента"
 ur = "نیا ایجنٹ بلاک"
 vi = "Khối tác nhân mới"
@@ -1703,7 +1703,7 @@ sk = "Nový obraz v obraze prehliadača"
 sr = "Нови приказ прегледача у режиму слике у слици"
 sv = "Ny webbläsare i bild-i-bild-läge"
 th = "เปิดหน้าต่างลอยของเบราว์เซอร์ใหม่"
-tr = "Yeni tarayıcı resim içinde resim"
+tr = "Tarayıcıyı yeni bir resim içinde resim penceresinde aç"
 uk = "Нове вікно браузера в режимі «зображення в зображенні»"
 ur = "براؤزر کی نئی پکچر اِن پکچر ونڈو"
 vi = "Trình duyệt hình trong hình mới"
@@ -1973,7 +1973,7 @@ sk = "Obrazovka na celú obrazovku"
 sr = "Екран преко целог екрана"
 sv = "Skärm i helskärm"
 th = "หน้าจอแบบเต็มหน้าจอ"
-tr = "Ekran tam ekran"
+tr = "Tam ekran modunu aç/kapat"
 uk = "Екран на весь екран"
 ur = "اسکرین کو پوری اسکرین میں دکھائیں"
 vi = "Toàn màn hình cho màn hình"
@@ -2018,7 +2018,7 @@ sk = "Zachytiť ukazovateľ obrazovky"
 sr = "Преузми показивач екрана"
 sv = "Fånga skärmens pekare"
 th = "จับตัวชี้ของหน้าจอ"
-tr = "Ekranın imlecini yakala"
+tr = "İmleci ekran içinde kilitle"
 uk = "Захопити вказівник екрана"
 ur = "اسکرین کا پوائنٹر قابو میں لیں"
 vi = "Chiếm con trỏ của màn hình"
@@ -3728,7 +3728,7 @@ sk = "Odložiť panel"
 sr = "Склони окно"
 sv = "Parkera panelen"
 th = "พักพาเนล"
-tr = "Bölmeyi park et"
+tr = "Bölmeyi kenara al"
 uk = "Відкласти панель"
 ur = "پین عارضی طور پر الگ رکھیں"
 vi = "Tạm ẩn khung"
@@ -3773,7 +3773,7 @@ sk = "Odložené panely"
 sr = "Склоњена окна"
 sv = "Parkerade paneler"
 th = "พาเนลที่พักไว้"
-tr = "Park edilmiş bölmeler"
+tr = "Kenara alınan bölmeler"
 uk = "Відкладені панелі"
 ur = "الگ رکھے گئے پینز"
 vi = "Khung đã tạm ẩn"
@@ -4178,7 +4178,7 @@ sk = "Upraviť koncept v editore"
 sr = "Уреди нацрт у уређивачу"
 sv = "Redigera utkastet i redigeraren"
 th = "แก้ไขฉบับร่างในตัวแก้ไข"
-tr = "Taslağı düzenleyicide düzenle"
+tr = "Taslağı düzenleyicide aç"
 uk = "Редагувати чернетку в редакторі"
 ur = "ایڈیٹر میں مسودے میں ترمیم کریں"
 vi = "Chỉnh sửa bản nháp trong trình soạn thảo"
@@ -4545,6 +4545,96 @@ vi = "Mở lịch sử cuộn trong trình soạn thảo"
 zh-Hans = "在编辑器中打开滚动历史"
 zh-Hant = "在編輯器中開啟復原緩衝區"
 
+[core.commands.copy_command]
+en = "Copy command"
+ar = "نسخ الأمر"
+bg = "Копирай командата"
+bn = "কমান্ড কপি করুন"
+cs = "Zkopírovat příkaz"
+da = "Kopiér kommando"
+de = "Befehl kopieren"
+el = "Αντιγραφή εντολής"
+es = "Copiar comando"
+et = "Kopeeri käsk"
+fa = "کپی فرمان"
+fi = "Kopioi komento"
+fil = "Kopyahin ang command"
+fr = "Copier la commande"
+he = "העתק פקודה"
+hi = "कमांड कॉपी करें"
+hr = "Kopiraj naredbu"
+hu = "Parancs másolása"
+id = "Salin perintah"
+it = "Copiare il comando"
+ja = "コマンドをコピー"
+kk = "Пәрменді көшіру"
+ko = "명령 복사"
+lt = "Kopijuoti komandą"
+ms = "Salin perintah"
+nb = "Kopier kommando"
+nl = "Commando kopiëren"
+pl = "Kopiuj polecenie"
+pt-BR = "Copiar comando"
+pt-PT = "Copiar comando"
+ro = "Copiază comanda"
+ru = "Копировать команду"
+si = "විධානය පිටපත් කරන්න"
+sk = "Kopírovať príkaz"
+sr = "Копирај наредбу"
+sv = "Kopiera kommandot"
+th = "คัดลอกคำสั่ง"
+tr = "Komutu kopyala"
+uk = "Копіювати команду"
+ur = "کمانڈ کاپی کریں"
+vi = "Sao chép lệnh"
+zh-Hans = "复制命令"
+zh-Hant = "複製命令"
+
+[core.commands.copy_command_output]
+en = "Copy output"
+ar = "نسخ المخرجات"
+bg = "Копирай изхода"
+bn = "আউটপুট কপি করুন"
+cs = "Zkopírovat výstup"
+da = "Kopiér output"
+de = "Ausgabe kopieren"
+el = "Αντιγραφή εξόδου"
+es = "Copiar salida"
+et = "Kopeeri väljund"
+fa = "کپی خروجی"
+fi = "Kopioi tuloste"
+fil = "Kopyahin ang output"
+fr = "Copier la sortie"
+he = "העתקת הפלט"
+hi = "आउटपुट कॉपी करें"
+hr = "Kopiraj izlaz"
+hu = "Kimenet másolása"
+id = "Salin keluaran"
+it = "Copiare l’output"
+ja = "出力をコピー"
+kk = "Шығыс деректерін көшіру"
+ko = "출력 복사"
+lt = "Kopijuoti išvestį"
+ms = "Salin output"
+nb = "Kopier utdata"
+nl = "Uitvoer kopiëren"
+pl = "Kopiuj dane wyjściowe"
+pt-BR = "Copiar saída"
+pt-PT = "Copiar saída"
+ro = "Copiază rezultatul"
+ru = "Копировать вывод"
+si = "ප්‍රතිදානය පිටපත් කරන්න"
+sk = "Kopírovať výstup"
+sr = "Копирај излаз"
+sv = "Kopiera utdata"
+th = "คัดลอกผลลัพธ์"
+tr = "Çıktıyı kopyala"
+uk = "Копіювати вивід"
+ur = "آؤٹ پٹ کاپی کریں"
+vi = "Sao chép đầu ra"
+zh-Hans = "复制输出"
+zh-Hant = "複製輸出"
+
 [core.commands.toggle_output_fold]
 en = "Fold or unfold long output"
 ar = "اطوِ المخرجات الطويلة أو وسّعها"
@@ -4583,7 +4673,7 @@ sk = "Zbaliť alebo rozbaliť dlhý výstup"
 sr = "Скупи или прошири дугачак излаз"
 sv = "Fäll ihop eller visa långa utdata"
 th = "ยุบหรือขยายผลลัพธ์ที่ยาว"
-tr = "Uzun çıktıyı katla veya aç"
+tr = "Uzun çıktıyı daralt veya genişlet"
 uk = "Згорнути або розгорнути довгий вивід"
 ur = "طویل آؤٹ پٹ سمیٹیں یا پھیلائیں"
 vi = "Thu gọn hoặc mở rộng đầu ra dài"
@@ -5618,7 +5708,7 @@ sk = "Editor správ: obyčajný text alebo Markdown"
 sr = "Поље за унос: обичан текст или Markdown"
 sv = "Textredigerare: oformaterad text eller Markdown"
 th = "ช่องพิมพ์ข้อความ: ข้อความล้วนหรือ Markdown"
-tr = "Oluşturucu: düz metin veya Markdown"
+tr = "Mesaj alanı: düz metin veya Markdown"
 uk = "Поле введення: звичайний текст або Markdown"
 ur = "تحریری خانہ: سادہ متن یا Markdown"
 vi = "Trình soạn: văn bản thuần hoặc Markdown"
@@ -5663,7 +5753,7 @@ sk = "Zbaliť prácu"
 sr = "Скупи рад"
 sv = "Fäll ihop arbete"
 th = "พับการทำงาน"
-tr = "İşi katla"
+tr = "İşlem adımlarını daralt"
 uk = "Згортати роботу"
 ur = "کام کو سمیٹیں"
 vi = "Thu gọn công việc"
@@ -5708,7 +5798,7 @@ sk = "Zbaliť uvažovanie"
 sr = "Скупи размишљање"
 sv = "Fäll ihop tänkande"
 th = "พับความคิด"
-tr = "Düşünmeyi katla"
+tr = "Düşünme adımlarını daralt"
 uk = "Згортати міркування"
 ur = "سوچ کو سمیٹیں"
 vi = "Thu gọn suy nghĩ"
@@ -5798,7 +5888,7 @@ sk = "Štýl chatu: os"
 sr = "Стил разговора: са средишњом линијом"
 sv = "Chattstil: ryggrad"
 th = "รูปแบบแชต: แบบแกนกลาง"
-tr = "Sohbet stili: Omurga"
+tr = "Sohbet stili: Zaman çizelgesi"
 uk = "Стиль чату: вісь"
 ur = "چیٹ کا انداز: مرکزی پٹی"
 vi = "Kiểu trò chuyện: Spine"
@@ -7787,6 +7877,9 @@ zh-Hant = "複製聊天連結"
 
 [core.commands.copy_pane_id]
 en = "Copy pane ID"
+tr = "Bölme kimliğini kopyala"
+zh-Hans = "复制窗格 ID"
+zh-Hant = "複製窗格 ID"
 
 [core.commands.record_pane]
 en = "Record pane"
@@ -7826,7 +7919,7 @@ sk = "Spustiť záznam panela"
 sr = "Сними окно"
 sv = "Spela in panelen"
 th = "บันทึกการทำงานในพาเนล"
-tr = "Bölmeyi kayıt et"
+tr = "Bölme kaydını başlat"
 uk = "Записати вміст панелі"
 ur = "پین ریکارڈ کریں"
 vi = "Ghi khung"
@@ -7871,7 +7964,7 @@ sk = "Uspať panel"
 sr = "Хибернирај окно"
 sv = "Försätt rutan i viloläge"
 th = "จำศีลบานหน้าต่าง"
-tr = "Bölmeyi askıya al"
+tr = "Bölmeyi uykuya al"
 uk = "Приспати панель"
 ur = "پین کو ہائبرنیٹ کریں"
 vi = "Ngủ đông khung"
@@ -8186,7 +8279,7 @@ sk = "Presunúť zameranie na panel Súbory"
 sr = "Пребаци фокус на приказ датотека"
 sv = "Flytta fokus till filpanelen"
 th = "ย้ายโฟกัสไปที่พาเนลไฟล์"
-tr = "Dosyalar'a odaklan"
+tr = "Dosyalar paneline odaklan"
 uk = "Перейти до панелі файлів"
 ur = "فائلوں پر فوکس کریں"
 vi = "Tập trung Tệp"
@@ -11021,7 +11114,7 @@ sk = "Zbaliť všetky sekcie"
 sr = "Скупи све"
 sv = "Fäll ihop allt"
 th = "พับทั้งหมด"
-tr = "Tümünü katla"
+tr = "Tümünü daralt"
 uk = "Згорнути все"
 ur = "سب حصے سمیٹیں"
 vi = "Thu gọn tất cả"
@@ -11381,7 +11474,7 @@ sk = "Odoslať výber agentovi"
 sr = "Пошаљи изабрани садржај агенту"
 sv = "Skicka markeringen till agenten"
 th = "ส่งส่วนที่เลือกไปยังเอเจนต์"
-tr = "Seçimi aracıya gönder"
+tr = "Seçimi ajana gönder"
 uk = "Надіслати виділене агенту"
 ur = "منتخب حصہ ایجنٹ کو بھیجیں"
 vi = "Gửi lựa chọn đến tác nhân"
@@ -12731,7 +12824,7 @@ sk = "agenti|plátno|odoslanie|plocha"
 sr = "агенти|платно|слање|раван"
 sv = "agenter|rityta|dispatch|plan"
 th = "เอเจนต์|แคนวาส|ส่งงาน|plane"
-tr = "aracılar|tuval|dağıtım|düzlem"
+tr = "ajanlar|tuval|dağıtım|düzlem"
 uk = "агенти|полотно|диспетчеризація|площина"
 ur = "ایجنٹس|کینوس|ڈسپیچ|پلین"
 vi = "tác nhân|canvas|điều phối|mặt phẳng"
@@ -13316,7 +13409,7 @@ sk = "zásobník|obnoviť|vrátiť späť"
 sr = "склоњена окна|врати окно|врати"
 sv = "panelförvaring|ta fram|återställ"
 th = "ที่พักพาเนล|เลิกพัก|นำกลับมา"
-tr = "deste|parktan çıkar|geri getir"
+tr = "kenara al|park et|geri getir"
 uk = "сховище|відновити|повернути"
 ur = "ڈیک|الگ سے نکالیں|واپس لائیں"
 vi = "xếp|bỏ xếp|mang trở lại"
@@ -13361,7 +13454,7 @@ sk = "editor správy|zadanie|externý editor|rozbaliť"
 sr = "уређивач упита|упит|спољни уређивач|прошири"
 sv = "skrivyta|prompt|extern redigerare|expandera"
 th = "ช่องเขียนข้อความ|พรอมต์|ตัวแก้ไขภายนอก|ขยาย"
-tr = "oluşturucu|istem|harici düzenleyici|genişlet"
+tr = "mesaj alanı|istem|harici düzenleyici|genişlet"
 uk = "поле введення|запит|зовнішній редактор|розгорнути"
 ur = "تحریری خانہ|پرامپٹ|بیرونی ایڈیٹر|پھیلائیں"
 vi = "khung soạn|lời nhắc|trình soạn thảo ngoài|mở rộng"
@@ -13406,7 +13499,7 @@ sk = "lišta|flotila|agenti|úlohy|podagenti"
 sr = "фиока|флота|агенти|послови|подагенти"
 sv = "fält|flotta|agenter|jobb|underagenter"
 th = "ถาด|กลุ่ม|เอเจนต์|งาน|เอเจนต์ย่อย"
-tr = "tepsi|filo|aracılar|işler|alt aracılar"
+tr = "tepsi|filo|ajanlar|işler|alt ajanlar"
 uk = "трей|флот|агенти|завдання|субагенти"
 ur = "ٹرے|بیڑا|ایجنٹس|جابس|ذیلی ایجنٹس"
 vi = "khay|đội|tác nhân|công việc|tác nhân phụ"
@@ -13586,7 +13679,7 @@ sk = "zbaliť volania nástrojov|zbaliť prácu|práca|odpracované|zoskupiť vo
 sr = "скупи позиве алата|скупи рад|рад|радио|групиши позиве алата"
 sv = "fäll ihop verktygsanrop|fäll ihop arbete|arbete|arbetat|gruppera verktygsanrop"
 th = "พับการเรียกใช้เครื่องมือ|พับงาน|งาน|ทำงานแล้ว|จัดกลุ่มการเรียกใช้เครื่องมือ"
-tr = "araç çağrılarını katla|işi katla|iş|çalışıldı|araç çağrılarını grupla"
+tr = "işlem adımlarını daralt|işi katla|araç çağrıları|iş|gruplandır"
 uk = "згорнути виклики інструментів|згорнути роботу|робота|виконано|згрупувати виклики інструментів"
 ur = "ٹول کالز تہہ کریں|کام تہہ کریں|کام|مکمل کیا گیا کام|ٹول کالز گروپ کریں"
 vi = "thu gọn lệnh gọi công cụ|thu gọn công việc|công việc|đã làm|gộp nhóm lệnh gọi công cụ"
@@ -13631,7 +13724,7 @@ sk = "zbaliť uvažovanie|zbaliť úvahy|uvažovanie|myšlienky|úvahy|rozbaliť
 sr = "скупи размишљање|скупи резоновање|размишљање|мисли|резоновање|прошири мисли|прикажи размишљање"
 sv = "fäll ihop tänkande|fäll ihop resonemang|tänkande|tankar|resonemang|fäll ut tankar|visa tänkande"
 th = "พับการคิด|พับการให้เหตุผล|การคิด|ความคิด|การให้เหตุผล|ขยายความคิด|แสดงการคิด"
-tr = "düşünmeyi katla|akıl yürütmeyi katla|düşünme|düşünceler|akıl yürütme|düşünceleri genişlet|düşünmeyi göster"
+tr = "düşünme adımlarını daralt|düşünmeyi katla|akıl yürütme|düşünceleri genişlet"
 uk = "згорнути міркування|згорнути роздуми|міркування|думки|роздуми|розгорнути думки|показати міркування"
 ur = "سوچ تہہ کریں|استدلال تہہ کریں|سوچ|خیالات|استدلال|خیالات پھیلائیں|سوچ دکھائیں"
 vi = "thu gọn suy nghĩ|thu gọn lập luận|suy nghĩ|lập luận|mở rộng suy nghĩ|hiện suy nghĩ"
@@ -14081,7 +14174,7 @@ sk = "oh-my-pi|agent|programovací agent|cesta"
 sr = "oh-my-pi|агент|агент за програмирање|путања"
 sv = "oh-my-pi|agent|kodningsagent|sökväg"
 th = "oh-my-pi|เอเจนต์|เอเจนต์เขียนโค้ด|พาธ"
-tr = "oh-my-pi|aracı|kodlama aracısı|yol"
+tr = "oh-my-pi|ajan|kodlama ajanı|yol"
 uk = "oh-my-pi|агент|агент для програмування|шлях"
 ur = "oh-my-pi|ایجنٹ|کوڈنگ ایجنٹ|پاتھ"
 vi = "oh-my-pi|tác nhân|tác nhân lập trình|đường dẫn"
@@ -14126,7 +14219,7 @@ sk = "oh-my-pi|agent|programovací agent|cesta"
 sr = "oh-my-pi|агент|агент за програмирање|путања"
 sv = "oh-my-pi|agent|kodningsagent|sökväg"
 th = "oh-my-pi|เอเจนต์|เอเจนต์เขียนโค้ด|พาธ"
-tr = "oh-my-pi|aracı|kodlama aracısı|yol"
+tr = "oh-my-pi|ajan|kodlama ajanı|yol"
 uk = "oh-my-pi|агент|агент для програмування|шлях"
 ur = "oh-my-pi|ایجنٹ|کوڈنگ ایجنٹ|پاتھ"
 vi = "oh-my-pi|tác nhân|tác nhân lập trình|đường dẫn"
@@ -14171,7 +14264,7 @@ sk = "oh-my-pi|agent|programovací agent|cesta"
 sr = "oh-my-pi|агент|агент за програмирање|путања"
 sv = "oh-my-pi|agent|kodningsagent|sökväg"
 th = "oh-my-pi|เอเจนต์|เอเจนต์เขียนโค้ด|พาธ"
-tr = "oh-my-pi|aracı|kodlama aracısı|yol"
+tr = "oh-my-pi|ajan|kodlama ajanı|yol"
 uk = "oh-my-pi|агент|агент для програмування|шлях"
 ur = "oh-my-pi|ایجنٹ|کوڈنگ ایجنٹ|پاتھ"
 vi = "oh-my-pi|tác nhân|tác nhân lập trình|đường dẫn"
@@ -14675,39 +14768,75 @@ zh-Hant = "隱私|安全性|完全磁碟存取權限|本地網路|開發者工�
 
 [core.command_keywords.toggle_lsp]
 en = "lsp|language server|intellisense|code intelligence"
+tr = "lsp|dil sunucusu|intellisense|kod desteği"
+zh-Hans = "lsp|语言服务器|智能感知|代码智能"
+zh-Hant = "lsp|語言伺服器|intellisense|程式碼智慧"
 
 [core.command_keywords.restart_lsp]
 en = "lsp|language server|reload"
+tr = "lsp|dil sunucusu|yeniden başlat|yeniden yükle"
+zh-Hans = "lsp|语言服务器|重新加载|重启"
+zh-Hant = "lsp|語言伺服器|重新載入"
 
 [core.command_keywords.lsp_go_to_definition]
 en = "lsp|definition|jump|symbol"
+tr = "lsp|tanım|git|simge|sembol"
+zh-Hans = "lsp|定义|跳转|符号"
+zh-Hant = "lsp|定義|跳至|符號"
 
 [core.command_keywords.lsp_go_to_type_definition]
 en = "lsp|type|definition"
+tr = "lsp|tür|tanım"
+zh-Hans = "lsp|类型|定义"
+zh-Hant = "lsp|型別|定義"
 
 [core.command_keywords.lsp_go_to_implementation]
 en = "lsp|implementation|trait|interface"
+tr = "lsp|gerçekleme|uygulama|trait|arayüz"
+zh-Hans = "lsp|实现|trait|接口"
+zh-Hant = "lsp|實作|特質|介面"
 
 [core.command_keywords.lsp_find_references]
 en = "lsp|references|usages"
+tr = "lsp|başvuru|referans|kullanım"
+zh-Hans = "lsp|引用|用法"
+zh-Hant = "lsp|參照|使用"
 
 [core.command_keywords.lsp_rename_symbol]
 en = "lsp|rename|refactor"
+tr = "lsp|yeniden adlandır|yeniden düzenle"
+zh-Hans = "lsp|重命名|重构"
+zh-Hant = "lsp|重新命名|重構"
 
 [core.command_keywords.lsp_code_actions]
 en = "lsp|quick fix|refactor|actions"
+tr = "lsp|hızlı düzeltme|yeniden düzenle|kod eylemleri"
+zh-Hans = "lsp|快速修复|重构|代码操作"
+zh-Hant = "lsp|快速修正|重構|操作"
 
 [core.command_keywords.lsp_hover]
 en = "lsp|hover|documentation|type"
+tr = "lsp|üzerine gel|belge|tür"
+zh-Hans = "lsp|悬停|文档|类型"
+zh-Hant = "lsp|懸停|文件|型別"
 
 [core.command_keywords.lsp_next_diagnostic]
 en = "lsp|error|warning|diagnostic|problem"
+tr = "lsp|hata|uyarı|tanılama|sorun"
+zh-Hans = "lsp|错误|警告|诊断|问题"
+zh-Hant = "lsp|錯誤|警告|診斷|問題"
 
 [core.command_keywords.lsp_prev_diagnostic]
 en = "lsp|error|warning|diagnostic|problem"
+tr = "lsp|hata|uyarı|tanılama|sorun"
+zh-Hans = "lsp|错误|警告|诊断|问题"
+zh-Hant = "lsp|錯誤|警告|診斷|問題"
 
 [core.command_keywords.lsp_trigger_completion]
 en = "lsp|complete|autocomplete|suggest"
+tr = "lsp|tamamla|otomatik tamamlama|öneri"
+zh-Hans = "lsp|补全|自动补全|建议"
+zh-Hant = "lsp|補全|自動補全|建議"
 
 [core.help.about]
 en = "a multiplexing terminal"
@@ -19427,7 +19556,7 @@ sk = "Odložiť"
 sr = "Паркирај"
 sv = "Parkera"
 th = "พักพาเนล"
-tr = "Askıya al"
+tr = "Kenara al"
 uk = "Відкласти"
 ur = "پارک کریں"
 vi = "Xếp"
@@ -22532,7 +22661,7 @@ sk = "Nájsť vetvu alebo commit…"
 sr = "Пронађи грану или комит…"
 sv = "Sök efter en gren eller incheckning…"
 th = "ค้นหาสาขาหรือคอมมิต…"
-tr = "Dal veya işleme bul…"
+tr = "Dal veya commit bul…"
 uk = "Знайти гілку або коміт…"
 ur = "برانچ یا کمٹ تلاش کریں…"
 vi = "Tìm nhánh hoặc commit…"
@@ -26861,18 +26990,33 @@ zh-Hant = "安裝更新失敗"
 
 [core.update_view.stay_in_recovery_mode]
 en = "Stay in recovery mode"
+tr = "Kurtarma modunda kal"
+zh-Hans = "保持恢复模式"
+zh-Hant = "留在復原模式"
 
 [core.update_view.restore_sessions]
 en = "Restore sessions"
+tr = "Oturumları geri yükle"
+zh-Hans = "恢复会话"
+zh-Hant = "恢復工作階段"
 
 [core.update_view.tern_started_in_recovery_mode]
 en = "Tern started in recovery mode"
+tr = "Tern kurtarma modunda başlatıldı"
+zh-Hans = "Tern 已在恢复模式下启动"
+zh-Hant = "Tern 已在復原模式中啟動"
 
 [core.update_view.your_sessions_were_kept_but_not_reopened]
 en = "Your sessions were kept but not reopened. You can restore them now or in Settings › General › Updates."
+tr = "Oturumlarınız kaydedildi ancak yeniden açılmadı. Şimdi veya daha sonra Ayarlar › Genel › Güncellemeler bölümünden geri yükleyebilirsiniz."
+zh-Hans = "你的会话已保留，但尚未重新打开。你可以现在恢复，或在“设置 › 常规 › 更新”中恢复。"
+zh-Hant = "你的工作階段已保留，但未重新開啟。你可以現在恢復，或在「設定 › 一般 › 更新」中恢復。"
 
 [core.update_view.saved_sessions_weren_t_reopened]
 en = "Saved sessions weren’t reopened"
+tr = "Kaydedilen oturumlar yeniden açılmadı"
+zh-Hans = "已保存的会话尚未重新打开"
+zh-Hant = "已儲存的工作階段未重新開啟"
 
 [core.update_view.go_back_to_value1]
 en = "Go back to {value1}"
@@ -32132,7 +32276,7 @@ sk = "{count, plural, =0 {Relácie sa obnovia pri ďalšom spustení aplikácie 
 sr = "{count, plural, =0 {Сесије ће се вратити при следећем покретању апликације Tern.} one {# агент још није завршио тренутни потез. Сесије ће се вратити при следећем покретању апликације Tern.} few {# агента још нису завршила тренутни потез. Сесије ће се вратити при следећем покретању апликације Tern.} other {# агената још није завршило тренутни потез. Сесије ће се вратити при следећем покретању апликације Tern.}}"
 sv = "{count, plural, =0 {Sessionerna återställs nästa gång Tern startar.} one {# agent är mitt i en tur. Sessionerna återställs nästa gång Tern startar.} other {# agenter är mitt i sina turer. Sessionerna återställs nästa gång Tern startar.}}"
 th = "{count, plural, =0 {เซสชันจะกลับมาเมื่อเปิด Tern ครั้งถัดไป} other {เอเจนต์ # ตัวกำลังทำงานในรอบปัจจุบัน เซสชันจะกลับมาเมื่อเปิด Tern ครั้งถัดไป}}"
-tr = "{count, plural, =0 {Oturumlar Tern bir sonraki başlatıldığında geri gelir.} one {# aracı bir turun ortasında. Oturumlar Tern bir sonraki başlatıldığında geri gelir.} other {# aracı bir turun ortasında. Oturumlar Tern bir sonraki başlatıldığında geri gelir.}}"
+tr = "{count, plural, =0 {Oturumlar Tern bir sonraki başlatıldığında geri gelir.} one {# ajan bir turun ortasında. Oturumlar Tern bir sonraki başlatıldığında geri gelir.} other {# ajan bir turun ortasında. Oturumlar Tern bir sonraki başlatıldığında geri gelir.}}"
 uk = "{count, plural, =0 {Сеанси відновляться під час наступного запуску Tern.} one {# агент ще виконує свій крок. Сеанси відновляться під час наступного запуску Tern.} few {# агенти ще виконують свої кроки. Сеанси відновляться під час наступного запуску Tern.} many {# агентів ще виконують свої кроки. Сеанси відновляться під час наступного запуску Tern.} other {# агента ще виконує свій крок. Сеанси відновляться під час наступного запуску Tern.}}"
 ur = "{count, plural, =0 {اگلی بار Tern شروع ہونے پر سیشنز بحال ہو جائیں گے۔} one {# ایجنٹ ابھی اپنی باری پوری کر رہا ہے۔ اگلی بار Tern شروع ہونے پر سیشنز بحال ہو جائیں گے۔} other {# ایجنٹ ابھی اپنی اپنی باری پوری کر رہے ہیں۔ اگلی بار Tern شروع ہونے پر سیشنز بحال ہو جائیں گے۔}}"
 vi = "{count, plural, =0 {Các phiên sẽ trở lại vào lần Tern khởi động tiếp theo.} other {# tác nhân đang trong lượt. Các phiên sẽ trở lại vào lần Tern khởi động tiếp theo.}}"
@@ -32447,7 +32591,7 @@ sk = "Nepodarilo sa za chodu prejsť na túto zostavu ({why}), preto démon bež
 sr = "Демон није могао да пређе на ово издање без поновног покретања ({why}), па је наставио да ради без измена. Поновно покретање демона зауставља програме које извршава: сесије omp настављају рад, агенти и уређивачи се поново покрећу, а у осталим окнима поново се отварају љуске са сачуваном историјом исписа."
 sv = "Det gick inte att byta till den här versionen utan omstart ({why}), så Tern fortsatte köra den gamla versionen. En omstart avslutar programmen som körs i Tern: omp-sessioner återupptas, agenter och redigerare startas på nytt och övriga paneler återställs som skal med bevarad terminalhistorik."
 th = "บริการเปลี่ยนไปใช้บิลด์นี้โดยไม่เริ่มใหม่ไม่ได้ ({why}) จึงยังทำงานต่อด้วยบิลด์เดิม หากเริ่มบริการใหม่ โปรแกรมที่รันอยู่จะปิดลง: เซสชัน omp จะทำงานต่อ เอเจนต์และตัวแก้ไขจะเริ่มใหม่ ส่วนพาเนลอื่นจะกลับมาเป็นเชลล์พร้อมประวัติเอาต์พุตเดิม"
-tr = "Bu derlemeye yerinde geçemedi ({why}) ve olduğu gibi çalışmaya devam etti. Yeniden başlatmak, çalıştırdığı programları sonlandırır: omp oturumları kaldığı yerden devam eder, aracılar ve düzenleyiciler yeniden başlar, diğer bölmeler kaydırma geçmişleriyle birlikte kabuk olarak geri gelir."
+tr = "Bu derlemeye yerinde geçemedi ({why}) ve olduğu gibi çalışmaya devam etti. Yeniden başlatmak, çalıştırdığı programları sonlandırır: omp oturumları kaldığı yerden devam eder, ajanlar ve düzenleyiciler yeniden başlar, diğer bölmeler kaydırma geçmişleriyle birlikte kabuk olarak geri gelir."
 uk = "Не вдалося перейти на цю збірку без перезапуску ({why}), тож вона далі працює як раніше. Перезапуск завершить запущені в ній програми: сеанси omp відновляться, агенти й редактори запустяться знову, а інші панелі повернуться як командні оболонки зі збереженою історією виводу."
 ur = "چلتے ہوئے اس بلڈ پر منتقل نہیں ہو سکا ({why})، اس لیے پہلے کی طرح چلتا رہا۔ اسے دوبارہ شروع کرنے سے اس کے چلائے ہوئے پروگرام بند ہو جاتے ہیں: omp سیشنز وہیں سے جاری ہوتے ہیں، ایجنٹس اور ایڈیٹرز نئے سرے سے شروع ہوتے ہیں، اور باقی پینز شیلز کے طور پر اپنے پچھلے آؤٹ پٹ سمیت بحال ہوتے ہیں۔"
 vi = "Nó không thể trở thành bản dựng này tại chỗ ({why}) nên vẫn tiếp tục chạy như cũ. Khởi động lại sẽ kết thúc các chương trình nó đang chạy: các phiên omp được khôi phục, tác nhân và trình soạn thảo khởi động lại, các khung khác trở lại thành shell cùng lịch sử cuộn."
@@ -33077,7 +33221,7 @@ sk = "Agenti"
 sr = "Агенти"
 sv = "Agenter"
 th = "เอเจนต์"
-tr = "Aracılar"
+tr = "Ajanlar"
 uk = "Агенти"
 ur = "ایجنٹس"
 vi = "Tác nhân"
@@ -38126,6 +38270,9 @@ zh-Hant = "設定時間的顯示格式。"
 
 [core.command_feedback.copied_pane_id]
 en = "Copied pane ID"
+tr = "Bölme kimliği kopyalandı"
+zh-Hans = "已复制窗格 ID"
+zh-Hant = "已複製窗格 ID"
 
 [core.command_feedback.reloaded_settings]
 en = "Reloaded settings"
@@ -39341,6 +39488,26 @@ ur = "plugins fixtures: ایک ڈیمَن اپنے پلگ اِنز سے اس م�
 vi = "plugins fixtures: một daemon chạy các khung của máy này, với các plugin riêng của nó"
 zh-Hans = "plugins fixtures: 本机的窗格由守护进程管理，该进程使用自己的插件"
 zh-Hant = "plugins fixtures: 本機的窗格由背景服務管理，該程序使用自己的外掛"
+
+[core.world_scenario.plugins_load_a_daemon_runs_this_machine_s_panes]
+en = "plugins load: a daemon runs this machine's panes, with its own plugins"
+zh-Hans = "plugins load: 本机的窗格由守护进程管理，该进程使用自己的插件"
+zh-Hant = "plugins load: 此機器的窗格由背景服務執行，並使用其自有的外掛"
+
+[core.world_scenario.plugins_load_not_a_directory]
+en = "plugins load: {path} is not a directory"
+zh-Hans = "plugins load: {path} 不是目录"
+zh-Hant = "plugins load: {path} 不是目錄"
+
+[core.world_scenario.plugins_load_no_package]
+en = "plugins load: {path} holds no plugin package"
+zh-Hans = "plugins load: {path} 中不包含插件包"
+zh-Hant = "plugins load: {path} 中沒有外掛套件"
+
+[core.world_scenario.plugins_load_failed]
+en = "plugins load: {path}: {error}"
+zh-Hans = "plugins load: {path}: {error}"
+zh-Hant = "plugins load: {path}: {error}"
 
 [core.world_scenario.link_hold_no_match]
 en = "link-hold: no marked link holds {text}"
@@ -40784,6 +40951,9 @@ zh-Hant = "聚焦檔案樹"
 
 [core.help.report]
 en = "send feedback from a message or standard input (`tern report --help`)"
+tr = "bir iletiyle veya standart girdiden geri bildirim gönder (`tern report --help`)"
+zh-Hans = "通过附带消息或标准输入发送反馈（`tern report --help`）"
+zh-Hant = "從訊息或標準輸入傳送意見回饋（`tern report --help`）"
 
 [core.help.perf]
 en = "where Tern's time went, from background profiling (`tern perf --help`)"
@@ -41093,3 +41263,588 @@ ur = "github|actions|ci|workflows|runs|checks|builds|گِٹ ہب|ایکشنز|و
 vi = "github|actions|ci|quy trình|workflow|lần chạy|kiểm tra|build"
 zh-Hans = "工作流|运行|检查|构建|持续集成|github|actions|ci|workflows|runs|checks|builds"
 zh-Hant = "github|actions|ci|workflows|runs|checks|builds|工作流程|執行|檢查|建置"
+
+[core.commands.new_files_block]
+en = "New files block"
+tr = "Yeni dosya gezgini bloğu"
+zh-Hans = "新建文件块"
+
+[core.commands.replace_in_project]
+en = "Replace in project…"
+tr = "Projede değiştir…"
+zh-Hans = "在项目中替换…"
+
+[core.commands.format_document]
+en = "Format document"
+tr = "Belgeyi biçimlendir"
+zh-Hans = "格式化文档"
+
+[core.commands.format_selection]
+en = "Format selection"
+tr = "Seçimi biçimlendir"
+zh-Hans = "格式化选区"
+
+[core.commands.toggle_format_on_save]
+en = "Toggle format on save"
+tr = "Kaydederken biçimlendirmeyi aç/kapat"
+zh-Hans = "开启或关闭保存时格式化"
+
+[core.commands.document_symbols]
+en = "Go to symbol in file…"
+tr = "Dosyadaki sembole git…"
+zh-Hans = "跳转到文件中的符号…"
+
+[core.commands.workspace_symbols]
+en = "Go to symbol in workspace…"
+tr = "Çalışma alanındaki sembole git…"
+zh-Hans = "跳转到工作区中的符号…"
+
+[core.commands.toggle_vim_mode]
+en = "Toggle Vim mode"
+tr = "Vim modunu aç/kapat"
+zh-Hans = "切换 Vim 模式"
+
+[core.commands.insert_snippet]
+en = "Insert snippet…"
+tr = "Kod parçacığı ekle…"
+zh-Hans = "插入代码片段…"
+
+[core.commands.navigate_back]
+en = "Navigate back"
+tr = "Geri git"
+zh-Hans = "导航后退"
+
+[core.commands.navigate_forward]
+en = "Navigate forward"
+tr = "İleri git"
+zh-Hans = "导航前进"
+
+[core.commands.toggle_lsp]
+en = "Toggle Language Server (LSP)"
+tr = "Dil sunucusunu (LSP) aç/kapat"
+zh-Hans = "开启或关闭语言服务器 (LSP)"
+
+[core.commands.restart_lsp]
+en = "Restart Language Server"
+tr = "Dil sunucusunu yeniden başlat"
+zh-Hans = "重启语言服务器"
+
+[core.commands.lsp_go_to_definition]
+en = "Go to Definition"
+tr = "Tanıma git"
+zh-Hans = "转到定义"
+
+[core.commands.lsp_go_to_type_definition]
+en = "Go to Type Definition"
+tr = "Tür tanımına git"
+zh-Hans = "转到类型定义"
+
+[core.commands.lsp_go_to_implementation]
+en = "Go to Implementation"
+tr = "Gerçeklemeye git"
+zh-Hans = "转到实现"
+
+[core.commands.lsp_find_references]
+en = "Find References"
+tr = "Kullanıldığı yerleri bul"
+zh-Hans = "查找引用"
+
+[core.commands.lsp_rename_symbol]
+en = "Rename Symbol"
+tr = "Sembolü yeniden adlandır"
+zh-Hans = "重命名符号"
+
+[core.commands.lsp_code_actions]
+en = "Code Actions"
+tr = "Kod eylemleri"
+zh-Hans = "代码操作"
+
+[core.commands.lsp_hover]
+en = "Hover"
+tr = "İmleç altındaki bilgiyi göster"
+zh-Hans = "显示悬停信息"
+
+[core.commands.lsp_next_diagnostic]
+en = "Next Diagnostic"
+tr = "Sonraki tanılama iletisi"
+zh-Hans = "下一个诊断问题"
+
+[core.commands.lsp_prev_diagnostic]
+en = "Previous Diagnostic"
+tr = "Önceki tanılama iletisi"
+zh-Hans = "上一个诊断问题"
+
+[core.commands.lsp_trigger_completion]
+en = "Trigger Autocomplete"
+tr = "Otomatik tamamlamayı başlat"
+zh-Hans = "触发自动补全"
+
+[core.commands.inline_ai_edit]
+en = "Inline AI edit…"
+tr = "Yapay zekâ ile yerinde düzenle…"
+zh-Hans = "行内 AI 编辑…"
+
+[core.commands.toggle_edit_predictions]
+en = "Toggle edit predictions"
+tr = "Düzenleme önerilerini aç/kapat"
+zh-Hans = "开启或关闭编辑预测"
+
+[core.commands.trigger_edit_prediction]
+en = "Trigger edit prediction"
+tr = "Düzenleme önerisi iste"
+zh-Hans = "触发编辑预测"
+
+[core.palette.symbols]
+en = "Symbols"
+tr = "Semboller"
+zh-Hans = "符号"
+
+[core.palette.workspace]
+en = "Workspace"
+tr = "Çalışma alanı"
+zh-Hans = "工作区"
+
+[core.palette.workspace_symbols]
+en = "Workspace Symbols"
+tr = "Çalışma alanı sembolleri"
+zh-Hans = "工作区符号"
+
+[core.palette.go_to_symbol]
+en = "Go to symbol in file… (> for commands)"
+tr = "Dosyadaki sembole git… (komutlar için >)"
+zh-Hans = "跳转到文件中的符号…（输入 > 执行命令）"
+
+[core.palette.go_to_workspace_symbol]
+en = "Go to symbol in workspace… (> for commands)"
+tr = "Çalışma alanındaki sembole git… (komutlar için >)"
+zh-Hans = "跳转到工作区中的符号…（输入 > 执行命令）"
+
+[core.palette.no_open_file]
+en = "No open text file"
+tr = "Açık metin dosyası yok"
+zh-Hans = "没有已打开的文本文件"
+
+[core.palette.focus_file]
+en = "Focus a text file block to jump to its document symbols."
+tr = "Dosyadaki sembollere gitmek için bir metin dosyası seçin."
+zh-Hans = "聚焦任意文本文件块，即可跳转至其中的文档符号。"
+
+[core.palette.index_failed]
+en = "Cannot index symbols"
+tr = "Semboller dizine eklenemedi"
+zh-Hans = "无法索引符号"
+
+[core.palette.indexing_workspace]
+en = "Indexing workspace symbols…"
+tr = "Çalışma alanı sembolleri dizine ekleniyor…"
+zh-Hans = "正在索引工作区符号…"
+
+[core.palette.indexing]
+en = "Indexing…"
+tr = "Dizine ekleniyor…"
+zh-Hans = "正在索引…"
+
+[core.palette.symbol_count]
+en = "{count} symbols"
+tr = "{count} sembol"
+zh-Hans = "{count} 个符号"
+
+[core.search.case_on]
+en = "Match Case: on"
+tr = "Büyük/küçük harf eşleştirme açık"
+zh-Hans = "区分大小写：开启"
+
+[core.search.case_off]
+en = "Match Case: off (an uppercase letter in the query still counts)"
+tr = "Büyük/küçük harf eşleştirme kapalı. Aramada büyük harf kullanırsanız harf büyüklüğü yine dikkate alınır."
+zh-Hans = "区分大小写：关闭（若查询中包含大写字母仍区分大小写）"
+
+[core.search.options]
+en = "Search options"
+tr = "Arama seçenekleri"
+zh-Hans = "搜索选项"
+
+[core.search.match_case]
+en = "Match Case"
+tr = "Büyük/küçük harf eşleştir"
+zh-Hans = "区分大小写"
+
+[core.search.whole_word]
+en = "Match Whole Word"
+tr = "Tam sözcük eşleştir"
+zh-Hans = "全字匹配"
+
+[core.search.regex]
+en = "Use Regular Expression"
+tr = "Düzenli ifade kullan"
+zh-Hans = "使用正则表达式"
+
+[core.search.replace]
+en = "Replace"
+tr = "Değiştir"
+zh-Hans = "替换"
+
+[core.search.filters]
+en = "Files to Include and Exclude"
+tr = "Dahil edilecek ve hariç tutulacak dosyalar"
+zh-Hans = "要包含和排除的文件"
+
+[core.search.replace_hint]
+en = "Replace with ($1 for a regex group)"
+tr = "Yeni metin (düzenli ifade grubu için $1)"
+zh-Hans = "替换为（使用 $1 引用正则捕获组）"
+
+[core.search.replace_with]
+en = "Replace with"
+tr = "Yeni metin"
+zh-Hans = "替换为"
+
+[core.search.cancel]
+en = "Cancel"
+tr = "İptal"
+zh-Hans = "取消"
+
+[core.search.replace_all]
+en = "Replace All"
+tr = "Tümünü değiştir"
+zh-Hans = "全部替换"
+
+[core.search.include_hint]
+en = "Include: *.rs, crates/**"
+tr = "Dahil et: *.rs, crates/**"
+zh-Hans = "包含：*.rs, crates/**"
+
+[core.search.exclude_hint]
+en = "Exclude: target/**"
+tr = "Hariç tut: target/**"
+zh-Hans = "排除：target/**"
+
+[core.search.include]
+en = "Files to include"
+tr = "Dahil edilecek dosyalar"
+zh-Hans = "要包含的文件"
+
+[core.search.exclude]
+en = "Files to exclude"
+tr = "Hariç tutulacak dosyalar"
+zh-Hans = "要排除的文件"
+
+[core.search.hidden]
+en = "Search Hidden and Ignored Files"
+tr = "Gizli ve yok sayılan dosyalarda ara"
+zh-Hans = "搜索隐藏和被忽略的文件"
+
+[core.search.matches]
+en = "Matches"
+tr = "Eşleşmeler"
+zh-Hans = "匹配项"
+
+[core.search.replace_file_hint]
+en = "Replace the matches in this file"
+tr = "Bu dosyadaki eşleşmeleri değiştir"
+zh-Hans = "替换此文件中的匹配项"
+
+[core.search.replace_file]
+en = "Replace in file"
+tr = "Dosyada değiştir"
+zh-Hans = "在文件中替换"
+
+[core.search.remove]
+en = "Remove from the results"
+tr = "Sonuçlardan kaldır"
+zh-Hans = "从结果中移除"
+
+[core.search.replace_line_hint]
+en = "Replace the matches on this line"
+tr = "Bu satırdaki eşleşmeleri değiştir"
+zh-Hans = "替换此行中的匹配项"
+
+[core.search.replace_line]
+en = "Replace on line"
+tr = "Satırda değiştir"
+zh-Hans = "替换此行"
+
+[core.search.open_updated]
+en = "{count, plural, =1 {# open file updated} other {# open files updated}} (undoable with {shortcut})"
+tr = "{count, plural, other {# açık dosya güncellendi}} ({shortcut} ile geri alınabilir)"
+zh-Hans = "{count, plural, other {已更新 # 个打开的文件}}（按 {shortcut} 可撤销）"
+
+[core.search.open_updated_unbound]
+en = "{count, plural, =1 {# open file updated} other {# open files updated}} (undoable)"
+tr = "{count, plural, other {# açık dosya güncellendi}} (geri alınabilir)"
+zh-Hans = "{count, plural, other {已更新 # 个打开的文件}}（可撤销）"
+
+[core.search.replaced]
+en = "Replaced {count, plural, =1 {# match} other {# matches}} in {files, plural, =1 {# file} other {# files}}"
+tr = "{files, plural, other {# dosyada}} {count, plural, other {# eşleşme}} değiştirildi"
+zh-Hans = "已在 {files, plural, other {# 个文件}}中替换 {count, plural, other {# 处匹配项}}"
+
+[core.search.replace_failed]
+en = "Replaced {count, plural, =1 {# match} other {# matches}}, {failed} failed"
+tr = "{count, plural, other {# eşleşme değiştirildi}}, {failed} değişiklik başarısız oldu"
+zh-Hans = "已替换 {count, plural, other {# 处匹配项}}，{failed} 处失败"
+
+[core.search.search_in]
+en = "Search in {place}"
+tr = "{place} içinde ara"
+zh-Hans = "在 {place} 中搜索"
+
+[core.search.empty_folder]
+en = "No matches in {place}"
+tr = "{place} içinde eşleşme yok"
+zh-Hans = "在 {place} 中未找到匹配项"
+
+[core.search.empty_project]
+en = "No matches in the project"
+tr = "Projede eşleşme yok"
+zh-Hans = "在项目中未找到匹配项"
+
+[core.search.replace_shortcut]
+en = "Replace  {keys}"
+tr = "Değiştir  {keys}"
+zh-Hans = "替换  {keys}"
+
+[core.search.open_beside]
+en = "{keys} Open to the side"
+tr = "{keys} Yan tarafta aç"
+zh-Hans = "{keys} 在侧边打开"
+
+[core.search.searching]
+en = "Searching…"
+tr = "Aranıyor…"
+zh-Hans = "正在搜索…"
+
+[core.search.progress]
+en = "Searching… {tally}"
+tr = "Aranıyor… {tally}"
+zh-Hans = "正在搜索… {tally}"
+
+[core.search.tally]
+en = "{count, plural, =1 {# match} other {# matches}} in {files, plural, =1 {# file} other {# files}}"
+tr = "{files, plural, other {# dosyada}} {count, plural, other {# eşleşme}}"
+zh-Hans = "{count, plural, other {# 处匹配项}}（共 {files, plural, other {# 个文件}}）"
+
+[core.search.capped]
+en = "First {tally}"
+tr = "İlk sonuçlar · {tally}"
+zh-Hans = "仅显示前 {tally}"
+
+[core.search.confirm]
+en = "Replace {count, plural, =1 {# match} other {# matches}} in {files, plural, =1 {# file} other {# files}}?"
+tr = "{files, plural, other {# dosyada}} {count, plural, other {# eşleşme}} değiştirilsin mi?"
+zh-Hans = "要在 {files, plural, other {# 个文件}}中替换 {count, plural, other {# 处匹配项}}吗？"
+
+[core.update_view.check_hourly]
+en = "Check for Tern updates every hour and download them in the background."
+tr = "Tern güncellemelerini saatte bir denetler ve arka planda indirir."
+zh-Hans = "每小时检查一次 Tern 更新，并在后台自动下载。"
+
+[core.update_view.install_on_quit]
+en = "Tern installs downloaded updates when you quit."
+tr = "Tern, indirilen güncellemeleri uygulamadan çıktığınızda yükler."
+zh-Hans = "Tern 会在退出时自动安装已下载的更新。"
+
+[core.update_view.manual_update]
+en = "Choose Check for updates to download a new build, then Restart to update to install it."
+tr = "Yeni sürümü indirmek için “Güncellemeleri kontrol et” seçeneğini kullanın. Ardından “Güncellemek için yeniden başlat”ı seçin."
+zh-Hans = "选择“检查更新”以下载新版本，然后选择“重启以更新”完成安装。"
+
+[core.update_view.keep_tools_updated]
+en = "Keep Tern’s managed tools up to date in the background."
+tr = "Tern’in yönettiği araçları arka planda güncel tutar."
+zh-Hans = "在后台保持 Tern 托管工具为最新版本。"
+
+[core.update_view.install_tools]
+en = "Tern installs new builds of omp, ovnfs and ABKit as it finds them."
+tr = "Tern, omp, ovnfs ve ABKit için yeni sürüm bulduğunda otomatik olarak yükler."
+zh-Hans = "Tern 会在发现新版本时自动安装 omp、ovnfs 和 ABKit。"
+
+[core.update_view.manual_tools]
+en = "Tern still manages these tools. Choose Check for updates in a tool’s section to install a new build."
+tr = "Bu araçları Tern yönetmeye devam eder. Yeni sürüm yüklemek için ilgili aracın bölümünde “Güncellemeleri Denetle” seçeneğini kullanın."
+zh-Hans = "这些工具仍由 Tern 托管。在对应工具区域选择“检查更新”即可安装新版本。"
+
+[core.update_view.whats_new_hint]
+en = "Open the release notes of the versions you skipped once Tern starts on a new one. The palette's What's new shows them any time."
+tr = "Güncellemeden sonraki ilk açılışta atladığınız sürümlerin notlarını gösterir. Sürüm notlarına komut paletinden de ulaşabilirsiniz."
+zh-Hans = "Tern 更新并启动至新版本时，打开期间跳过版本的发行说明；也可随时通过命令面板中的“新版亮点：发行说明”查看。"
+
+[core.commands.agent_inspector]
+en = "Show/hide Agent Inspector"
+ar = "أظهر مُفتِّش الوكلاء أو أخفه"
+bg = "Покажи/скрий инспектора на агенти"
+bn = "এজেন্ট ইন্সপেক্টর দেখান/লুকান"
+cs = "Zobrazit či skrýt Inspektor agentů"
+da = "Vis/skjul agentinspektør"
+de = "Agenten-Inspektor ein-/ausblenden"
+el = "Εμφάνιση/απόκρυψη επιθεωρητή πρακτόρων"
+es = "Mostrar/ocultar el inspector de agentes"
+et = "Näita/peida agentide inspektor"
+fa = "نمایش/پنهان کردن بازرس عامل‌ها"
+fi = "Näytä/piilota agenttien tarkastin"
+fil = "Ipakita/itago ang Inspector ng mga agent"
+fr = "Afficher/masquer l’inspecteur d’agents"
+he = "הצגה/הסתרה של מפקח הסוכנים"
+hi = "एजेंट इंस्पेक्टर दिखाएँ/छिपाएँ"
+hr = "Prikaži/sakrij inspektor agenata"
+hu = "Ügynökvizsgáló megjelenítése/elrejtése"
+id = "Tampilkan/sembunyikan Inspektur agen"
+it = "Mostra/nascondi l’ispettore degli agenti"
+ja = "エージェントインスペクタを表示/非表示"
+kk = "Агенттер инспекторын көрсету/жасыру"
+ko = "에이전트 인스펙터 보기/가리기"
+lt = "Rodyti / slėpti agentų inspektorių"
+ms = "Tunjuk/sembunyikan Pemeriksa ejen"
+nb = "Vis/skjul agentinspektør"
+nl = "Agentinspector tonen/verbergen"
+pl = "Pokaż/ukryj inspektora agentów"
+pt-BR = "Mostrar/ocultar o inspetor de agentes"
+pt-PT = "Mostrar/ocultar o inspetor de agentes"
+ro = "Afișează/ascunde inspectorul de agenți"
+ru = "Показать/скрыть инспектор агентов"
+si = "නියෝජිත පරීක්ෂකය පෙන්වන්න/සඟවන්න"
+sk = "Zobraziť/skryť inšpektora agentov"
+sr = "Прикажи/сакриј инспектор агената"
+sv = "Visa/dölj agentinspektören"
+th = "แสดง/ซ่อนตัวตรวจสอบเอเจนต์"
+tr = "Ajan denetçisini göster/gizle"
+uk = "Показати/сховати інспектор агентів"
+ur = "ایجنٹ انسپیکٹر دکھائیں/چھپائیں"
+vi = "Hiện/ẩn Trình kiểm tra tác nhân"
+zh-Hans = "显示/隐藏智能体检查器"
+zh-Hant = "顯示/隱藏智慧代理檢閱器"
+
+[core.command_keywords.agent_inspector]
+en = "agents|jobs|subagents|tray|side panel|omp"
+ar = "الوكلاء|المهام|الوكلاء الفرعيون|الدرج|لوحة جانبية|omp"
+bg = "агенти|задачи|подагенти|лента|странична колона|omp"
+bn = "এজেন্ট|কাজ|সাবএজেন্ট|ট্রে|পাশের প্যানেল|omp"
+cs = "agenti|úlohy|podagenti|přehled|boční panel|omp"
+da = "agenter|job|underagenter|bakke|sidepanel|omp"
+de = "Agenten|Jobs|Subagenten|Leiste|Seitenleiste|omp"
+el = "πράκτορες|εργασίες|υποπράκτορες|δίσκος|πλαϊνό πάνελ|omp"
+es = "agentes|trabajos|subagentes|bandeja|panel lateral|omp"
+et = "agendid|tööd|alamagendid|riba|külgpaneel|omp"
+fa = "عامل‌ها|کارها|زیرعامل‌ها|سینی|پنل کناری|omp|agents|jobs"
+fi = "agentit|työt|aliagentit|alue|sivupaneeli|omp"
+fil = "mga agent|mga job|mga subagent|tray|side panel|omp"
+fr = "agents|tâches|sous-agents|panneau|panneau latéral|omp"
+he = "סוכנים|משימות|תת־סוכנים|מגש|חלונית צד|omp"
+hi = "एजेंट|काम|सबएजेंट|ट्रे|साइड पैनल|omp"
+hr = "agenti|poslovi|podagenti|traka|bočna ploča|omp"
+hu = "ügynökök|feladatok|alügynökök|tálca|oldalpanel|omp"
+id = "agen|tugas|subagen|baki|panel samping|omp"
+it = "agenti|job|sottoagenti|pannello|pannello laterale|omp"
+ja = "エージェント|ジョブ|サブエージェント|トレイ|サイドパネル|omp|agents|jobs"
+kk = "агенттер|тапсырмалар|ішкі агенттер|тақта|бүйір панелі|omp"
+ko = "에이전트|작업|서브에이전트|트레이|사이드 패널|omp"
+lt = "agentai|užduotys|subagentai|dėklas|šoninis skydelis|omp"
+ms = "ejen|kerja|subejen|dulang|panel sisi|omp"
+nb = "agenter|jobber|underagenter|felt|sidepanel|omp"
+nl = "agents|taken|subagents|paneel|zijpaneel|omp"
+pl = "agenci|zadania|podagenci|zasobnik|panel boczny|omp|agents|jobs"
+pt-BR = "agentes|tarefas|subagentes|bandeja|painel lateral|omp"
+pt-PT = "agentes|tarefas|subagentes|bandeja|painel lateral|omp"
+ro = "agenți|sarcini|subagenți|bară|panou lateral|omp"
+ru = "агенты|задачи|субагенты|лоток|боковая панель|omp"
+si = "නියෝජිතයන්|කාර්ය|උප නියෝජිතයන්|තැටිය|පැති පැනලය|omp"
+sk = "agenti|úlohy|podagenti|panel|bočný panel|omp"
+sr = "агенти|послови|подагенти|трака|бочна табла|omp"
+sv = "agenter|jobb|underagenter|fält|sidopanel|omp"
+th = "เอเจนต์|งาน|เอเจนต์ย่อย|ถาด|แผงด้านข้าง|omp"
+tr = "ajanlar|işler|alt ajanlar|tepsi|yan panel|omp"
+uk = "агенти|завдання|субагенти|панель|бічна панель|omp"
+ur = "ایجنٹس|کام|ذیلی ایجنٹس|ٹرے|سائیڈ پینل|omp"
+vi = "tác nhân|tác vụ|tác nhân con|khay|bảng bên|omp"
+zh-Hans = "智能体|任务|子智能体|托盘|侧边栏|omp"
+zh-Hant = "智慧代理|工作|子代理|托盤|側邊欄|omp"
+
+[core.inspector_dock.show]
+en = "Show Agent Inspector"
+ar = "إظهار مُفتِّش الوكلاء"
+bg = "Покажи инспектора на агенти"
+bn = "এজেন্ট ইন্সপেক্টর দেখান"
+cs = "Zobrazit Inspektor agentů"
+da = "Vis agentinspektør"
+de = "Agenten-Inspektor einblenden"
+el = "Εμφάνιση επιθεωρητή πρακτόρων"
+es = "Mostrar el inspector de agentes"
+et = "Näita agentide inspektorit"
+fa = "نمایش بازرس عامل‌ها"
+fi = "Näytä agenttien tarkastin"
+fil = "Ipakita ang Inspector ng mga agent"
+fr = "Afficher l’inspecteur d’agents"
+he = "הצגת מפקח הסוכנים"
+hi = "एजेंट इंस्पेक्टर दिखाएँ"
+hr = "Prikaži inspektor agenata"
+hu = "Ügynökvizsgáló megjelenítése"
+id = "Tampilkan Inspektur agen"
+it = "Mostra l’ispettore degli agenti"
+ja = "エージェントインスペクタを表示"
+kk = "Агенттер инспекторын көрсету"
+ko = "에이전트 인스펙터 보기"
+lt = "Rodyti agentų inspektorių"
+ms = "Tunjukkan Pemeriksa ejen"
+nb = "Vis agentinspektør"
+nl = "Agentinspector tonen"
+pl = "Pokaż inspektora agentów"
+pt-BR = "Mostrar o inspetor de agentes"
+pt-PT = "Mostrar o inspetor de agentes"
+ro = "Afișează inspectorul de agenți"
+ru = "Показать инспектор агентов"
+si = "නියෝජිත පරීක්ෂකය පෙන්වන්න"
+sk = "Zobraziť inšpektora agentov"
+sr = "Прикажи инспектор агената"
+sv = "Visa agentinspektören"
+th = "แสดงตัวตรวจสอบเอเจนต์"
+tr = "Ajan denetçisini göster"
+uk = "Показати інспектор агентів"
+ur = "ایجنٹ انسپیکٹر دکھائیں"
+vi = "Hiện Trình kiểm tra tác nhân"
+zh-Hans = "显示智能体检查器"
+zh-Hant = "顯示智慧代理檢閱器"
+
+[core.inspector_dock.hide]
+en = "Hide Agent Inspector"
+ar = "إخفاء مُفتِّش الوكلاء"
+bg = "Скрий инспектора на агенти"
+bn = "এজেন্ট ইন্সপেক্টর লুকান"
+cs = "Skrýt Inspektor agentů"
+da = "Skjul agentinspektør"
+de = "Agenten-Inspektor ausblenden"
+el = "Απόκρυψη επιθεωρητή πρακτόρων"
+es = "Ocultar el inspector de agentes"
+et = "Peida agentide inspektor"
+fa = "پنهان کردن بازرس عامل‌ها"
+fi = "Piilota agenttien tarkastin"
+fil = "Itago ang Inspector ng mga agent"
+fr = "Masquer l’inspecteur d’agents"
+he = "הסתרת מפקח הסוכנים"
+hi = "एजेंट इंस्पेक्टर छिपाएँ"
+hr = "Sakrij inspektor agenata"
+hu = "Ügynökvizsgáló elrejtése"
+id = "Sembunyikan Inspektur agen"
+it = "Nascondi l’ispettore degli agenti"
+ja = "エージェントインスペクタを非表示"
+kk = "Агенттер инспекторын жасыру"
+ko = "에이전트 인스펙터 가리기"
+lt = "Slėpti agentų inspektorių"
+ms = "Sembunyikan Pemeriksa ejen"
+nb = "Skjul agentinspektør"
+nl = "Agentinspector verbergen"
+pl = "Ukryj inspektora agentów"
+pt-BR = "Ocultar o inspetor de agentes"
+pt-PT = "Ocultar o inspetor de agentes"
+ro = "Ascunde inspectorul de agenți"
+ru = "Скрыть инспектор агентов"
+si = "නියෝජිත පරීක්ෂකය සඟවන්න"
+sk = "Skryť inšpektora agentov"
+sr = "Сакриј инспектор агената"
+sv = "Dölj agentinspektören"
+th = "ซ่อนตัวตรวจสอบเอเจนต์"
+tr = "Ajan denetçisini gizle"
+uk = "Сховати інспектор агентів"
+ur = "ایجنٹ انسپیکٹر چھپائیں"
+vi = "Ẩn Trình kiểm tra tác nhân"
+zh-Hans = "隐藏智能体检查器"
+zh-Hant = "隱藏智慧代理檢閱器"

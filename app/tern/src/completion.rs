@@ -40,6 +40,8 @@ struct Cmd {
 	/// Its flags; a verb also takes its command's (the window's own, on
 	/// [`ROOT`], stay there).
 	flags:    &'static [Flag],
+	/// Its flags that do not carry over to verbs.
+	local:    &'static [Flag],
 	/// Its words, in order.
 	args:     &'static [Arg],
 	/// What every word after `args` is (`None`: there are none).
@@ -73,6 +75,8 @@ struct Flag {
 enum Arg {
 	/// One of these words, each with what it means.
 	Words(&'static [(&'static str, &'static str)]),
+	/// Any of these words, separated by commas.
+	List(&'static [(&'static str, &'static str)]),
 	/// Event kinds, separated by commas (`tern events --filter`).
 	Events,
 	/// A block: its id, or `@focused`.
@@ -114,6 +118,7 @@ const fn cmd(name: &'static str, about: &'static str) -> Cmd {
 		name,
 		about,
 		flags: &[],
+		local: &[],
 		args: &[],
 		rest: None,
 		verbs: &[],
@@ -292,6 +297,16 @@ const COMMANDS: &[Cmd] = &[
 	},
 	Cmd {
 		flags: SCRIPT,
+		args: &[Arg::Block],
+		..cmd("park", "take a block out of its tab, its program running")
+	},
+	Cmd {
+		flags: &[JSON, WINDOW, flag("--no-focus", "leave the tab the window shows")],
+		args: &[Arg::Block, Arg::Session],
+		..cmd("unpark", "bring a parked block back in a tab of its own")
+	},
+	Cmd {
+		flags: SCRIPT,
 		args: &[Arg::Target, Arg::Text],
 		verbs: &[Cmd { args: &[Arg::Session, Arg::Text], ..cmd("session", "a session") }, Cmd {
 			args: &[Arg::Block, Arg::Text],
@@ -399,6 +414,33 @@ const COMMANDS: &[Cmd] = &[
 	},
 	Cmd { flags: SCRIPT, args: &[Arg::Block], ..cmd("process", "a block's processes") },
 	Cmd {
+		flags: SCRIPT,
+		local: &[flag("--all-windows", "the agents of every window")],
+		verbs: &[
+			Cmd {
+				flags: &[valued("--last", "how many messages", Arg::Text)],
+				args: &[Arg::Block],
+				..cmd("transcript", "the last messages of an agent's conversation")
+			},
+			Cmd {
+				flags: &[
+					valued(
+						"--until",
+						"until it is in one of these states, joined by commas",
+						Arg::List(&[
+							("idle", "it is idle (the default)"),
+							("waiting_input", "it needs your input"),
+						]),
+					),
+					TIMEOUT,
+				],
+				args: &[Arg::Block],
+				..cmd("wait", "wait until an agent is idle and print its last message")
+			},
+		],
+		..cmd("agents", "a window's agents and their state")
+	},
+	Cmd {
 		flags: &[JSON, WINDOW, valued("--filter", "only these kinds, joined by commas", Arg::Events)],
 		..cmd("events", "the daemon's events as JSON lines")
 	},
@@ -437,6 +479,12 @@ const COMMANDS: &[Cmd] = &[
 			Cmd { args: &[Arg::Dir], ..cmd("link", "use a plugin where it is") },
 			Cmd { args: &[Arg::Plugin], ..cmd("unlink", "stop using a linked plugin") },
 			Cmd { args: &[Arg::Dir], ..cmd("types", "write DIR/tern.d.luau for luau-lsp") },
+			Cmd {
+				flags: &[valued("--out", "write the shots here", Arg::Dir)],
+				args: &[Arg::Dir],
+				rest: Some(Arg::Path),
+				..cmd("test", "run a package's scenarios headless")
+			},
 		],
 		..cmd("plugin", "manage plugins")
 	},
@@ -796,7 +844,12 @@ fn want(words: &[String]) -> (Want, Option<&str>) {
 fn flags(chain: &[&'static Cmd]) -> Vec<&'static Flag> {
 	match chain {
 		[] => ROOT.flags.iter().collect(),
-		chain => chain.iter().flat_map(|cmd| cmd.flags).collect(),
+		[parents @ .., cmd] => parents
+			.iter()
+			.chain(std::iter::once(cmd))
+			.flat_map(|cmd| cmd.flags)
+			.chain(cmd.local)
+			.collect(),
 	}
 }
 
@@ -939,7 +992,8 @@ fn offer(answer: &mut Answer, arg: Arg, current: &str, window: Option<&str>) {
 				answer.add(Group::Values, *word, *about);
 			}
 		},
-		Arg::Events => events(answer, current),
+		Arg::List(words) => list(answer, current, words.iter().copied()),
+		Arg::Events => list(answer, current, Events::names().map(|kind| (kind, ""))),
 		Arg::Block | Arg::Session | Arg::Target | Arg::Window => {
 			let connected = match window {
 				Some(key) => Script::connect(key),
@@ -983,13 +1037,18 @@ fn offer(answer: &mut Answer, arg: Arg, current: &str, window: Option<&str>) {
 	}
 }
 
-/// Event kinds after the ones `current` lists before its last comma.
-fn events(answer: &mut Answer, current: &str) {
+/// Those of `words`, each with what it means, that `current` does not list
+/// before its last comma, after the ones it does.
+fn list<'a>(
+	answer: &mut Answer,
+	current: &str,
+	words: impl IntoIterator<Item = (&'a str, &'static str)>,
+) {
 	let listed = current.rfind(',').map_or_default(|at| &current[..=at]);
 	let taken: Vec<&str> = listed.split(',').map(str::trim).collect();
-	for kind in Events::names() {
-		if !taken.contains(&kind) {
-			answer.add(Group::Values, format!("{listed}{kind}"), "");
+	for (word, about) in words {
+		if !taken.contains(&word) {
+			answer.add(Group::Values, format!("{listed}{word}"), about);
 		}
 	}
 }
@@ -1017,6 +1076,10 @@ fn blocks(answer: &mut Answer, tree: &Tree) {
 				let about = format!("{} ({} › tab {})", block.label(), session.name, tab.number);
 				answer.add(Group::Blocks, block.id.to_string(), about);
 			}
+		}
+		for block in &session.parked {
+			let about = format!("{} ({} › parked)", block.label(), session.name);
+			answer.add(Group::Blocks, block.id.to_string(), about);
 		}
 	}
 	for block in &tree.detached {
@@ -1102,6 +1165,7 @@ mod tests {
 		for (name, syntax) in crate::daemon::cli::SYNTAX {
 			let cmd = find(COMMANDS, name);
 			let mut all: Vec<&Flag> = cmd.flags.iter().collect();
+			all.extend(cmd.local);
 			all.extend(cmd.verbs.iter().flat_map(|verb| verb.flags));
 			for (at, _) in syntax.match_indices("--") {
 				let named: String = syntax[at..]
@@ -1169,6 +1233,20 @@ mod tests {
 	}
 
 	#[test]
+	fn agents_all_windows_is_only_offered_for_listing() {
+		let candidates = |line| {
+			answer(at(line), "--", None)
+				.items
+				.into_iter()
+				.map(|item| item.word)
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(candidates("agents --"), ["--json", "--window", "--all-windows"]);
+		assert_eq!(candidates("agents transcript 7 --"), ["--json", "--window", "--last"]);
+		assert_eq!(candidates("agents wait 7 --"), ["--json", "--window", "--until", "--timeout"]);
+	}
+
+	#[test]
 	fn command_lines_complete_as_their_own() {
 		assert_eq!(at("-e "), Want::Line(1));
 		assert_eq!(at("-e vi"), Want::Line(1));
@@ -1196,11 +1274,18 @@ mod tests {
 	}
 
 	#[test]
-	fn event_kinds_continue_a_comma_list_without_repeats() {
-		let mut answer = Answer::default();
-		events(&mut answer, "bell,pane_sp");
-		let words: Vec<&str> = answer.items.iter().map(|i| i.word.as_str()).collect();
-		assert!(words.contains(&"bell,pane_spawned"));
-		assert!(!words.contains(&"bell,bell"));
+	fn a_comma_list_continues_without_repeats() {
+		let words = |line: &str, current: &str| -> Vec<String> {
+			let Want::Value(arg) = at(line) else {
+				panic!("not a value")
+			};
+			let mut answer = Answer::default();
+			offer(&mut answer, arg, current, None);
+			answer.items.into_iter().map(|i| i.word).collect()
+		};
+		let kinds = words("events --filter ", "bell,pane_sp");
+		assert!(kinds.iter().any(|kind| kind == "bell,pane_spawned"));
+		assert!(!kinds.iter().any(|kind| kind == "bell,bell"));
+		assert_eq!(words("agents wait --until ", "idle,wa"), ["idle,waiting_input"]);
 	}
 }

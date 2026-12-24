@@ -17,7 +17,6 @@
 //! every style shows the generic face (`…`, `—`, nothing). The tooltip and
 //! the level are the generic face's; the card tells the rest.
 
-use stencil_i18n::tr;
 use stencil_ui::{
 	InlineStyle, SvgElement, Tag,
 	css::{Length, Property, Value},
@@ -25,7 +24,7 @@ use stencil_ui::{
 
 use super::{
 	super::{
-		draw::{Glyph, Tree},
+		draw::{Glyph, Tree, logo},
 		tree::El,
 	},
 	Cx, Face, StyleDef, reading,
@@ -50,30 +49,24 @@ const MOST: usize = 3;
 /// [`STYLES`]).
 pub fn face(cx: &Cx<'_>, provider: &str, style: &str) -> Face {
 	let generic = super::super::face::usage(cx, provider, Style::Text);
-	let report = cx.app.widgets.feeds.usage.as_ref();
-	let (Some(p), Face::Meter(meter, _)) = (report.and_then(|r| r.provider(provider)), &generic)
-	else {
+	let Some((p, _)) = cx.app.widgets.feeds.provider(provider) else {
 		return generic;
 	};
-	let (title, level) = (meter.title.clone(), meter.level);
+	let Face::Meter(meter, _) = &generic else {
+		return generic;
+	};
+	let (title, level, tone) = (meter.title.clone(), meter.level, meter.tone.clone());
 	let shown = shown(p);
 	if style == "text" || shown.is_empty() {
 		return generic;
 	}
-	let logo = El::icon(
-		"wg-ico",
-		Glyph::Named(tr!(
-			"widgets.skins_usage.provider",
-			provider = stencil_i18n::Arg::display(&provider),
-		)),
-	);
-	let mut els = vec![logo];
+	let mut els = vec![El::icon("wg-ico", Glyph::Icon(logo(provider)))];
 	match style {
 		"bar" => els.extend(accounts(p, &shown, cx)),
 		"ring" => els.extend(rings(p, &shown, cx)),
 		_ => els.push(stack(p, &shown, cx)),
 	}
-	Face::Tree(Tree { els, title, level, tone: None, click: None })
+	Face::Tree(Tree { els, title, level, tone, click: None })
 }
 
 /// Windows `shown` (indices into `p.windows`) side by side: label, share and
@@ -261,6 +254,7 @@ mod tests {
 			windows:  vec![w(0.2), w(0.8), w(0.8)],
 			accounts: Vec::new(),
 			quiet:    Vec::new(),
+			held:     None,
 		};
 		assert_eq!(fullest(&p, &[0, 1, 2]), 1);
 		assert_eq!(fullest(&p, &[]), 0);

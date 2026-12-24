@@ -179,7 +179,7 @@ pub fn follow(ui: &mut UiDocument, st: &mut State, lead: &str, collapsed: bool) 
 	let more = chain.more.clone();
 	for id in &more {
 		if st.nodes.get(id).and_then(layout::collapsed) == Some(!collapsed) {
-			st.toggle(ui, id);
+			st.flip(ui, id);
 		}
 	}
 	let Some(chain) = st.transcript.thoughts.get(lead) else {

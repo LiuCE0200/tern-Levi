@@ -58,6 +58,8 @@ mod docs;
 mod git;
 mod layout;
 pub mod layout_ext;
+#[cfg(desktop)]
+mod lsp;
 mod notebook;
 mod notes;
 pub mod places;
@@ -69,6 +71,7 @@ mod session;
 pub mod settings;
 #[cfg(desktop)]
 mod settle;
+mod tools;
 #[cfg(desktop)]
 mod whiteboard;
 mod workspace;
@@ -180,6 +183,8 @@ pub const SPACES: &[Space] = &[
 	#[cfg(desktop)]
 	Space { name: "docs", luau: "DocsCx" },
 	#[cfg(desktop)]
+	Space { name: "lsp", luau: "LspCx" },
+	#[cfg(desktop)]
 	Space { name: "board", luau: "BoardCx" },
 	Space { name: "browser", luau: "BrowserCx" },
 	#[cfg(desktop)]
@@ -217,13 +222,15 @@ fn space<'scope>(
 		#[cfg(desktop)]
 		"docs" => expiring(lua, scope, docs::DocsCx { app, caller }),
 		#[cfg(desktop)]
+		"lsp" => expiring(lua, scope, lsp::LspCx { app, caller }),
+		#[cfg(desktop)]
 		"board" => expiring(lua, scope, board::BoardCx { app }),
 		"browser" => expiring(lua, scope, browser::BrowserCx { app }),
 		#[cfg(desktop)]
 		"db" => expiring(lua, scope, db::DbCx { app }),
 		"settings" => expiring(lua, scope, settings::SettingsCx { app }),
 		#[cfg(desktop)]
-		"git" => expiring(lua, scope, git::GitCx { app }),
+		"git" => expiring(lua, scope, git::GitCx { app, caller }),
 		"notebook" => expiring(lua, scope, notebook::NotebookCx { app }),
 		"screen" => expiring(lua, scope, screen::ScreenCx { app }),
 		"actions" => expiring(lua, scope, actions::ActionsCx { app }),
@@ -351,6 +358,7 @@ struct Cx<'a> {
 impl UserData for Cx<'_> {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
 		carly::methods(methods);
+		tools::methods(methods);
 		ask::methods(methods);
 		methods.add_meta_method(MetaMethod::ToString, |_, _, ()| Ok("<cx>"));
 		// Methods win; any other key is a namespace or nil.
@@ -498,7 +506,7 @@ mod tests {
 	/// Generous: a loaded test run must not trip the window's budget.
 	const BUDGET: Duration = Duration::from_secs(10);
 
-	struct Dir(PathBuf);
+	pub(super) struct Dir(pub(super) PathBuf);
 	impl Drop for Dir {
 		fn drop(&mut self) {
 			let _ = std::fs::remove_dir_all(&self.0);
@@ -517,7 +525,7 @@ mod tests {
 	}
 
 	/// A window VM for plugin `test`, its files under `dir`.
-	fn window_vm(dir: &Dir) -> Vm {
+	pub(super) fn window_vm(dir: &Dir) -> Vm {
 		std::fs::create_dir_all(&dir.0).expect("VM dir");
 		Vm::new(Setup {
 			context: Context::Window,
@@ -559,6 +567,35 @@ mod tests {
 			assert(#cx.agents:list() == 0)
 		",
 		);
+	}
+
+	#[test]
+	fn agents_list_returns_only_a_live_local_pty_pid() {
+		let cwd = std::env::temp_dir();
+		let mut app = Tern::new(Session::new(Settings::default(), cwd.clone(), true));
+		let id = app.session.new_agent(cwd.clone(), String::from("sh"), None);
+		let lua = mlua::Lua::new();
+		let list_pid = |app: &mut Tern| {
+			scoped(&lua, app, &Caller::Plugin(String::from("test")), |cx| {
+				lua.globals().set("cx", cx)?;
+				lua.load("return cx.agents:list()[1].pid")
+					.eval::<Option<u32>>()
+			})
+			.expect("inspect agent")
+		};
+		assert_eq!(list_pid(&mut app), None);
+		let term = stencil_term::Terminal::spawn_command(
+			"/bin/sh",
+			&["-c", "read -r line"],
+			&cwd,
+			80,
+			24,
+			stencil_thread::Wake::Noop,
+		)
+		.expect("start PTY child");
+		let pid = term.child_pid().expect("PTY PID");
+		app.session.pane_mut(id).expect("agent").term = Some(term);
+		assert_eq!(list_pid(&mut app), Some(pid));
 	}
 
 	/// A window makes a call per timer, event and line of output: the `cx`

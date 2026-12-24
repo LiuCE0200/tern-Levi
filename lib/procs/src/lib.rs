@@ -12,8 +12,8 @@
 //! samples them on its own thread like [`Monitor`].
 //!
 //! GPU figures come from the platform's own accounting: the `IOAccelerator`
-//! registry on macOS, DRM fdinfo on Linux, PDH GPU counters on Windows. Values
-//! a platform cannot tell are `None`, never zero.
+//! registry on macOS, DRM and NVML on Linux, PDH GPU counters on Windows.
+//! Values a platform cannot tell are `None`, never zero.
 //!
 //! Headless runs sample a synthetic table instead of the machine
 //! ([`force_synthetic`], `STENCIL_PROCS_SOURCE=synthetic`): the same processes

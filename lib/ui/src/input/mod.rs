@@ -309,6 +309,9 @@ pub enum InputEvent {
 	},
 	/// Key pressed (`repeat` for auto-repeat) at `physical`.
 	KeyDown { key: Key, mods: Modifiers, repeat: bool, physical: Physical },
+	/// The host's menu bar left the key press a handler held for it
+	/// ([`Document::after_menus`]): what the handler held runs.
+	KeyUnclaimed,
 	/// Key released at `physical`.
 	KeyUp { key: Key, mods: Modifiers, physical: Physical },
 	/// Committed text for the focused field.
@@ -751,6 +754,9 @@ pub struct NodeInput {
 	/// The text a selection covering the element copies in place of its
 	/// content ([`Document::set_copy_text`]).
 	copy_text: Option<Box<str>>,
+	/// What the element's source has around its text
+	/// ([`Document::set_copy_marks`]).
+	copy_marks: Option<Box<CopyMarks>>,
 	/// What a selection inside the element copies in place of its drawn
 	/// text ([`Document::set_copy_source`]).
 	copy_source: Option<Rc<dyn SourceCopy>>,
@@ -777,6 +783,7 @@ crate::lazy::vacant!(NodeInput, NodeInput {
 	host_lines_revision: 0,
 	cursor:              None,
 	copy_text:           None,
+	copy_marks:          None,
 	copy_source:         None,
 	painted_text:        None,
 });
@@ -931,13 +938,24 @@ impl std::fmt::Debug for dyn PaintedText {
 	}
 }
 
+/// What an element's source has around its text and the element doesn't draw
+/// ([`Document::set_copy_marks`]): a code span's backticks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopyMarks {
+	/// Before the text.
+	pub open:  Box<str>,
+	/// After the text.
+	pub close: Box<str>,
+}
+
 /// How a document's selection copies as text where content conventions
 /// decide ([`Document::set_selection_serializer`]), such as rendered
 /// Markdown's blank lines between blocks.
 ///
 /// Without one, copied lines join with one line break and only `::marker`
-/// boxes head their list item's line; table cells, list indents and
-/// [`Document::set_copy_text`] apply either way.
+/// boxes head their list item's line; table cells, list indents,
+/// [`Document::set_copy_text`] and [`Document::set_copy_marks`] apply either
+/// way.
 pub trait SelectionSerializer {
 	/// Whether element `node`, entered or left between two copied lines,
 	/// sets them apart by a blank line.
@@ -947,6 +965,12 @@ pub trait SelectionSerializer {
 	/// item's marker (a list styled `list-style: none` drawing its own), so
 	/// it heads the item's line like a `::marker`.
 	fn before_is_marker(&self, doc: &Document, before: NodeId) -> bool;
+
+	/// Whether element `node` copies as one line: the text of the boxes it
+	/// lays out side by side (a flex row's items) joins with no line break.
+	fn one_line(&self, _doc: &Document, _node: NodeId) -> bool {
+		false
+	}
 }
 
 /// What a selection inside an element copies in place of the text drawn
@@ -1131,6 +1155,12 @@ pub struct InputState {
 	/// (`keys::down`), until the next input other than the IME's commit and
 	/// commands: handed to them if the IME passes it back as a command.
 	ime_key: Option<KeyPress>,
+	/// The host's menu bar gets the next key press handlers leave
+	/// ([`Document::set_menus_next`]).
+	menus_next: bool,
+	/// What a handler does with the key press if the menu bar leaves it
+	/// ([`Document::after_menus`]), until the next input.
+	held_key: Option<Box<dyn FnOnce(&mut Document)>>,
 	/// The host's timestamp of the input being handled (document time ms),
 	/// until [`Document::handle_input`] returns.
 	time: Option<f64>,
@@ -1637,9 +1667,10 @@ pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, us
 /// its first line, nested items indented by their parents' markers, table
 /// cells tab-separated with a row per line, the copy text of an element
 /// covered whole in place of its content ([`Document::set_copy_text`], a
-/// formula's TeX), the selected part of an element's [`PaintedText`];
-/// empty when nothing is selected. Exactly what is selected, as drawn: an
-/// element with a [`SourceCopy`] gives its drawn text here
+/// formula's TeX), the [`CopyMarks`] the selection reaches, the selected part
+/// of an element's [`PaintedText`]; empty when nothing is selected. Exactly
+/// what is selected, as drawn: an element with a [`SourceCopy`] gives its
+/// drawn text here
 /// ([`selection_source`] gives its source).
 pub fn selection_text(doc: &crate::Document) -> String {
 	select::text(doc, false)
@@ -1726,7 +1757,14 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 /// they land on the content they were heading for, and an anchored Scroll
 /// event is queued.
 pub(crate) fn anchored(doc: &mut Document, node: NodeId, delta: gfx::Vec2) {
-	smooth::shift(doc, node, delta);
+	anchored_ends(doc, node, delta, delta);
+}
+
+fn anchored_ends(doc: &mut Document, node: NodeId, delta: gfx::Vec2, target_delta: gfx::Vec2) {
+	smooth::shift_ends(doc, node, delta, target_delta);
+	if delta == gfx::Vec2::ZERO {
+		return;
+	}
 	wheel_smooth::shift(doc, node, delta);
 	snap::shift(doc, node, delta);
 	let mut event = Event::new(EventKind::Scroll, node);
@@ -2002,6 +2040,9 @@ fn handle(doc: &mut Document, event: InputEvent, hit_test: HitTest<'_>) -> bool 
 	if !matches!(event, InputEvent::Preedit { .. } | InputEvent::Text(_) | InputEvent::Command(_)) {
 		doc.input.ime_key = None;
 	}
+	if !matches!(event, InputEvent::KeyUnclaimed) {
+		doc.input.held_key = None;
+	}
 	let handled = match event {
 		InputEvent::PointerMove { x, y, pointer, mods } => {
 			if let Some(ran) = handles::moved(doc, pointer.id, gfx::Vec2::new(x, y)) {
@@ -2121,7 +2162,15 @@ fn handle(doc: &mut Document, event: InputEvent, hit_test: HitTest<'_>) -> bool 
 			kinetic::track(doc, &wheel);
 			ran
 		},
-		InputEvent::KeyDown { key, mods, physical, .. } => keys::down(doc, key, mods, physical),
+		InputEvent::KeyDown { key, mods, physical, .. } => {
+			let handled = keys::down(doc, key, mods, physical);
+			doc.input.menus_next = false;
+			handled
+		},
+		InputEvent::KeyUnclaimed => doc.input.held_key.take().is_some_and(|run| {
+			run(doc);
+			true
+		}),
 		InputEvent::KeyUp { key, mods, physical } => keys::up(doc, key, mods, physical),
 		InputEvent::Text(text) => keys::text(doc, text, false),
 		InputEvent::Paste(text) => keys::text(doc, text, true),
@@ -2154,7 +2203,10 @@ fn handle(doc: &mut Document, event: InputEvent, hit_test: HitTest<'_>) -> bool 
 			drag::over(doc, target, gfx::Vec2::new(x, y), allowed, mods)
 		},
 		InputEvent::DragLeave => drag::leave(doc),
-		InputEvent::Drop { x, y, data, op } => drag::drop(doc, gfx::Vec2::new(x, y), data, op),
+		InputEvent::Drop { x, y, data, op } => {
+			let target = hit(doc, x, y);
+			drag::drop(doc, target, gfx::Vec2::new(x, y), data, op)
+		},
 		InputEvent::DragEnd(op) => drag::end(doc, op),
 	};
 	finish(doc, handled)
@@ -2172,6 +2224,35 @@ fn finish(doc: &mut Document, handled: bool) -> bool {
 }
 
 impl Document {
+	/// Says whether the host's menu bar gets the next
+	/// [`InputEvent::KeyDown`] should handlers leave it, so they can hold it
+	/// ([`Self::after_menus`]): the window runtime calls it before each on
+	/// macOS.
+	pub const fn set_menus_next(&mut self, next: bool) {
+		self.input.menus_next = next;
+	}
+
+	/// Holds the key press being handled until the host's menu bar had it:
+	/// `run` acts on it if no menu item does. For handlers that take keys
+	/// they do not know, as a terminal passing them to its program, which
+	/// would otherwise take the shortcuts macOS and its user gave menu items.
+	///
+	/// Returns false, dropping `run`, when no menu bar is next: the caller
+	/// acts on the key itself. The key's default action does not run.
+	pub fn after_menus(&mut self, run: impl FnOnce(&mut Self) + 'static) -> bool {
+		if self.input.menus_next {
+			self.input.held_key = Some(Box::new(run));
+		}
+		self.input.menus_next
+	}
+
+	/// Whether a handler of the last input held its key for the menu bar
+	/// ([`Self::after_menus`]): the host answers with
+	/// [`InputEvent::KeyUnclaimed`] unless a menu item took it.
+	pub const fn holds_key(&self) -> bool {
+		self.input.held_key.is_some()
+	}
+
 	/// Feeds one input event: updates hover/active/focus state, dispatches to
 	/// handlers, runs default actions and delivers the events they raised.
 	///

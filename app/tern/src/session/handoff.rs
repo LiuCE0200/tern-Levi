@@ -421,6 +421,7 @@ mod tests {
 			replayed:   false,
 			gone:       false,
 			generation: 0,
+			child_pid:  None,
 		});
 		main.poll();
 		assert!(main.pane(kept).is_some_and(|p| p.term.is_some()), "it shows its screen");

@@ -690,7 +690,7 @@ fn clear(st: &mut State, ui: &mut Document, spot: &Spot) {
 }
 
 /// Shows all of the output of the code block at `spot`, or its tail again.
-fn expand(st: &mut State, ui: &Document, spot: &Spot) {
+fn expand(st: &mut State, ui: &mut Document, spot: &Spot) {
 	let Some(run) = st
 		.resources
 		.runs
@@ -706,6 +706,7 @@ fn expand(st: &mut State, ui: &Document, spot: &Spot) {
 		shown.panel.expanded = expanded;
 	}
 	refit(st, spot.node.clone());
+	st.folded(ui, &spot.node, expanded);
 }
 
 /// Shows what became of run `id` ([`crate::View::ran`]).

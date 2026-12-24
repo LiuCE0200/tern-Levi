@@ -424,6 +424,7 @@ pub use associations::{
 pub use associations::{
 	is_default_for_scheme, register as register_associations, unregister as unregister_associations,
 };
+pub use conventions::edits_text;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use custom_cursor::{image as cursor_image, set_cursor_rasterizer};
 pub use dialog::{

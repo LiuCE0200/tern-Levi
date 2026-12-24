@@ -373,7 +373,10 @@ impl RetainedComponent for CarlyBlockPane {
 						</button>
 						<button class="cb-btn cb-send"
 							hidden={p.button != Button::Send}
-							title={stencil_i18n::tr!("files_carly.carly_block.send")}
+							title={stencil_i18n::tr!(
+								"files_carly.carly_block.send",
+								shortcut = crate::view::keymap::chord_label("enter")
+							)}
 							aria-label={stencil_i18n::tr!("files_carly.carly_block.send_2")}
 							on:click={BlockAction::Submit}>
 							<i:arrow-up/>

@@ -12,8 +12,8 @@
 //! lists and commit composer, [`crate::view::git::changes`]) and **Refs**
 //! (the ref digest, [`crate::view::git::refs`]). They show only while the
 //! pane follows a git checkout ([`crate::view::git::focused_root`]): as
-//! one-click tabs in the title bar over the pane where it has room
-//! ([`band`]), else dropping down from the header's title ([`switch`]);
+//! one-click tabs in the title bar over the pane or in its header where
+//! they have room ([`band`]), else dropping down from the title ([`switch`]);
 //! the chosen tab is kept ([`filetree::FilesTab`]). A git tab's body lies
 //! over the tree, which stays laid out (hidden, not removed), so coming
 //! back finds its rows and scroll as they were; the tree's keys apply on
@@ -22,11 +22,12 @@
 //! DOM:
 //!
 //! ```text
-//! nav.ft[aria-label=Files]   (.t-changes / .t-refs: that tab shows; .tabs: the title bar shows
-//!                            the views, [`band`])
+//! nav.ft[aria-label=Files]   (.t-changes / .t-refs: that tab shows; .tabs: the segmented switcher
+//!                            shows the views, [`band`])
 //!   header.ft-head
 //!     button.ft-title  glyph · root name · host chip · chevron (the views' door, [`switch`])
-//!     div.ft-tools     pin · plugins · more (new file, collapse all, …) · hide
+//!     div.ft-tools     pin · plugins · more (new file, collapse all, …) · div.ft-fv (the views as
+//!                      segments, with Side tabs, [`band::Segments`]) · hide
 //!     div.ft-views[role=tablist]  Files · Changes · Branches & tags, dropped from the title
 //!   div.ft-filter   funnel · input · count (shown on ⌘F or /)
 //!   div.ft-main                 a retained fragment ([`sync_retention`])
@@ -144,32 +145,33 @@ struct Slide {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct HeadProps {
 	/// A root is open.
-	has_root:   bool,
+	has_root:    bool,
 	/// Root name (or resolving folder name when pending).
-	name:       String,
+	name:        String,
 	/// Resolving a root directory.
-	pending:    bool,
+	pending:     bool,
 	/// Remote host's name.
-	host:       String,
+	host:        String,
 	/// Pinned.
-	pinned:     bool,
+	pinned:      bool,
 	/// Selected count (> 1: the foot counts it).
-	selected:   usize,
+	selected:    usize,
 	/// Live.
-	live:       bool,
+	live:        bool,
 	/// The host is reconnecting.
-	offline:    bool,
+	offline:     bool,
 	/// The block doesn't report its directory.
-	unreported: bool,
+	unreported:  bool,
 	/// Plugin header buttons.
-	plugins:    Vec<crate::plugins::FilesButton>,
+	plugins:     Vec<crate::plugins::PaneButton>,
 	/// Active tab.
-	tab:        FilesTab,
+	tab:         FilesTab,
 	/// Whether the pane follows a git checkout.
-	in_repo:    bool,
-	/// The title bar over the pane shows the views as one-click tabs, which
-	/// no longer drop out of the title ([`band::holds`]).
-	view_tabs:  bool,
+	in_repo:     bool,
+	/// The header offers the segments with Side tabs.
+	header_tabs: bool,
+	/// One-click tabs replace the title's dropdown ([`band::holds`]).
+	view_tabs:   bool,
 }
 
 /// The state card shown over the body.
@@ -283,6 +285,7 @@ impl RetainedComponent for FilesPane {
 				class:t-refs={head.tab == FilesTab::Refs}
 				aria-label={stencil_i18n::tr!("files_carly.files_mod.files")}>
 				<header class="ft-head" class:pinned={head.pinned}
+					class:segmented={head.header_tabs && head.view_tabs}
 					style:--ft-pb={head.plugins.len()}>
 					<button class="ft-title" type="button" disabled={(!head.in_repo).then_some(true)}
 						title={head.has_root.then_some(head.name.as_str())}
@@ -326,6 +329,9 @@ impl RetainedComponent for FilesPane {
 							on:click={|doc, ev| { doc.emit(ev.current, TreeAction::MoreMenu(ev.current)); }}>
 							<i:more/>
 						</button>
+						if head.header_tabs {
+							<band::Segments props={(band::Placement::Header, head.view_tabs.then_some(head.tab))}/>
+						}
 						<button class="icon-btn ft-hb ft-hide"
 							title={toggle_title(true)}
 							aria-label={stencil_i18n::tr!("files_carly.files_mod.hide_files")}
@@ -659,10 +665,11 @@ fn sync_tabs(app: &mut Tern) {
 	switch::offer(app, menu);
 	// Focus stays in the pane, on the tab now shown (on the views while
 	// their arrows move through them).
-	let on_views = app
-		.ui
-		.focused()
-		.is_some_and(|f| app.ui.ancestors(f).any(|a| a == tabs));
+	let on_views = app.ui.focused().is_some_and(|f| {
+		app.ui
+			.ancestors(f)
+			.any(|a| a == tabs || (!menu && app.ui.has_class(a, "ft-fv")))
+	});
 	if had_focus && !on_views {
 		focus_tab(app);
 	}
@@ -1376,6 +1383,7 @@ fn grip_up(app: &mut Tern, current: NodeId) {
 /// The header (root name, host chip, pin) and footer props.
 fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 	let files = &app.session.files;
+	let header_tabs = band::in_header(app);
 	let view_tabs = band::holds(app);
 	let plugins = app.plugins.files_buttons().to_vec();
 	let tab = tab(app);
@@ -1391,6 +1399,7 @@ fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 			plugins,
 			tab,
 			in_repo,
+			header_tabs,
 			view_tabs,
 			..HeadProps::default()
 		};
@@ -1423,6 +1432,7 @@ fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
 		plugins,
 		tab,
 		in_repo,
+		header_tabs,
 		view_tabs,
 	}
 }

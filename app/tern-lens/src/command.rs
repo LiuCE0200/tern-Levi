@@ -234,7 +234,14 @@ fn unglyph(word: &str) -> &str {
 
 /// `word` without directories.
 fn basename(word: &str) -> &str {
-	word.rsplit('/').next().unwrap_or(word)
+	word.rsplit(['/', '\\']).next().unwrap_or(word)
+}
+
+/// Whether `prefix` is already inside an unquoted Windows drive path (`C:` or
+/// `C:\...`).
+const fn is_windows_drive_prefix(prefix: &str) -> bool {
+	let b = prefix.as_bytes();
+	b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'\\')
 }
 
 /// `word` as a shell assignment `NAME=value`.
@@ -488,10 +495,14 @@ impl Lexer {
 				},
 				'\\' => {
 					self.at += 1;
-					w.quoted = true;
-					match self.bump() {
-						Some('\n') | None => {},
-						Some(c) => w.text.push(c),
+					if !self.strict && is_windows_drive_prefix(&w.text) && self.peek(0) != Some('\n') {
+						w.text.push('\\');
+					} else {
+						w.quoted = true;
+						match self.bump() {
+							Some('\n') | None => {},
+							Some(c) => w.text.push(c),
+						}
 					}
 				},
 				'$' if self.peek(1) == Some('\'') => {
@@ -815,5 +826,17 @@ mod tests {
 		);
 		assert_eq!(program_name("npx codex --full-auto"), Some("codex".to_owned()));
 		assert_eq!(program_name("⠋ "), None);
+		assert_eq!(words(r"C:\Windows\System32\pwsh.exe -NoLogo"), [
+			r"C:\Windows\System32\pwsh.exe",
+			"-NoLogo",
+		]);
+		assert_eq!(
+			program_name(r"C:\Windows\System32\pwsh.exe -NoLogo"),
+			Some("pwsh.exe".to_owned())
+		);
+		assert_eq!(
+			program_name(r#""C:\Program Files\nodejs\node.exe" app.js"#),
+			Some("node.exe".to_owned())
+		);
 	}
 }

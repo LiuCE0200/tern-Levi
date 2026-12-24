@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use stencil_files::ops::Op;
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 
 use super::{ExplorerClipboard, backend::OpFinished, model::EntryItem};
@@ -144,7 +145,7 @@ pub fn copy_selected(app: &mut Tern, pane_id: u64) {
 	let count = paths.len();
 	app.explorer.clipboard =
 		Some(ExplorerClipboard { host: hosts::host_of(pane_id), paths, cut: false });
-	toast(app, ToastLevel::Info, format!("Copied {count} {}", plural(count, "item", "items")));
+	toast(app, ToastLevel::Info, tr!("files_carly.explorer.copied_items", count = count));
 	app.render();
 }
 
@@ -157,7 +158,7 @@ pub fn cut_selected(app: &mut Tern, pane_id: u64) {
 	let count = paths.len();
 	app.explorer.clipboard =
 		Some(ExplorerClipboard { host: hosts::host_of(pane_id), paths, cut: true });
-	toast(app, ToastLevel::Info, format!("Cut {count} {}", plural(count, "item", "items")));
+	toast(app, ToastLevel::Info, tr!("files_carly.explorer.cut_items_toast", count = count));
 	app.render();
 }
 
@@ -169,7 +170,11 @@ pub fn paste_into(app: &mut Tern, pane_id: u64, into: Option<PathBuf>) {
 	};
 	let host = hosts::host_of(pane_id);
 	if clip.host != host {
-		toast(app, ToastLevel::Warning, "Cannot paste across different hosts yet");
+		toast(
+			app,
+			ToastLevel::Warning,
+			tr!("files_carly.explorer.cannot_paste_across_different_hosts_yet"),
+		);
 		return;
 	}
 	let dest = into.or_else(|| {
@@ -384,7 +389,7 @@ pub fn copy_paths_to_clipboard(app: &mut Tern, pane_id: u64, paths: Vec<PathBuf>
 			text: Some(text),
 			..stencil_window::ClipboardData::default()
 		});
-		toast(app, ToastLevel::Info, "Copied path");
+		toast(app, ToastLevel::Info, tr!("files_carly.files_phone_acts.copied_path"));
 	}
 }
 
@@ -410,9 +415,9 @@ pub fn handle_op_done(app: &mut Tern, done: OpFinished) {
 		return;
 	}
 	if done.was_undo {
-		toast(app, ToastLevel::Info, "Undid file operation");
+		toast(app, ToastLevel::Info, tr!("files_carly.explorer.undid_file_operation"));
 	} else if done.was_redo {
-		toast(app, ToastLevel::Info, "Redid file operation");
+		toast(app, ToastLevel::Info, tr!("files_carly.explorer.redid_file_operation"));
 	}
 }
 
@@ -453,10 +458,6 @@ fn unique_name(base: &str, existing: &[String]) -> String {
 		}
 	}
 	format!("{base}-new")
-}
-
-fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
-	if n == 1 { one } else { many }
 }
 
 fn toast(app: &mut Tern, level: ToastLevel, text: impl Into<String>) {

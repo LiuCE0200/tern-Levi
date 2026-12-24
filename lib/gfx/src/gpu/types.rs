@@ -820,25 +820,60 @@ pub enum AdapterKind {
 	Other,
 }
 
+/// A GPU's PCI function address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PciAddress {
+	/// PCI domain (`0000`…).
+	pub domain:   u32,
+	/// PCI bus (`00`…).
+	pub bus:      u32,
+	/// PCI device (`00`…).
+	pub device:   u32,
+	/// PCI function (`0`…).
+	pub function: u32,
+}
+
+impl PciAddress {
+	/// Parses a PCI address as sysfs and kernel logs write it
+	/// (`0000:02:00.0`).
+	#[must_use]
+	pub fn parse(text: &str) -> Option<Self> {
+		let text = text.trim();
+		let (domain, rest) = text.split_once(':')?;
+		let (bus, rest) = rest.split_once(':')?;
+		let (device, function) = rest.split_once('.')?;
+		Some(Self {
+			domain:   u32::from_str_radix(domain, 16).ok()?,
+			bus:      u32::from_str_radix(bus, 16).ok()?,
+			device:   u32::from_str_radix(device, 16).ok()?,
+			function: u32::from_str_radix(function, 16).ok()?,
+		})
+	}
+}
+
 /// What an adapter says of itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdapterInfo {
 	/// Its name ("Apple M3 Max", "llvmpipe (LLVM 17.0.6, 256 bits)").
-	pub name:      String,
+	pub name:        String,
 	/// PCI vendor id, 0 when unknown.
-	pub vendor:    u32,
+	pub vendor:      u32,
+	/// PCI device id, `None` when the API does not report one.
+	pub device_id:   Option<u32>,
+	/// PCI address, when the API reports one (`VK_EXT_pci_bus_info`).
+	pub pci_address: Option<PciAddress>,
 	/// What kind of device it is.
-	pub kind:      AdapterKind,
+	pub kind:        AdapterKind,
 	/// The API it is driven through.
-	pub api:       Api,
+	pub api:         Api,
 	/// The driver's name and version, empty when the API does not say.
-	pub driver:    String,
+	pub driver:      String,
 	/// A low-power GPU beside a high-performance one (an Intel Mac's
 	/// integrated GPU); false where the API does not say.
-	pub low_power: bool,
-	/// It drives no display (Metal's `isHeadless`, a DXGI adapter without
-	/// outputs); false elsewhere.
-	pub headless:  bool,
+	pub low_power:   bool,
+	/// It drives no display (Metal's `isHeadless`; a DXGI adapter that owns
+	/// no attached output); false elsewhere.
+	pub headless:    bool,
 }
 
 impl AdapterInfo {
@@ -853,6 +888,14 @@ impl AdapterInfo {
 			},
 			_ => false,
 		}
+	}
+
+	/// GPUs where smaller specialized pipelines pay off over uber-shaders:
+	/// llvmpipe (per-draw JIT cost) and Qualcomm Adreno (tight GPR budget).
+	pub(crate) fn uses_compact_pipelines(&self) -> bool {
+		self.is_llvmpipe()
+			|| (matches!(self.api, Api::Vulkan | Api::OpenGl | Api::OpenGlEs)
+				&& (self.vendor == 0x5143 || self.name.contains("Adreno")))
 	}
 }
 
@@ -887,6 +930,11 @@ pub struct Caps {
 	pub timestamps:         bool,
 	/// Pipelines build faster in parallel than one after another.
 	pub parallel_pipelines: bool,
+	/// Recorders filled on several threads can be in flight together. False
+	/// where the driver faults on them: canvases then record on the caller,
+	/// and a [background](crate::Gpu::background) handle's submissions never
+	/// overlap the foreground's.
+	pub parallel_recording: bool,
 }
 
 impl Caps {
@@ -946,7 +994,7 @@ pub enum Error {
 
 #[cfg(test)]
 mod tests {
-	use super::Caps;
+	use super::{AdapterInfo, AdapterKind, Api, Caps};
 
 	#[test]
 	fn sample_counts_stop_at_what_is_wanted_and_offered() {
@@ -955,5 +1003,23 @@ mod tests {
 		assert_eq!(Caps::samples_up_to(counts, 3), 2);
 		assert_eq!(Caps::samples_up_to(counts, 1), 1);
 		assert_eq!(Caps::samples_up_to(1 << 1, 8), 1);
+	}
+
+	#[test]
+	fn adreno_compact_pipelines_exclude_direct3d11() {
+		let info = |api| AdapterInfo {
+			name: "Qualcomm(R) Adreno(TM) GPU".into(),
+			vendor: 0x5143,
+			device_id: None,
+			pci_address: None,
+			kind: AdapterKind::Integrated,
+			api,
+			driver: String::new(),
+			low_power: false,
+			headless: false,
+		};
+		assert!(!info(Api::Direct3D11).uses_compact_pipelines());
+		assert!(info(Api::Vulkan).uses_compact_pipelines());
+		assert!(info(Api::OpenGlEs).uses_compact_pipelines());
 	}
 }

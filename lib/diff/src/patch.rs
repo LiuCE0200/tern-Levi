@@ -171,6 +171,16 @@ impl FilePatch<'_> {
 		self.header.iter().any(|l| l.starts_with(b"rename from "))
 	}
 
+	/// The decoded path the file was renamed or copied from.
+	pub fn source(&self) -> Option<Cow<'_, [u8]>> {
+		self.header.iter().find_map(|l| {
+			let from = l
+				.strip_prefix(b"rename from ")
+				.or_else(|| l.strip_prefix(b"copy from "))?;
+			path(from, b"")
+		})
+	}
+
 	/// Returns added and removed counts as 32-bit values for git models.
 	pub fn counts(&self) -> (u32, u32) {
 		let stat = self.stats();
@@ -326,6 +336,12 @@ fn parse_section(section: &[u8]) -> FilePatch<'_> {
 			if let Some(p) = line.strip_prefix(b"--- ") {
 				old_path = path(p, b"a/").or(old_path);
 			}
+			if let Some(p) = line
+				.strip_prefix(b"rename to ")
+				.or_else(|| line.strip_prefix(b"copy to "))
+			{
+				new_path = path(p, b"").or(new_path);
+			}
 			if let Some(p) = line.strip_prefix(b"diff --git ") {
 				let destination = if p.first() == Some(&b'"') {
 					quoted_end(p)
@@ -347,7 +363,9 @@ fn parse_section(section: &[u8]) -> FilePatch<'_> {
 	file
 }
 
-fn quoted_end(value: &[u8]) -> Option<usize> {
+/// Returns the byte offset of the closing quote without decoding the path.
+#[must_use]
+pub fn quoted_end(value: &[u8]) -> Option<usize> {
 	if value.first() != Some(&b'"') {
 		return None;
 	}
@@ -373,7 +391,18 @@ fn path<'a>(value: &'a [u8], prefix: &[u8]) -> Option<Cow<'a, [u8]>> {
 		return Some(Cow::Borrowed(value.strip_prefix(prefix).unwrap_or(value)));
 	}
 	let end = quoted_end(value)?;
-	let quoted = &value[1..end];
+	decode_quoted(&value[1..end], prefix)
+}
+
+/// Returns the decoded UTF-8 path and the text following its closing quote.
+#[must_use]
+pub fn quoted_path(text: &str) -> Option<(String, &str)> {
+	let end = quoted_end(text.as_bytes())?;
+	let bytes = decode_quoted(&text.as_bytes()[1..end], b"")?;
+	Some((String::from_utf8(bytes.into_owned()).ok()?, &text[end + 1..]))
+}
+
+fn decode_quoted<'a>(quoted: &'a [u8], prefix: &[u8]) -> Option<Cow<'a, [u8]>> {
 	if !quoted.contains(&b'\\') {
 		return Some(Cow::Borrowed(quoted.strip_prefix(prefix).unwrap_or(quoted)));
 	}

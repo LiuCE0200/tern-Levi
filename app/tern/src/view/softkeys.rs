@@ -278,14 +278,16 @@ pub fn let_go(app: &mut Tern) {
 /// off its surface content and the grid's own buttons, such as the Latest
 /// pill; a chat's blocks are its transcript). An option
 /// (`[role=option]`: a choice in a question omp asks in place of its
-/// editor) is picked, as a button is pressed, not typed into. The key row's
+/// editor) is picked unless it opens or contains a text field. The key row's
 /// caps type into the pane. A plugin block's pane types only into its
 /// fields: a press on its region or in the margin around it does not.
 fn types(doc: &Document, target: NodeId) -> bool {
-	if doc.closest(target, "[role=option]").is_some() {
-		return false;
+	let field = doc.closest(target, TYPING);
+	if let Some(option) = doc.closest(target, "[role=option]") {
+		// The field must belong to this option, not the surrounding composer.
+		return field.is_some_and(|f| doc.closest(f, "[role=option]") == Some(option));
 	}
-	if doc.closest(target, TYPING).is_some() || doc.closest(target, "#tn-ph-keys").is_some() {
+	if field.is_some() || doc.closest(target, "#tn-ph-keys").is_some() {
 		return true;
 	}
 	let Some(tv) = doc.closest(target, ".tv") else {
@@ -597,12 +599,18 @@ mod tests {
 		let ui = &mut app.ui;
 		let mut field = NodeId::default();
 		let mut choice = NodeId::default();
+		let mut other = NodeId::default();
+		let mut answer = NodeId::default();
 		let mut rest = NodeId::default();
 		ui!(retain ui, body =>
 			<div>
 				<input ref={&mut field} style="position:fixed;left:20px;top:200px;width:200px;height:30px;z-index:999"/>
-				<div data-composer-part="composer" style="position:fixed;left:20px;top:300px;width:200px;height:80px;z-index:999">
+				<div data-composer-part="composer" style="position:fixed;left:20px;top:300px;width:200px;height:160px;z-index:999">
 					<div ref={&mut choice} role="option" style="height:40px">"Delete them"</div>
+					<div ref={&mut other} role="option" class="sf-types" style="height:40px">"Other…"</div>
+					<div role="option" style="height:40px">
+						<input ref={&mut answer} role="textbox" style="width:160px;height:30px"/>
+					</div>
 					<div ref={&mut rest} style="height:40px">"Which files?"</div>
 				</div>
 			</div>
@@ -634,6 +642,14 @@ mod tests {
 		tap(&mut app, choice);
 		assert!(!super::engaged(&app), "a choice takes no typing");
 		assert_ne!(app.ui.focused(), Some(field), "the field let go once the choice was picked");
+		tap(&mut app, other);
+		assert!(super::engaged(&app), "Other requests typing before its editor arrives");
+		tap(&mut app, choice);
+		tap(&mut app, answer);
+		assert!(super::engaged(&app), "the inline field takes typing despite its option row");
+		input(&mut app, InputEvent::Text("keep".into()));
+		assert_eq!(app.ui.input_value(answer), "keep");
+		tap(&mut app, choice);
 		tap(&mut app, rest);
 		assert!(super::engaged(&app), "the question's own text is the editor's");
 	}

@@ -143,6 +143,9 @@ pub struct Prefs {
 	pub ime:               bool,
 	/// Vim modal editing in the code view.
 	pub vim_mode:          bool,
+	/// Automatic math delimiter conversion while typing in the Markdown
+	/// editor.
+	pub math_input:        stencil_markdown::edit::rules::MathInput,
 }
 
 impl Default for Prefs {
@@ -164,6 +167,7 @@ impl Default for Prefs {
 			cursor:            CursorStyle::PLAIN,
 			ime:               true,
 			vim_mode:          false,
+			math_input:        stencil_markdown::edit::rules::MathInput::default(),
 		}
 	}
 }
@@ -401,6 +405,8 @@ struct Head {
 	loc_in:    NodeId,
 	/// `.ed-chips`.
 	chips:     NodeId,
+	/// The New chip, whose Save tooltip follows keymap and mode changes.
+	new_file:  Option<NodeId>,
 	/// `.ed-chip.git`: the git baseline and change count.
 	git_chip:  NodeId,
 	/// The pill's ‹ › hunk steppers beside the git chip (a phone).
@@ -760,6 +766,7 @@ impl FileView {
 				loc_dot,
 				loc_in,
 				chips,
+				new_file: None,
 				git_chip,
 				git_steps,
 				tools,
@@ -1373,10 +1380,17 @@ impl FileView {
 		let touch = self.touch.on;
 		ui.set_attr(self.head.git_steps, "hidden", !(touch && now.is_some()));
 		if let Some((baseline, n)) = now {
+			let next_change = |ui: &UiDocument| {
+				stencil_code::chord_keys(ui, self.root, stencil_code::keys::Chord::StepChange(false))
+			};
 			let title = match baseline {
 				_ if touch => tr!("file_git.phone_hint", count = n),
-				git::Baseline::Index => tr!("file_git.unstaged_hint", count = n),
-				git::Baseline::Head => tr!("file_git.staged_hint", count = n),
+				git::Baseline::Index => {
+					tr!("file_git.unstaged_hint", count = n, shortcut = next_change(ui))
+				},
+				git::Baseline::Head => {
+					tr!("file_git.staged_hint", count = n, shortcut = next_change(ui))
+				},
 			};
 			ui.set_attr(self.head.git_chip, "title", title);
 		} else {
@@ -2056,7 +2070,7 @@ struct Chrome {
 /// Rendered first). The mode control offers only the kind's everyday
 /// views; hex and the metadata card are `⋯` choices, and while one of them
 /// shows the control steps aside. Its tooltips carry the host's mode-toggle
-/// keys ([`mode_title`]).
+/// keys ([`shortcut_title`]).
 const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 	let modes: &'static [Mode] = match kind {
 		Kind::Markdown if rendered => &[Mode::Rendered, Mode::Source],
@@ -2096,10 +2110,8 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 	}
 }
 
-/// Tooltip `base` (the mode control's wording) with the host's mode-toggle
-/// keys `keys` appended ([`EditorPolicy::mode_keys`]): `Rendered or source
-/// Ctrl+E`, or `base` alone when no key runs the toggle.
-fn mode_title(base: &str, keys: &str) -> String {
+/// Appends the shortcut to a tooltip only when the action has one.
+pub(crate) fn shortcut_title(base: &str, keys: &str) -> String {
 	if keys.is_empty() {
 		base.to_owned()
 	} else {

@@ -42,6 +42,7 @@ const SURFACES: SurfaceEnv = SurfaceEnv {
 	complete:      false,
 	fold_lines:    None,
 	no_tray:       false,
+	keep_commands: false,
 };
 
 /// A shell command the `hello` lens claims (`tern-hello x`), with two
@@ -250,7 +251,7 @@ impl Mirror {
 		self.term.pump();
 		for update in updates {
 			match update {
-				Update::History { pane, bytes } if pane == self.pane => {
+				Update::History { pane, bytes, .. } if pane == self.pane => {
 					self
 						.term
 						.screen_mut()

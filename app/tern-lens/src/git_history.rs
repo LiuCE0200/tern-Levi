@@ -1126,7 +1126,8 @@ fn files(key: &str, lines: &[String], cwd: Option<&Path>) -> Vec<Node> {
 		} else if line.starts_with(' ') {
 			notes.push(line.trim());
 		} else {
-			items.push(Item { label: vec![path_span(line, cwd)], ..Item::default() });
+			let path = git_tree::unquote(line);
+			items.push(Item { label: vec![path_span(&path, cwd)], ..Item::default() });
 		}
 	}
 	let mut nodes = Vec::new();
@@ -1185,13 +1186,17 @@ fn name_status(line: &str, cwd: Option<&Path>) -> Option<Item> {
 		_ => "accent",
 	};
 	let paths = paths.trim();
-	let path = if matches!(letter, 'R' | 'C') {
-		paths.rsplit(char::is_whitespace).next().unwrap_or(paths)
-	} else {
-		paths
+	let path = match letter {
+		'R' | 'C' if paths.contains('"') => git_tree::renamed(paths, " ").0,
+		'R' | 'C' => paths
+			.rsplit(char::is_whitespace)
+			.next()
+			.unwrap_or(paths)
+			.to_owned(),
+		_ => git_tree::unquote(paths),
 	};
 	Some(Item {
-		label: vec![path_span(path, cwd)],
+		label: vec![path_span(&path, cwd)],
 		value: vec![span(letter.to_string(), tone)],
 		..Item::default()
 	})
@@ -2135,6 +2140,27 @@ mod tests {
 		assert_eq!(cards.len(), 2);
 		assert_eq!(head_text(cards[1]), "modified rust-toolchain.toml  +1 −1");
 		assert_eq!(testing::find(cards[1], "diff").len(), 1);
+	}
+
+	#[test]
+	fn commit_name_lists_link_the_files_git_quotes() {
+		let commit = "commit 39857c8d39857c8d39857c8d39857c8d39857c8d\nAuthor: A <a@b.c>\nDate:   \
+		              Mon Dec 21 10:00:00 2026 +0000\n\n    subject\n\n";
+		for (flag, files, expected) in [
+			("--name-only", r#""caf\303\251.txt""#, "caf%C3%A9.txt"),
+			("--name-status", "A\t\"caf\\303\\251.txt\"", "caf%C3%A9.txt"),
+			("--name-status", "R100\told notes.txt\t\"n\\303\\251 w.txt\"", "n%C3%A9%20w.txt"),
+			("--name-status", "R100\t\"n\\303\\251 w.txt\"\tnew notes.txt", "new%20notes.txt"),
+		] {
+			let node = view(&format!("git show {flag}"), &format!("{commit}{files}\n"));
+			let items = testing::find(&node, "item");
+			assert_eq!(items.len(), 1, "{files}");
+			assert_eq!(
+				items[0]["p"]["label"][0]["href"],
+				format!("file:///work/stencil/{expected}"),
+				"{files}"
+			);
+		}
 	}
 
 	#[test]

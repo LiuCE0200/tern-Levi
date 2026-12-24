@@ -137,10 +137,20 @@ pub enum Request {
 	Theme(Box<Theme>),
 	/// The window gained focus: sizes follow it from now on.
 	Focus,
-	/// The window closes for good, not as the app quits: unless another
-	/// window shows its key, that key's programs end and its structure goes,
-	/// so no launch reopens it.
+	/// The window closes for good, not as the app quits: that key's programs
+	/// end and its structure goes, so no launch reopens it, unless another
+	/// window holds its key: one of the daemon's own user showing it, or one
+	/// of another machine or a browser tab whose user viewed it
+	/// ([`Request::Viewed`]). A mirror attached on its own, which nobody
+	/// looked at, holds nothing: it sees the programs end.
 	CloseWindow,
+	/// Tell this window who else views its key ([`Reply::Viewers`], from
+	/// [`VIEWERS_LEVEL`] on), so it can say what closing it for good does.
+	FollowViewers,
+	/// This window's user asked for it or has had its panes on screen
+	/// ([`VIEWERS_LEVEL`]), so another window of its key closing for good
+	/// ends nothing. Said once on each connection.
+	Viewed,
 	/// List a directory on the daemon's machine; answered by
 	/// [`Reply::Dir`] batches carrying the same `id`.
 	ListDir {
@@ -187,6 +197,9 @@ pub enum Request {
 		fold_lines:    Option<NonZeroU32>,
 		/// The "Agents tray" setting is off: `hello` leaves out `tray`.
 		no_tray:       bool,
+		/// The "Command blocks" setting is on: prompts keep the command lines
+		/// run at them.
+		keep_commands: bool,
 	},
 	/// Keep pane `pane` after its program exits (its screen and exit status
 	/// stay until it is killed), or let it go as usual.
@@ -282,7 +295,8 @@ pub enum Request {
 		flavors: Vec<(String, Bytes)>,
 	},
 	/// The events this client wants from now on, as [`Reply::Event`]
-	/// (none: stop).
+	/// (none: stop). With [`Events::STATUS_CHANGED`], how every running pane
+	/// stands comes at once.
 	Subscribe {
 		/// The kinds.
 		events: Events,
@@ -654,6 +668,9 @@ pub enum Request {
 		/// rewrapped them, output folded), it answers with a fresh
 		/// [`Reply::Snapshot`] and [`Reply::Synced`] instead of a page.
 		generation: u64,
+		/// Names this request in the [`Reply::History`] answering it, never 0
+		/// (0 from a window before level 97).
+		request:    u64,
 	},
 	/// The panes this window shows now, the focused one first
 	/// ([`PULL_LEVEL`]): the network service sends their streams ahead of

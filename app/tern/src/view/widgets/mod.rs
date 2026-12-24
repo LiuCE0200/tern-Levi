@@ -287,6 +287,9 @@ pub fn tick(app: &mut Tern) {
 /// element per widget, and redraws those whose face changed.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("widgets_sync").entered();
+	// Record a chat's last reading even before its widget is placed.
+	#[cfg(desktop)]
+	feeds::observe(app);
 	let bar = has_bar(app);
 	// A window narrowed into the phone shell has none left to edit.
 	if !bar && editing(app) {
@@ -482,11 +485,9 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	};
 	let mut card = cards::take(app);
 	let cx = Cx { app, facts: facts.as_ref(), decls: &decls, pane, now };
-	let previous = app
-		.widgets
-		.drawn
-		.as_ref()
-		.filter(|d| d.locale == drawn.locale);
+	let previous = app.widgets.drawn.as_ref();
+	let locale_changed = previous.is_some_and(|d| d.locale != drawn.locale);
+	let previous = previous.filter(|_| !locale_changed);
 	let mut after = false;
 	let mut patches = Vec::new();
 	for root in slots(app) {
@@ -517,7 +518,9 @@ fn draw_all(app: &mut Tern, editing: bool) {
 			patches.push((root, at, preview, face.filter(|_| patch), next, label));
 		}
 	}
-	let read = card.as_mut().is_some_and(|c| c.read(&cx));
+	let read = card
+		.as_mut()
+		.is_some_and(|c| c.read(&cx) || previous.is_none());
 	let pane = cx.pane;
 	let ui = &mut app.ui;
 	for (root, at, preview, face, next, name) in patches {
@@ -533,7 +536,7 @@ fn draw_all(app: &mut Tern, editing: bool) {
 		}
 	}
 	ui.set_attr(app.widgets.empty, "hidden", !(editing && app.session.settings.widgets.is_empty()));
-	cards::give(app, card, read);
+	cards::give(app, card, read || locale_changed);
 	if editing {
 		edit::sync(app, &Seen { facts: facts.as_ref(), decls: &decls, pane, now });
 	}
@@ -947,6 +950,31 @@ mod tests {
 		sync(&mut app);
 		assert_ne!(app.ui.text_content(slot), before);
 		assert_eq!(app.ui.query_all("#widgetbar .wg-usage-f").unwrap(), fills);
+	}
+
+	/// The logo's name is no text to translate, and a provider without one
+	/// (an agent of the user's own) shows a generic mark, not a gap.
+	#[test]
+	fn usage_widgets_have_a_logo_in_every_language_and_for_every_agent() {
+		let chinese = stencil_i18n::Locale::parse("zh-Hans").unwrap();
+		stencil_i18n::with_locale(chinese, || {
+			for id in ["anthropic", "acp-atlas"] {
+				for style in ["stack", "text"] {
+					let mut app = app(&[]);
+					app.session.settings.widgets =
+						vec![Placed { id: format!("usage:{id}"), style: Some(style.to_owned()) }];
+					let now = stencil_time::clock::now();
+					app.widgets.feeds.fixture(now);
+					let mut report = crate::usage::fixture(now);
+					report.providers.truncate(1);
+					report.providers[0].id = id.to_owned();
+					app.widgets.feeds.usage = Some(report);
+					sync(&mut app);
+					let logos = app.ui.query_all("#widgetbar .wg-ico svg").unwrap();
+					assert_eq!(logos.len(), 1, "{id} as {style}");
+				}
+			}
+		});
 	}
 
 	/// A plugin's status segment draws a brand logo (`provider:openai`, a

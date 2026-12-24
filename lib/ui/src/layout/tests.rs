@@ -293,6 +293,90 @@ fn flex_order_is_stable_across_flattened_children_and_anonymous_runs() {
 }
 
 #[test]
+fn children_of_a_contents_box_blockify_by_its_box_parent() {
+	let mut d = doc(concat!(
+		".row{display:flex;width:200px;font:14px/20px sans-serif}",
+		".row.stack{display:block;white-space:nowrap}",
+		".slot{display:contents}",
+		".lbl{flex:1;min-width:0;overflow:hidden;white-space:nowrap}",
+		".meta{flex:none;display:inline-block;width:20px;height:10px}",
+	));
+	let body = d.body();
+	let row = el(&mut d, body, Tag::Div, "row");
+	let slot = el(&mut d, row, Tag::Span, "slot");
+	let label = el(&mut d, slot, Tag::Span, "lbl");
+	d.append_text(label, "a provider name far too long for a row two hundred pixels wide");
+	let meta = el(&mut d, slot, Tag::Span, "meta");
+	d.flush();
+	// The row's items: the label shrinks and leaves the meta its width.
+	assert_eq!((rect(&d, label).w, rect(&d, meta).x), (180.0, 180.0));
+
+	// A block row makes them inline-level again (the meta follows the
+	// label's text on its line), a flex row items again.
+	d.add_class(row, "stack");
+	d.flush();
+	assert!(rect(&d, meta).x > 200.0, "after the text: {:?}", rect(&d, meta));
+	d.remove_class(row, "stack");
+	d.flush();
+	assert_eq!((rect(&d, label).w, rect(&d, meta).x), (180.0, 180.0));
+}
+
+#[test]
+fn moving_a_contents_box_blockifies_its_children_by_the_new_box_parent() {
+	let mut d = doc(concat!(
+		".row{width:200px;font:14px/20px sans-serif;white-space:nowrap}.flex{display:flex}",
+		".slot{display:contents}",
+		".slot::before{content:\"•\";flex:none;width:10px}",
+		".lbl{flex:1;min-width:0;overflow:hidden}",
+		".meta{flex:none;display:inline-block;width:20px;height:10px}",
+	));
+	let body = d.body();
+	let block = el(&mut d, body, Tag::Div, "row");
+	let flex = el(&mut d, body, Tag::Div, "row flex");
+	let slot = el(&mut d, block, Tag::Span, "slot");
+	let label = el(&mut d, slot, Tag::Span, "lbl");
+	d.append_text(label, "a provider name far too long for a row two hundred pixels wide");
+	let meta = el(&mut d, slot, Tag::Span, "meta");
+	d.flush();
+	assert!(rect(&d, meta).x > 200.0, "inline after the text: {:?}", rect(&d, meta));
+
+	// Moved into a flex row, its children and generated box are the row's
+	// items: the 10px bullet, the label shrunk, then the meta.
+	d.append(flex, slot);
+	d.flush();
+	assert_eq!((rect(&d, label).w, rect(&d, meta).x), (170.0, 180.0));
+}
+
+#[test]
+fn a_contents_box_shown_again_blockifies_its_children_by_a_changed_box_parent() {
+	let mut d = doc(concat!(
+		".row{display:flex;width:200px;font:14px/20px sans-serif;white-space:nowrap}",
+		".row.stack{display:block}",
+		".slot{display:contents}.slot.hide{content-visibility:hidden}",
+		".lbl{flex:1;min-width:0;overflow:hidden}",
+		".meta{flex:none;display:inline-block;width:20px;height:10px}",
+	));
+	let body = d.body();
+	let row = el(&mut d, body, Tag::Div, "row");
+	let slot = el(&mut d, row, Tag::Span, "slot");
+	let label = el(&mut d, slot, Tag::Span, "lbl");
+	d.append_text(label, "a provider name far too long for a row two hundred pixels wide");
+	let meta = el(&mut d, slot, Tag::Span, "meta");
+	d.flush();
+	assert_eq!(rect(&d, meta).x, 180.0);
+
+	// The row turns block while the slot's contents are skipped: shown
+	// again, they are inline-level (the meta follows the label's text).
+	d.add_class(slot, "hide");
+	d.flush();
+	d.add_class(row, "stack");
+	d.flush();
+	d.remove_class(slot, "hide");
+	d.flush();
+	assert!(rect(&d, meta).x > 200.0, "after the text: {:?}", rect(&d, meta));
+}
+
+#[test]
 fn inline_layout_follows_runs_renumbered_by_a_removal() {
 	let mut d = doc(".item{height:10px}");
 	let body = d.body();
@@ -658,6 +742,65 @@ fn table_floor_keeps_prose_columns_readable_and_overflows_short_of_room() {
 	assert!(near(floored[1], 150.0) && near(floored[2], 150.0), "{floored:?}");
 	assert!(near(floored[0], natural[0]), "the date keeps its width: {floored:?}");
 	assert!(floored.iter().sum::<f32>() > 300.0, "the table overflows: {floored:?}");
+}
+
+#[test]
+fn table_measure_widens_columns_once_the_table_overflows() {
+	// `-stencil-table-measure: 80%`: a table its floors (40%) fit still fits;
+	// one they overflow gives each column up to 80% of the container, but no
+	// more than its longest line, and leaves a pinned column (it covers the
+	// others) at its floor.
+	let mut d = doc(
+		"table{border-collapse:collapse;-stencil-table-floor:40%}td{padding:0}.measure \
+		 table{-stencil-table-measure:80%}.pin \
+		 td:first-child{position:sticky;left:0}.wide{width:4000px}.tight{width:300px}",
+	);
+	let prose = "Rescanned work folds before mounting and mounted folded blocks as stubs";
+	let two = [prose, prose];
+	let four = [prose, "06-14", prose, prose];
+	let natural = table_row(&mut d, "wide measure", &four);
+	let fits = table_row(&mut d, "tight measure", &two);
+	let floored = table_row(&mut d, "tight", &four);
+	let scrolls = table_row(&mut d, "tight measure", &four);
+	let pinned = table_row(&mut d, "tight measure pin", &four);
+	d.flush();
+	let w = |cells: &[NodeId]| cells.iter().map(|&c| rect(&d, c).w).collect::<Vec<_>>();
+	let date = w(&natural)[1];
+	let near_all = |got: &[f32], want: &[f32]| {
+		assert!(got.iter().zip(want).all(|(&g, &w)| near(g, w)), "{got:?}, not {want:?}");
+	};
+	near_all(&w(&fits), &[150.0, 150.0]);
+	near_all(&w(&floored), &[120.0, date, 120.0, 120.0]);
+	near_all(&w(&scrolls), &[240.0, date, 240.0, 240.0]);
+	near_all(&w(&pinned), &[120.0, date, 240.0, 240.0]);
+}
+
+#[test]
+fn table_measure_gives_prose_the_room_short_columns_spare_on_two_lines() {
+	// `-stencil-table-floor: 200px`, `-stencil-table-measure: 300px`: 480px
+	// hold the prose's measure and the label only wrapped, to two lines at
+	// most, while the date (under half the floor) stays whole; 380px hold less
+	// than the measure and still fit; 300px are under the floors and scroll,
+	// the label whole again.
+	let mut d = doc(
+		"table{border-collapse:collapse;-stencil-table-floor:200px;-stencil-table-measure:\
+		 300px}td{padding:0}.wide{width:4000px}.fits{width:480px}.tight{width:380px}.scrolls{width:\
+		 300px}",
+	);
+	let prose = "Rescanned work folds before mounting and mounted folded blocks as stubs";
+	let texts = ["06-14", "Rarely, a borderline repro", prose];
+	let rows = ["wide", "fits", "tight", "scrolls"].map(|class| table_row(&mut d, class, &texts));
+	d.flush();
+	let [natural, fits, tight, scrolls] =
+		rows.map(|cells| cells.iter().map(|&c| rect(&d, c).w).collect::<Vec<_>>());
+	for (got, width) in [(&fits, 480.0), (&tight, 380.0)] {
+		assert!(near(got.iter().sum(), width), "it fits: {got:?}");
+		assert!(near(got[0], natural[0]), "the date stays whole: {got:?} of {natural:?}");
+		assert!(got[1] < natural[1] && got[1] >= natural[1] / 2.0, "two lines: {got:?}");
+	}
+	assert!(fits[2] >= 299.95, "the prose has its measure: {fits:?}");
+	assert!(tight[2] > 200.0 && tight[2] < 300.0, "the prose takes what is left: {tight:?}");
+	assert!(near(scrolls[1], natural[1]) && near(scrolls[2], 300.0), "{scrolls:?}");
 }
 
 #[test]

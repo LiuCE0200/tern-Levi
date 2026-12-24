@@ -109,6 +109,19 @@ fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefs
 			|s| s.lsp.diagnostics,
 			|s, v| s.lsp.diagnostics = v,
 		);
+		stepper(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.lsp_idle_timeout"),
+			&stencil_i18n::tr!("prefs.files.lsp_idle_timeout_hint"),
+			|s| i64::from(s.lsp.idle_timeout_secs),
+			|s, v| s.lsp.idle_timeout_secs = u32::try_from(v).unwrap_or(0),
+			Steps::new(0, i64::from(crate::settings::lsp::MAX_IDLE_TIMEOUT_SECS), 15)
+				.unit(stencil_i18n::tr!("prefs.units.s"))
+				.zero(stencil_i18n::tr!("prefs.zero.off")),
+		);
 		text(
 			doc,
 			prefs,
@@ -271,6 +284,68 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		|s| s.files.markdown_rendered,
 		|s, v| s.files.markdown_rendered = v,
 	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.files.math_input"),
+		&stencil_i18n::tr!("prefs.files.math_input_hint"),
+		|s| s.files.math_input,
+		|s, v| s.files.math_input = v,
+	);
+	if model.settings.files.math_input {
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.math_single_dollar"),
+			&stencil_i18n::tr!("prefs.files.math_single_dollar_hint"),
+			|s| s.files.math_single_dollar,
+			|s, v| s.files.math_single_dollar = v,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.math_double_dollar"),
+			&stencil_i18n::tr!("prefs.files.math_double_dollar_hint"),
+			|s| s.files.math_double_dollar,
+			|s, v| s.files.math_double_dollar = v,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.math_backslash_parens"),
+			&stencil_i18n::tr!("prefs.files.math_backslash_parens_hint"),
+			|s| s.files.math_backslash_parens,
+			|s, v| s.files.math_backslash_parens = v,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.math_backslash_brackets"),
+			&stencil_i18n::tr!("prefs.files.math_backslash_brackets_hint"),
+			|s| s.files.math_backslash_brackets,
+			|s, v| s.files.math_backslash_brackets = v,
+		);
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.math_standalone_display"),
+			&stencil_i18n::tr!("prefs.files.math_standalone_display_hint"),
+			|s| s.files.math_standalone_display,
+			|s, v| s.files.math_standalone_display = v,
+		);
+	}
 	segmented(
 		doc,
 		prefs,
@@ -279,10 +354,10 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		&stencil_i18n::tr!("prefs.files.line_numbers"),
 		&stencil_i18n::tr!("prefs.files.line_numbers_hint"),
 		&[
-			(LineNumberSetting::Off, &stencil_i18n::tr!("prefs.files.line_number_off")),
-			(LineNumberSetting::Absolute, &stencil_i18n::tr!("prefs.files.line_number_absolute")),
-			(LineNumberSetting::Relative, &stencil_i18n::tr!("prefs.files.line_number_relative")),
-			(LineNumberSetting::Hybrid, &stencil_i18n::tr!("prefs.files.line_number_hybrid")),
+			(LineNumberSetting::Off, &LineNumberSetting::Off.label()),
+			(LineNumberSetting::Absolute, &LineNumberSetting::Absolute.label()),
+			(LineNumberSetting::Relative, &LineNumberSetting::Relative.label()),
+			(LineNumberSetting::Hybrid, &LineNumberSetting::Hybrid.label()),
 		],
 		|s| s.files.effective_line_number_mode(),
 		|s, v| {
@@ -318,11 +393,11 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		&stencil_i18n::tr!("prefs.files.whitespace"),
 		&stencil_i18n::tr!("prefs.files.whitespace_hint"),
 		&[
-			(WhitespaceSetting::None, &stencil_i18n::tr!("prefs.files.whitespace_none")),
-			(WhitespaceSetting::Selection, &stencil_i18n::tr!("prefs.files.whitespace_selection")),
-			(WhitespaceSetting::Boundary, &stencil_i18n::tr!("prefs.files.whitespace_boundary")),
-			(WhitespaceSetting::Trailing, &stencil_i18n::tr!("prefs.files.whitespace_trailing")),
-			(WhitespaceSetting::All, &stencil_i18n::tr!("prefs.files.whitespace_all")),
+			(WhitespaceSetting::None, &WhitespaceSetting::None.label()),
+			(WhitespaceSetting::Selection, &WhitespaceSetting::Selection.label()),
+			(WhitespaceSetting::Boundary, &WhitespaceSetting::Boundary.label()),
+			(WhitespaceSetting::Trailing, &WhitespaceSetting::Trailing.label()),
+			(WhitespaceSetting::All, &WhitespaceSetting::All.label()),
 		],
 		|s| s.files.render_whitespace,
 		|s, v| s.files.render_whitespace = v,

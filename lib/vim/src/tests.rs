@@ -2,7 +2,7 @@ use stencil_textbuf::{ChangeSet, Rope, Selection, Selections};
 
 use crate::{
 	CaretKind, CommentTokens, ExCommand, HostAction, KeyStroke, ScrollCmd, VimContext, VimKey,
-	VimMode, VimOption, VimOutcome, VimState,
+	VimMode, VimMods, VimOption, VimOutcome, VimState,
 };
 
 struct Harness {
@@ -482,6 +482,33 @@ fn macros_record_replay_and_count() {
 	assert_eq!(h.text(), "[a]\n[b]\n[c]\nd\n");
 	h.keys("@@");
 	assert_eq!(h.text(), "[a]\n[b]\n[c]\n[d]\n");
+}
+
+#[test]
+fn swallows_exactly_the_chords_without_a_command() {
+	for start in ["20j", "20jv"] {
+		for c in 'a'..='z' {
+			for alt in [false, true] {
+				let mut h = Harness::new(&"alpha beta\n".repeat(40));
+				h.keys(start);
+				let stroke =
+					KeyStroke { key: VimKey::Char(c), mods: VimMods { ctrl: true, alt, shift: false } };
+				let swallows = h.vim.swallows(stroke);
+				let mode = h.vim.mode();
+				let out = h.key(stroke);
+				let cancels = stroke.is_cancel();
+				let ran = cancels || out.sels.is_some() || out.action.is_some() || h.vim.mode() != mode;
+				assert_eq!(swallows, !ran, "{start} then {stroke}");
+			}
+		}
+	}
+	let mut h = Harness::new("alpha\n");
+	let free = KeyStroke::ctrl('k');
+	assert!(h.vim.swallows(free));
+	h.keys("d");
+	assert!(!h.vim.swallows(free), "it ends the operator");
+	h.keys("<Esc>i");
+	assert!(!h.vim.swallows(free), "Insert mode leaves it to the host");
 }
 
 #[test]

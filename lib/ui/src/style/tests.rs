@@ -18,7 +18,8 @@ use super::{
 };
 use crate::{
 	Dirty, Document, ElementState, NodeId, NodeKind, Retention, SheetOrigin, SvgElement, Tag,
-	css::{Keyword, Length, Property, PseudoElement, Scheme, Value},
+	anim::{Keyframe, Timing},
+	css::{DeclValue, Declaration, Keyword, Length, Property, PseudoElement, Scheme, Value},
 	retention::{Recording, Styling},
 	text,
 };
@@ -768,6 +769,61 @@ fn container_nested_breakpoints_settle_and_resize() {
 	doc.remove(outer);
 	doc.update(doc.now);
 	assert_eq!(doc.nodes[child].style.computed.number(Property::Opacity), Some(1.));
+}
+
+/// Hiding and showing a query container re-matches its contents only when a
+/// breakpoint they observe changed meanwhile, and they go on observing it.
+#[test]
+fn hidden_container_keeps_its_answers_until_one_changes() {
+	const LEAVES: usize = 20;
+	for retention in [EAGER, DEFERRED] {
+		let mut doc = doc_with(
+			".pane { container: pane / inline-size } .off { display: none }
+			@container pane (width < calc(10 * var(--u))) { .leaf { opacity: .5 } }",
+		);
+		let body = doc.body();
+		let pane = el(&mut doc, body, Tag::Div, "pane");
+		doc.set_retention(pane, retention);
+		doc.set_style(pane, "width: 200px; --u: 10px");
+		let leaves: Vec<_> = (0..LEAVES)
+			.map(|_| el(&mut doc, pane, Tag::Div, "leaf"))
+			.collect();
+		let opacity = |doc: &mut Document| {
+			doc.update(doc.now);
+			let style = &doc.nodes[leaves[LEAVES - 1]].style.computed;
+			style.number(Property::Opacity).unwrap_or(1.)
+		};
+		// Hides the pane, restyles it as `style` meanwhile, shows it again;
+		// the opacity its contents show with and the elements restyled.
+		let blink = |doc: &mut Document, style: &str| {
+			let before = doc.flush_times.restyled;
+			doc.add_class(pane, "off");
+			doc.update(doc.now);
+			doc.set_style(pane, style);
+			doc.update(doc.now);
+			doc.remove_class(pane, "off");
+			(opacity(doc), (doc.flush_times.restyled - before) as usize)
+		};
+		assert_eq!(opacity(&mut doc), 1.);
+
+		let (shown, restyled) = blink(&mut doc, "width: 200px; --u: 10px");
+		assert_eq!(shown, 1.);
+		assert!(restyled < LEAVES, "{restyled} restyled, no breakpoint crossed");
+
+		assert_eq!(blink(&mut doc, "width: 80px; --u: 10px").0, 0.5, "narrowed while hidden");
+		let (shown, restyled) = blink(&mut doc, "width: 80px; --u: 10px");
+		assert_eq!(shown, 0.5);
+		assert!(restyled < LEAVES, "{restyled} restyled, a matched query still holds");
+
+		doc.set_style(pane, "width: 200px; --u: 10px");
+		assert_eq!(opacity(&mut doc), 1., "shown again, its size is still observed");
+		assert_eq!(blink(&mut doc, "width: 200px; --u: 30px").0, 0.5, "the bound moved while hidden");
+		assert_eq!(
+			blink(&mut doc, "width: 200px; --u: 30px; display: contents").0,
+			1.,
+			"shown without a box, it answers no query"
+		);
+	}
 }
 
 #[test]
@@ -2000,7 +2056,7 @@ fn ancestor_filter_rejects_unrelated_chat_roles_but_rematches_dynamic_ones() {
 
 	let mut deps = AncestorDeps::default();
 	let list = crate::css::parse_selectors(SELECTOR).unwrap();
-	let selector = CompiledSelector::new(&list[0], &mut deps);
+	let selector = CompiledSelector::new(&list[0], &[], &mut deps);
 	let filter = selector.ancestor_filter(&mut deps.bloom_values);
 	let mut bloom = Bloom::default();
 	bloom.ensure(deps.bloom_values);
@@ -2153,6 +2209,34 @@ fn has_anchors_in_tern_sheets_are_keyed() {
 			}
 		}
 	}
+}
+
+#[test]
+fn first_has_sheet_tracks_matches_in_an_existing_tree() {
+	let mut doc = Document::new();
+	let body = doc.body();
+	let card = el(&mut doc, body, Tag::Div, "card");
+	let label = el(&mut doc, card, Tag::Span, "label");
+	let item = el(&mut doc, card, Tag::Span, "");
+	doc.add_classes(item, "item\tselected\u{2003}item");
+	restyle(&mut doc);
+	assert!(
+		doc.add_sheet(
+			"late.css",
+			".card:has(> .selected){margin-left:1px} .label:has(+ .item){margin-right:2px}",
+		)
+		.is_empty()
+	);
+	assert_eq!(px(&style(&mut doc, card), Property::MarginLeft), 1.0);
+	assert_eq!(px(&base(&doc, label), Property::MarginRight), 2.0);
+
+	// Neither class had a `:has()` observer when the nodes were inserted.
+	doc.remove_class(item, "selected");
+	assert_eq!(px(&style(&mut doc, card), Property::MarginLeft), 0.0);
+	doc.detach(item);
+	assert_eq!(px(&style(&mut doc, label), Property::MarginRight), 0.0);
+	doc.append(card, item);
+	assert_eq!(px(&style(&mut doc, label), Property::MarginRight), 2.0);
 }
 
 #[test]
@@ -2482,6 +2566,40 @@ fn a_has_flip_before_a_later_sibling_subject_restyles_those_subjects_alone() {
 	assert_eq!(top(&mut doc, rows[0]), 0.0, "no `.row` before the first");
 	doc.remove_class(rows[3], "sel");
 	assert_eq!(top(&mut doc, rows[2]), 0.0);
+}
+
+/// A replacement subtree can acquire its classes and sibling order before
+/// its first style walk, then lose a sibling after a demand read.
+#[test]
+fn remounted_rows_keep_sibling_and_ancestor_matches() {
+	let mut doc = doc_with(".flag + .badge{margin-top:2px} .active .badge{margin-left:4px}");
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	restyle(&mut doc);
+
+	for _ in 0..2 {
+		let row = doc.create(Tag::Div);
+		let flag = doc.create(Tag::Span);
+		doc.add_classes(flag, "lead\u{2003}flag");
+		doc.append(row, flag);
+		let badge = doc.create(Tag::Span);
+		doc.add_classes(badge, "badge");
+		doc.append(row, badge);
+		doc.append(list, row);
+		doc.resolve_pending_styles(badge);
+		assert_eq!(px(&doc.node(badge).style.computed, Property::MarginTop), 2.0);
+
+		doc.remove(flag);
+		let current = style(&mut doc, badge);
+		assert_eq!(px(&current, Property::MarginTop), 0.0);
+		assert_eq!(px(&current, Property::MarginLeft), 0.0);
+		doc.add_class(list, "active");
+		assert_eq!(px(&style(&mut doc, badge), Property::MarginLeft), 4.0);
+
+		doc.remove(row);
+		doc.remove_class(list, "active");
+		restyle(&mut doc);
+	}
 }
 
 #[test]
@@ -3347,6 +3465,39 @@ fn composite_inline_writes_compute_as_the_cascade_does() {
 		panic!("a transform list");
 	};
 	assert_eq!(list, Transform::translate(21.0, 2.0), "px times the zoom");
+}
+
+/// Inheriting a reset longhand and keeping a CSSOM snapshot both see
+/// the same results with a composite patch as with a full cascade.
+#[test]
+fn composite_patches_preserve_snapshots_and_explicit_inheritance() {
+	use crate::css::Transform;
+	let mut doc = doc_with(".child { opacity: inherit; transform: inherit }");
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "");
+	let child = el(&mut doc, host, Tag::Span, "child");
+	doc.append_text(host, "first");
+	doc.append_text(host, "second");
+	doc.style(host)
+		.set(Property::Opacity, 1.0)
+		.set(Property::Transform, Transform::translate(2.0, 3.0));
+	let first = style(&mut doc, host);
+	doc.style(host).set(Property::Opacity, 0.5);
+	let second = style(&mut doc, child);
+	assert_eq!(second.number(Property::Opacity), Some(0.5));
+	assert_eq!(first.number(Property::Opacity), Some(1.0));
+	doc.style(host)
+		.set(Property::Transform, Transform::translate(8.0, 9.0))
+		.set(Property::Opacity, 1.0);
+	let last = style(&mut doc, host);
+	for &node in doc.children(host) {
+		let current = &doc.node(node).style.computed;
+		assert_eq!(current.number(Property::Opacity), Some(1.0));
+		assert_eq!(current.get(Property::Transform), last.get(Property::Transform));
+	}
+	assert_ne!(first.get(Property::Transform), last.get(Property::Transform));
+	assert_eq!(first.get(Property::Transform), second.get(Property::Transform));
+	assert_eq!(second.number(Property::Opacity), Some(0.5));
 }
 
 /// A patch stands only for the writes it was made of: after the element's
@@ -4380,6 +4531,432 @@ fn scoped_sheets_drop_urls_and_fixed_positions_with_errors() {
 	assert_eq!(computed.var("--u"), None);
 }
 
+/// Every `url()` in what `property` computed to, read from the value's CSS
+/// text so that no kind of value is left out. The URLs of these tests hold
+/// no `)`.
+fn urls_of(computed: &ComputedStyle, property: Property) -> Vec<String> {
+	let text = computed.get(property).to_string();
+	text
+		.split("url(")
+		.skip(1)
+		.map(|rest| {
+			let url = rest.split(')').next().unwrap_or_default();
+			url.trim_matches(['"', '\'']).to_owned()
+		})
+		.collect()
+}
+
+/// Every `url()` in what `computed` holds, whichever longhand holds it.
+fn urls(computed: &ComputedStyle) -> Vec<String> {
+	Property::all_longhands()
+		.iter()
+		.flat_map(|&property| urls_of(computed, property))
+		.collect()
+}
+
+/// A document with the trusted sheet `host` and the sheet `program`: scoped
+/// to `s1`, or trusted as well. Trusted is the control: there the same text
+/// loads its `url()`, so where the scoped sheet loads none, confinement
+/// dropped it and not a mistake in the test's CSS.
+fn with_program(host: &str, program: &str, scoped: bool) -> Document {
+	let mut doc = Document::new();
+	if scoped {
+		doc.add_sheet("host.css", host);
+		doc.replace_scoped_sheet("p", program, "s1");
+	} else {
+		doc.add_sheet("host.css", &format!("{host}{program}"));
+	}
+	doc
+}
+
+/// The `url()`s on `node` halfway through its 100ms animation.
+fn halfway(doc: &mut Document, node: NodeId) -> Vec<String> {
+	restyle(doc);
+	doc.now = 50.0;
+	crate::anim::tick(doc);
+	restyle(doc);
+	urls(&doc.node(node).style.computed)
+}
+
+#[test]
+fn scoped_sheets_drop_urls_that_var_substitution_assembles() {
+	// A paint source and a filter function that take a `url()` argument.
+	fn url_argument(input: &mut crate::css::Parser<'_>) -> crate::css::PResult<Vec<Value>> {
+		Ok(vec![Value::Url(crate::css::grammar::url(input)?.into())])
+	}
+	crate::css::register_paint_name("scoped-url-test");
+	crate::css::register_filter_fn("scoped-url-test", url_argument, None);
+	// No declaration's own text spells `url(`: substitution pastes it together.
+	for declaration in [
+		"background-image:var(--a)var(--b)",
+		"background:var(--a)var(--b)",
+		// A paint reference with a fallback color.
+		"fill:var(--a)var(--b) red",
+		// An argument of `paint()` and of a registered filter function.
+		"background-image:paint(scoped-url-test,var(--a)var(--b))",
+		"filter:scoped-url-test(var(--a)var(--b))",
+		"background-image:var(--no,ur)var(--no,l(/evil.png))",
+		// An escape spells the `r`.
+		"background-image:u\\72l(/evil.png),var(--no,none)",
+		// Picking a `light-dark()` branch pastes it together.
+		"background-image:light-dark(ur,ur)light-dark(l(/evil.png),l(/evil.png))",
+	] {
+		let sheet =
+			format!(".x{{--a:ur;--b:l(/evil.png);--c:rgb(9,0,0);{declaration};color:var(--c)}}");
+		let mut doc = with_program("", &sheet, false);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		assert_eq!(urls(&style(&mut doc, inside)), ["/evil.png"], "trusted: {declaration}");
+
+		let mut doc = with_program("", &sheet, true);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		let computed = style(&mut doc, inside);
+		let found = urls(&computed);
+		assert!(found.is_empty(), "{declaration} loaded {found:?}");
+		assert_eq!(rgba(computed.color(Property::Color))[0], 9, "a var() without a url() stays");
+	}
+}
+
+#[test]
+fn no_longhand_of_a_scoped_sheet_computes_to_a_url() {
+	// One rule gives every longhand the assembled `url()`: a property that
+	// learns to hold one is tried here without being listed.
+	let names = Property::all_longhands()
+		.iter()
+		.map(|property| property.name());
+	let declarations = names.collect::<Vec<_>>().join(":var(--a)var(--b);");
+	let sheet = format!(".x{{--a:ur;--b:l(/evil.png);{declarations}:var(--a)var(--b)}}");
+	// The longhands of `.x` that hold a `url()`.
+	let holding = |scoped: bool| {
+		let mut doc = with_program("", &sheet, scoped);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		let computed = style(&mut doc, inside);
+		Property::all_longhands()
+			.iter()
+			.filter(|&&property| !urls_of(&computed, property).is_empty())
+			.map(|property| property.name())
+			.collect::<Vec<_>>()
+	};
+	let trusted = holding(false);
+	assert!(trusted.contains(&"background-image") && trusted.len() > 1, "trusted: {trusted:?}");
+	let scoped = holding(true);
+	assert!(scoped.is_empty(), "{scoped:?} loaded a url()");
+}
+
+#[test]
+fn a_scoped_sheets_rule_is_confined_wherever_it_stands() {
+	// No variable of the sheet's is in scope, so only its rule's own
+	// confinement keeps the `url()` out: in each place a rule can stand.
+	const ASSEMBLED: &str = "mask-image:var(--no,ur)var(--no,l(/evil.png))";
+	for sheet in [
+		format!(".x{{{ASSEMBLED}}}"),
+		format!(".x{{{ASSEMBLED}!important}}"),
+		format!("@media all{{.x{{{ASSEMBLED}}}}}"),
+		format!("@layer a{{.x{{{ASSEMBLED}}}}}"),
+	] {
+		let mut doc = with_program("", &sheet, false);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		assert_eq!(urls(&style(&mut doc, inside)), ["/evil.png"], "trusted: {sheet}");
+
+		let mut doc = with_program("", &sheet, true);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		let found = urls(&style(&mut doc, inside));
+		assert!(found.is_empty(), "{sheet} loaded {found:?}");
+	}
+}
+
+#[test]
+fn scoped_sheets_hand_no_assembled_url_to_another_sheets_rule() {
+	// The `.y` child declares a variable of the host's, so its map is built
+	// again below the program's.
+	const READS_BG: &str = ".x,.y{background-image:var(--bg)} .y{--own:1}";
+	// `inside` declares the variables and its `.y` child inherits them: the
+	// `url()`s the host's rule loads on each.
+	let loaded = |doc: &mut Document| {
+		let (_, inside, ..) = scoped_tree(doc);
+		let child = el(doc, inside, Tag::Div, "y");
+		[inside, child].map(|node| urls(&style(doc, node)))
+	};
+	for (host, customs) in [
+		(READS_BG, "--a:ur;--b:l(/evil.png);--bg:var(--a)var(--b)"),
+		(READS_BG, "--bg:u\\72l(/evil.png)"),
+		// Picked where the host's rule resolves.
+		(READS_BG, "--bg:light-dark(ur,ur)light-dark(l(/evil.png),l(/evil.png))"),
+		(
+			READS_BG,
+			"--d:light-dark(ur,ur);--e:light-dark(l(/evil.png),l(/evil.png));--bg:var(--d)var(--e)",
+		),
+		// Assembled only by the dark branches, on an element that is dark.
+		(
+			".x,.y{color-scheme:dark;background-image:var(--bg)}",
+			"--bg:light-dark(x,ur)light-dark(y,l(/evil.png))",
+		),
+		// The substituted value still holds a `var(`: the reader substitutes
+		// it again.
+		(READS_BG, "--a:ur;--p:va;--bg:var(--p)r(--a)l(/evil.png)"),
+		// A hex escape takes the host's space between two variables as its end.
+		(".x,.y{background:var(--m) var(--n)}", "--m:u\\72;--n:l(/evil.png)"),
+		// An unbalanced value closes the host's `light-dark(` early.
+		(
+			".x,.y{background:light-dark(var(--bg-3), var(--bg-6))}",
+			"--bg-6:blue;--bg-3:ur,ur)l(/evil.png),linear-gradient(red",
+		),
+	] {
+		// The rule is left open, for the end of the sheet to close: the last
+		// row's value must not meet a `}` first.
+		let customs = format!(".x{{{customs}");
+		let mut doc = with_program(host, &customs, false);
+		assert_eq!(loaded(&mut doc), [["/evil.png"], ["/evil.png"]], "trusted: {customs}");
+
+		let mut doc = with_program(host, &customs, true);
+		let found = loaded(&mut doc);
+		assert!(found.iter().all(Vec::is_empty), "{customs} loaded {found:?}");
+	}
+}
+
+#[test]
+fn scoped_variables_hand_no_url_to_what_reads_them() {
+	/// The program's variables: `--bg` substitutes to `url(/evil.png)`.
+	const SPLIT: &str = ".x{--a:ur;--b:l(/evil.png);--bg:var(--a)var(--b)}";
+	// Each reader is the host's: a host sheet, and what it loads on or below
+	// `inside`.
+	type Reader = (&'static str, fn(&mut Document, NodeId) -> Vec<String>);
+	let readers: [Reader; 4] = [
+		// A pseudo-element's rule.
+		(".x::before{content:'';background-image:var(--bg)}", |doc, inside| {
+			restyle(doc);
+			let before = generated(doc, inside, PseudoElement::Before).expect("::before node");
+			urls(&doc.node(before).style.computed)
+		}),
+		// An SVG presentation attribute.
+		("", |doc, inside| {
+			let svg = el(doc, inside, Tag::Svg, "");
+			let path = el(doc, svg, Tag::SvgElement(SvgElement::Path), "");
+			doc.set_attr(path, "fill", "var(--bg)");
+			urls(&style(doc, path))
+		}),
+		// The host's `@keyframes`.
+		(".x{animation:h 100ms linear}@keyframes h{from,to{background-image:var(--bg)}}", halfway),
+		// A script animation.
+		("", |doc, inside| {
+			restyle(doc);
+			let frame = || Keyframe {
+				props: std::iter::once(Declaration {
+					property:  Property::BackgroundImage,
+					value:     DeclValue::Unresolved("var(--bg)".into()),
+					important: false,
+				})
+				.collect(),
+				..Keyframe::default()
+			};
+			doc.animate(inside, vec![frame(), frame()], Timing {
+				duration: 100.0,
+				..Timing::default()
+			});
+			halfway(doc, inside)
+		}),
+	];
+	for (host, read) in readers {
+		let mut doc = with_program(host, SPLIT, false);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		assert_eq!(read(&mut doc, inside), ["/evil.png"], "trusted: {host}");
+
+		let mut doc = with_program(host, SPLIT, true);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		let found = read(&mut doc, inside);
+		assert!(found.is_empty(), "{host} loaded {found:?}");
+	}
+}
+
+#[test]
+fn a_spared_restyle_keeps_a_scoped_url_dropped() {
+	// `inside` declares an inherited longhand that resolves to a `url()`: it is
+	// dropped, so `inside` takes its parent's, also the next one, where a
+	// declared value would spare it the restyle.
+	const PARENT: &str = ".p{list-style-image:url(/one.png)} .p.on{list-style-image:url(/two.png)}";
+	for (host, program) in [
+		// The scoped sheet's own rule, with no variable of its in scope.
+		("", ".x{list-style-image:var(--no,ur)var(--no,l(/evil.png))}"),
+		// The host's rule, reading the scoped sheet's variable.
+		(".x{list-style-image:var(--li)}", ".x{--a:ur;--b:l(/evil.png);--li:var(--a)var(--b)}"),
+	] {
+		let mut doc = with_program(&format!("{host}{PARENT}"), program, true);
+		let (root, inside, ..) = scoped_tree(&mut doc);
+		doc.add_class(root, "p");
+		assert_eq!(urls(&style(&mut doc, inside)), ["/one.png"], "{program}");
+		doc.add_class(root, "on");
+		assert_eq!(urls(&style(&mut doc, inside)), ["/two.png"], "{program}");
+	}
+}
+
+#[test]
+fn recomputed_variables_stay_confined() {
+	// The pieces reach `inside` through its parent's variables after its
+	// first cascade: it keeps its values and recomputes only `--bg`, which a
+	// host rule reads below it.
+	let mut doc = with_program(
+		".on{--a:ur;--b:l(/evil.png)} .y{background-image:var(--bg)}",
+		".x{--bg:var(--a,n)var(--b,one)}",
+		true,
+	);
+	let (root, inside, ..) = scoped_tree(&mut doc);
+	let reader = el(&mut doc, inside, Tag::Div, "y");
+	assert_eq!(style(&mut doc, inside).var("--bg"), Some("none"));
+	doc.add_class(root, "on");
+	// The variable did change on this path: the test is not passing on a
+	// stale `none`.
+	assert_eq!(style(&mut doc, inside).var("--bg"), Some("url(/evil.png)"));
+	let found = urls(&style(&mut doc, reader));
+	assert!(found.is_empty(), "the host's rule loaded {found:?}");
+}
+
+#[test]
+fn scoped_variables_leave_another_sheets_own_urls() {
+	// `inside` and its `.y` child are styled by the scoped sheet and by a
+	// trusted sheet: the `url()`s each loads.
+	let loaded = |host: &str, program: &str| {
+		let mut doc = with_program(host, program, true);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		let child = el(&mut doc, inside, Tag::Div, "y");
+		[inside, child].map(|node| urls(&style(&mut doc, node)))
+	};
+	// A trusted variable holds a `url()`, and a trusted rule reads it.
+	const ICON: &str = "[data-scope]{--icon:url(/a.svg)} .y{background-image:var(--icon)}";
+	// The scoped sheet's own rule gets nothing from it.
+	let [own, trusted] = loaded(ICON, ".x{background-image:var(--icon)}");
+	assert!(own.is_empty(), "the scoped rule loaded {own:?}");
+	assert_eq!(trusted, ["/a.svg"]);
+	// Below a variable the scoped sheet declares, the trusted rule still
+	// loads it: the sheet's variable gave it nothing.
+	assert_eq!(loaded(ICON, ".x{--gap:4px}")[1], ["/a.svg"]);
+	// Nor does it once the scoped sheet declares that variable itself.
+	let found = loaded(ICON, ".x{--a:ur;--b:l(/evil.png);--icon:var(--a)var(--b)}");
+	assert!(found.iter().all(Vec::is_empty), "the scoped --icon loaded {found:?}");
+	// A trusted rule's own `url()` stays beside a token the scoped sheet
+	// overrides, and beside a variable only the scoped sheet declares.
+	for host in [
+		"[data-scope]{--tone:red} .y{background:url(/a.svg) var(--tone)}",
+		".y{background:url(/a.svg) var(--tone, red)}",
+	] {
+		assert_eq!(loaded(host, ".x{--tone:blue}")[1], ["/a.svg"], "{host}");
+		// Unless that token brings a `url()` of its own.
+		let found = loaded(host, ".x{--a:ur;--b:l(/evil.png);--tone:,var(--a)var(--b)}");
+		assert!(found[1].is_empty(), "{host} loaded {found:?}");
+	}
+	// So does one beside a variable the trusted sheet declares on the reader
+	// itself, below the scoped sheet's variables.
+	let host = ".y{--tone:red;background:url(/a.svg) var(--tone)}";
+	assert_eq!(loaded(host, ".x{--gap:4px}")[1], ["/a.svg"], "{host}");
+	// A trusted declaration that only the scoped sheet's variable makes valid
+	// has nothing to be compared with: its own `url()` goes with it.
+	let found = loaded(".y{background:url(/a.svg) var(--tone)}", ".x{--tone:blue}");
+	assert!(found[1].is_empty(), "nothing to compare with, yet loaded {found:?}");
+}
+
+#[test]
+fn a_trusted_url_variable_follows_the_sheets_and_variables_around_it() {
+	const ASSEMBLED: &str = ".x{--a:ur;--b:l(/evil.png);--icon:var(--a)var(--b)}";
+	// A trusted rule on `reader` reads a trusted `url()` variable, below
+	// `inside`, which only scoped sheets style.
+	let mut doc = doc_with(
+		"[data-scope]{--icon:url(/one.svg)} [data-scope].on{--icon:url(/two.svg)} \
+		 .y{background-image:var(--icon)}",
+	);
+	let (root, inside, ..) = scoped_tree(&mut doc);
+	let reader = el(&mut doc, inside, Tag::Div, "y");
+	let loaded = |doc: &mut Document| urls(&style(doc, reader));
+	assert_eq!(loaded(&mut doc), ["/one.svg"]);
+	// A scoped sheet takes the variable over, is replaced by one that
+	// declares another, takes it over again and is removed.
+	doc.replace_scoped_sheet("p", ASSEMBLED, "s1");
+	assert!(loaded(&mut doc).is_empty(), "the scoped --icon loaded");
+	doc.replace_scoped_sheet("p", ".x{--gap:4px}", "s1");
+	assert_eq!(loaded(&mut doc), ["/one.svg"]);
+	// The trusted variable changes while a scoped one is in scope.
+	doc.add_class(root, "on");
+	assert_eq!(loaded(&mut doc), ["/two.svg"]);
+	doc.replace_scoped_sheet("p", ASSEMBLED, "s1");
+	assert!(loaded(&mut doc).is_empty(), "the scoped --icon loaded again");
+	assert_eq!(doc.remove_sheet("p"), 1);
+	assert_eq!(loaded(&mut doc), ["/two.svg"]);
+}
+
+#[test]
+fn a_change_of_the_trusted_value_alone_restyles_what_reads_it() {
+	// The scoped sheet overrides `--icon` with the `url()` the trusted sheet
+	// names under `.on`, so it is allowed there only. Toggling `.on` changes
+	// no value on `inside` or below it, only the map without the scoped
+	// sheet's declarations.
+	const PROGRAM: &str = ".x{--a:ur;--b:l(/two.svg);--icon:var(--a)var(--b)}";
+	type Read = fn(&mut Document, NodeId) -> Vec<String>;
+	let computed: Read = |doc, reader| urls(&style(doc, reader));
+	for (host, read) in [
+		// The trusted value itself changes.
+		(
+			"[data-scope]{--icon:url(/one.svg)} [data-scope].on{--icon:url(/two.svg)} \
+			 .y{background-image:var(--icon)}",
+			computed,
+		),
+		// Only its `light-dark()` picks another branch.
+		(
+			"[data-scope]{--icon:light-dark(url(/one.svg),url(/two.svg))} \
+			 [data-scope].on{color-scheme:dark} .y{background-image:var(--icon)}",
+			computed,
+		),
+		// Keyframe tracks, which an animation keeps while its variables are
+		// equal.
+		(
+			"[data-scope]{--icon:url(/one.svg)} [data-scope].on{--icon:url(/two.svg)} .y{animation:h \
+			 100ms linear} @keyframes h{from,to{background-image:var(--icon)}}",
+			halfway as Read,
+		),
+	] {
+		let mut doc = with_program(host, PROGRAM, true);
+		let (root, inside, ..) = scoped_tree(&mut doc);
+		let reader = el(&mut doc, inside, Tag::Div, "y");
+		let found = read(&mut doc, reader);
+		assert!(found.is_empty(), "{host} loaded {found:?}");
+		doc.add_class(root, "on");
+		assert_eq!(read(&mut doc, reader), ["/two.svg"], "on: {host}");
+		doc.remove_class(root, "on");
+		let found = read(&mut doc, reader);
+		assert!(found.is_empty(), "off again, {host} loaded {found:?}");
+	}
+}
+
+#[test]
+fn a_scoped_variable_that_leaves_takes_its_trusted_map_along() {
+	// A trusted rule's `url()` beside a variable that only the scoped sheet
+	// declares is dropped: there is nothing to compare with. Then the scoped
+	// sheet goes and the trusted sheet declares the same value, so no value
+	// changes on `inside` or on the reader, which declares a variable too.
+	let host = ".x.h{--tone:blue} .y{--own:1;background:url(/a.svg) var(--tone)}";
+	let mut doc = with_program(host, ".x{--tone:blue}", true);
+	let (_, inside, ..) = scoped_tree(&mut doc);
+	let reader = el(&mut doc, inside, Tag::Div, "y");
+	let found = urls(&style(&mut doc, reader));
+	assert!(found.is_empty(), "beside the scoped --tone, loaded {found:?}");
+	assert_eq!(doc.remove_sheet("p"), 1);
+	doc.add_class(inside, "h");
+	assert_eq!(urls(&style(&mut doc, reader)), ["/a.svg"]);
+}
+
+#[test]
+fn scoped_keyframes_drop_urls_that_var_substitution_assembles() {
+	// The name holds a space, as a scoped sheet's private names do: the
+	// sheet's confinement decides, not the name. No variable of the sheet's
+	// is in scope, so its keyframes alone are confined.
+	const SHEET: &str = ".x{animation:k\\ f 100ms linear}@keyframes k\\ \
+	                     f{from,to{background-image:var(--no,ur)var(--no,l(/evil.png))}}";
+	let mut doc = with_program("", SHEET, false);
+	let (_, inside, ..) = scoped_tree(&mut doc);
+	assert_eq!(halfway(&mut doc, inside), ["/evil.png"], "trusted");
+
+	let mut doc = with_program("", SHEET, true);
+	let (_, inside, ..) = scoped_tree(&mut doc);
+	let found = halfway(&mut doc, inside);
+	assert!(found.is_empty(), "the keyframes loaded {found:?}");
+}
+
 #[test]
 fn checked_and_disabled_follow_their_attributes() {
 	let mut doc = doc_with(
@@ -4519,6 +5096,36 @@ fn later_identical_elements_share_kept_styles() {
 	restyle(&mut doc);
 	let later = el(&mut doc, line, Tag::Span, "wide");
 	assert_eq!(px(&style(&mut doc, later), Property::Width), 50.0, "not the old viewport's");
+}
+
+/// Enough distinct cascades to split the shared style buckets. Revisiting
+/// the same rules in reverse order must not alias styles or reuse lengths
+/// computed at the old viewport.
+#[test]
+fn crowded_shared_styles_follow_their_rules_and_viewport() {
+	use std::fmt::Write as _;
+
+	let mut css = String::new();
+	for i in 1..=80 {
+		write!(css, ".s{i}{{width:{i}px;height:10vw}}").unwrap();
+	}
+	let mut doc = doc_with(&css);
+	let body = doc.body();
+	for (width, reverse) in [(1000.0, false), (1000.0, true), (500.0, true)] {
+		doc.set_viewport(width, 800.0, 1.0);
+		let rows: Vec<_> = (1..=80)
+			.map(|i| {
+				let n = if reverse { 81 - i } else { i };
+				(el(&mut doc, body, Tag::Span, &format!("s{n}")), n)
+			})
+			.collect();
+		restyle(&mut doc);
+		for (row, n) in rows {
+			let style = base(&doc, row);
+			assert_eq!(px(&style, Property::Width), n as f32);
+			assert_eq!(px(&style, Property::Height), width / 10.0);
+		}
+	}
 }
 
 /// A sibling with inline style, or with a running animation, runs its own
@@ -4917,4 +5524,115 @@ fn aria_modals_index_matches_query_all_across_mutations() {
 	check(&doc, "remove_attr removes from index");
 	doc.remove(detached);
 	check(&doc, "removed node dropped from index");
+}
+
+/// What the element index finds below a change is what a full restyle finds,
+/// through random class, attribute, tree and visibility changes, some of them
+/// made while a deferred boundary hides the elements.
+#[test]
+fn indexed_ancestor_changes_match_a_full_restyle() {
+	const CSS: &str = ".on .a{margin-left:1px}.on [data-role^='x.']{margin-top:2px}
+		.on .b>*{margin-right:3px}.on .a .c{margin-bottom:4px}.on>:not(.a){padding-right:5px}
+		[data-role='y'] .c{padding-left:6px}.on :is(.b,[data-role='x.1']){padding-top:7px}
+		.off{display:none}";
+	const NODES: usize = 120;
+	let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+	let mut below = |n: usize| {
+		seed ^= seed << 13;
+		seed ^= seed >> 7;
+		seed ^= seed << 17;
+		usize::try_from(seed % n as u64).expect("below a usize")
+	};
+	// The same changes to both, the second restyled in full every time.
+	let mut docs = [doc_with(CSS), doc_with(CSS)];
+	let mut nodes: [Vec<NodeId>; 2] = docs.each_ref().map(|doc| vec![doc.body()]);
+	for i in 1..NODES {
+		let parent = below(i);
+		let class = ["a", "b", "c", ""][below(4)];
+		for (doc, nodes) in docs.iter_mut().zip(&mut nodes) {
+			let node = el(doc, nodes[parent], Tag::Div, class);
+			nodes.push(node);
+		}
+	}
+	for &node in nodes[0].iter().step_by(7).skip(1) {
+		docs[0].set_retention(node, DEFERRED);
+	}
+	for step in 0..600 {
+		for _ in 0..=below(3) {
+			let (at, kind, value) = (1 + below(NODES - 1), below(8), below(5));
+			// Never below itself: a node's parent always comes before it.
+			let parent = below(at);
+			for (doc, nodes) in docs.iter_mut().zip(&nodes) {
+				let node = nodes[at];
+				match kind {
+					0..5 => doc.toggle_class(
+						node,
+						["on", "a", "b", "c", "off"][value],
+						!doc.has_class(node, ["on", "a", "b", "c", "off"][value]),
+					),
+					5 if value == 4 => doc.remove_attr(node, "data-role"),
+					5 | 6 => doc.set_attr(node, "data-role", ["x.1", "x.2", "y", "z", "x."][value]),
+					_ => doc.append(nodes[parent], node),
+				}
+			}
+		}
+		docs[1].styles.full = true;
+		docs.iter_mut().for_each(restyle);
+		for (&a, &b) in nodes[0].iter().zip(&nodes[1]) {
+			if docs[1]
+				.inclusive_ancestors(b)
+				.any(|n| docs[1].has_class(n, "off"))
+			{
+				continue;
+			}
+			let [found, full] = [(&docs[0], a), (&docs[1], b)].map(|(doc, node)| {
+				let style = &doc.node(node).style.computed;
+				[
+					Property::MarginLeft,
+					Property::MarginTop,
+					Property::MarginRight,
+					Property::MarginBottom,
+					Property::PaddingRight,
+					Property::PaddingLeft,
+					Property::PaddingTop,
+				]
+				.map(|p| px(style, p))
+			});
+			assert_eq!(found, full, "step {step}, {a:?}");
+		}
+	}
+}
+
+/// A class toggled on a pane restyles the few elements its rules name, not
+/// the ones beside them or in another pane, however many share a class.
+#[test]
+fn an_ancestor_change_restyles_only_what_its_rules_name() {
+	let mut doc = doc_with(
+		".pane.on [data-role='line']{margin-left:1px}.pane.on .git .icon{margin-top:2px}
+		 .pane.on .card>*{margin-right:3px}",
+	);
+	let body = doc.body();
+	let mut panes = [body; 2].map(|body| {
+		let pane = el(&mut doc, body, Tag::Div, "pane");
+		for _ in 0..60 {
+			let row = el(&mut doc, pane, Tag::Div, "row");
+			el(&mut doc, row, Tag::Span, "icon");
+		}
+		let line = el(&mut doc, pane, Tag::Div, "");
+		doc.set_attr(line, "data-role", "line");
+		let git = el(&mut doc, pane, Tag::Div, "git");
+		let icon = el(&mut doc, git, Tag::Span, "icon");
+		let card = el(&mut doc, pane, Tag::Div, "card");
+		let child = el(&mut doc, card, Tag::Div, "");
+		[pane, line, icon, child]
+	});
+	let named = panes[0];
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(named[0], "on"));
+	assert_eq!(restyled, named);
+	panes.reverse();
+	let restyled = restyled_by(&mut doc, |doc| {
+		doc.remove_class(named[0], "on");
+		doc.add_class(panes[0][0], "on");
+	});
+	assert_eq!(restyled, [named, panes[0]].concat());
 }

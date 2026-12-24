@@ -103,6 +103,7 @@ versions (`src/changelog.rs`).
 
 #### Windows
 
+- Quick Terminal’s global shortcut works after starting at login, before you open a Tern window.
 - Codex CLI and other programs that detect the terminal from its environment did not show images in WSL panes
 - `ssh` from nushell could end with "missing or unsuitable terminal: xterm-kitty", such as when it starts tmux
 
